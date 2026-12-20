@@ -1,46 +1,35 @@
-# Task 1 — Planning and scaffolding (high reasoning)
+# Task 2 — Worker core: contracts, three ATS connectors, filter, dedupe, tests
 Reasoning-Effort: high
 
-You are working in the Jobsmith repository. Read README.md, AGENTS.md and
-EVIDENCE.md first and follow AGENTS.md exactly.
+Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md exactly.
+Stage: Build + Test. This is one large task; make all changes in this run.
 
-Stage: Plan + Build (scaffolding).
-Model/reasoning for this task: high reasoning, because architecture decisions
-here affect every later stage.
+Build the worker core in TypeScript:
 
-Do only this task:
-
-1. Validate the plan in README.md against AGENTS.md. If they conflict,
-   list the conflict in docs/PLAN.md and follow AGENTS.md.
-2. Write docs/PLAN.md with:
-   - the eight lifecycle stages (Understand, Plan, Build, Test, Debug,
-     Refactor, Deploy, Automate) and what will be done in each;
-   - the build order: worker, website, agent, load test, deploy;
-   - the module contracts: ResumeProvider, AnswerProvider, SourceConnector,
-     PlanGate, ApplyEngine — inputs, outputs, and what each must never do;
-   - the data model: jobs, users, profiles, applications, company slugs;
-   - risks and how each is handled (unknown screening question, CAPTCHA/OTP,
-     duplicate applications, source terms, free-tier limits).
-3. Scaffold the folder structure from AGENTS.md with a short README.md in
-   each app/package folder saying what belongs there. No application code yet.
-4. Add a root package.json with workspaces for apps/* and packages/* and
-   scripts: typecheck, test, lint (placeholders that exit 0 are not allowed;
-   wire them to real tools only if you also add the config, otherwise leave
-   the script out and note it in docs/PLAN.md).
-5. Update EVIDENCE.md Stage 2 (Plan) with this task, the model/reasoning
-   level, what you produced, and how it was verified.
+1. packages/core: shared types (Job, CompanySlug, Profile, MatchResult),
+   SourceConnector interface, PlanGate, and a match function that returns
+   matched skills, missing skills and a score. No silent filtering: filter
+   functions return counts before and after.
+2. packages/sources: Greenhouse, Lever and Ashby connectors using their
+   public board JSON APIs (no key). Each takes a company slug, returns
+   normalized Jobs with official apply URLs, and an explicit error on
+   failure. No scraping, no portal passwords.
+3. apps/worker: a fetch pipeline that runs connectors over a slug list,
+   filters India + junior/non-senior developer roles (title and location),
+   dedupes by company+title+location, and prints counts at every step:
+   fetched, after filter, after dedupe. Include a small built-in slug
+   sample so it runs without config.
+4. Tests with fixtures (no network in tests): connector normalization for
+   each of the three sources, filter counts, dedupe, match reasons.
+   Use node:test. Wire root package.json scripts: typecheck and test must
+   actually run. Add TypeScript config as needed.
+5. Update EVIDENCE.md Stage 3 (Build) and Stage 4 (Test) entries: date,
+   prompt summary, model, reasoning level (high), result, verification
+   (exact test/typecheck output summary), what went wrong and the fix.
 
 Rules:
-- Small, focused changes only. Do not write application code in this task.
-- No secrets, no API keys, no personal data in the repo.
-- Do not push. Leave changes in the working tree for review.
-- When done, print a short summary: files created, decisions made, anything
-  unclear.
-
-Retry note: previous run was read-only and created no files. Write access is now enabled; do the full task.
-
-Retry 2: approval policy fixed in bridge script. Create the files now.
-
-Retry 3: sandbox_mode config override added. Create the files now.
-
-Retry 4: root cause found - codex exec is read-only by default and user config/trust can force it back. Bridge now uses --ignore-user-config --sandbox workspace-write.
+- Free tiers only, no new paid service, no secrets in repo.
+- Unknown screening answers are out of scope here; do not guess anything.
+- Do not touch apps/web or apps/agent beyond their README.
+- Run typecheck and tests before finishing; report exact results.
+- Do not push; the bridge pushes for review.
