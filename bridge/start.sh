@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Jobsmith bridge runner.
+# Run this from a plain Terminal (not inside an IDE sandbox terminal):
+#   bash bridge/start.sh
+# It polls the repo for bridge/TASK.md, runs it through Codex CLI,
+# and writes the result to bridge/RESULT.md. It never pushes on its own:
+# pushing always needs the developer's explicit go-ahead.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! command -v codex >/dev/null 2>&1; then
+  echo "codex CLI not found on PATH. Install it, run 'codex --version', then retry."
+  exit 1
+fi
+
+echo "Jobsmith bridge running. Watching bridge/TASK.md (Ctrl+C to stop)."
+# Remember the last task across restarts. Without this, restarting the
+# script would run the same TASK.md through Codex again and waste credits.
+last=""
+if [ -f bridge/.last_task_hash ]; then
+  last="$(cat bridge/.last_task_hash)"
+fi
+while true; do
+  # Only pull on a clean tree: after Codex edits files locally, a pull could
+  # clash with uncommitted work. The developer reviews/commits first.
+  if [ -z "$(git status --porcelain)" ]; then
+    git pull --quiet 2>/dev/null || true
+  fi
+  if [ -f bridge/TASK.md ]; then
+    current="$(git hash-object bridge/TASK.md)"
+    if [ "$current" != "$last" ]; then
+      last="$current"
+      # Save before running, so a crash/restart mid-task cannot
+      # silently spend credits on the same task a second time.
+      printf '%s' "$current" > bridge/.last_task_hash
+      echo "New task found. Running Codex..."
+      codex exec "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
+      echo "Done. Result in bridge/RESULT.md — review before any push."
+    fi
+  fi
+  sleep 60
+done
