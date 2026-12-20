@@ -106,6 +106,29 @@ Rules for this file:
   passed. The two-page fixture returned 2 postings with 2 distinct IDs.
   The six-board fixture fetched 1 listed job per source, 6 in total.
 
+### 2026-12-20 — Task 4, website and demo dashboard
+
+- Prompt summary — Build a dark Next.js, TypeScript and Tailwind landing
+  page with research and plans, plus a login-free demo with explained
+  matches, official links and a local tracker.
+- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Result — Added / and /demo, root dev and build scripts, and two web
+  tests. Four sample jobs use the shared Job, Profile, MatchResult and
+  match function. The tracker supports changing and undoing a status.
+  It resets on refresh and submits nothing. Sample roles link to company
+  boards because they have no verified individual postings.
+- What went wrong and how it was handled — A local port probe failed
+  with EPERM. Used the webpack production build, checked the generated
+  HTML and exercised React buttons in a temporary offline jsdom setup.
+  Installed dependencies from a writable copy of the npm cache. No
+  live board links or browser layout were verified.
+- Verification — Node v24.11.0. npm run typecheck exited 0 with no
+  diagnostics. npm test exited 0 with 22 passed, 0 failed, 0 cancelled,
+  0 skipped and 0 todo. npm run build exited 0 with 4/4 static pages
+  generated. The HTML checks found the demo link, research figures,
+  Coming Soon label and four HTTPS board links. Five simulated clicks
+  verified tracker counts and list length across changes and undo.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check

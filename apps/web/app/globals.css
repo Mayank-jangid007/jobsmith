@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; }
+body {
+  background: black;
+  color: #fafafa;
+  font-family: Arial, Helvetica, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button, a { transition: background-color .15s, color .15s, border-color .15s; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-6xl px-5 sm:px-9; }
+  .primary, .secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium;
+  }
+  .primary { @apply bg-white text-black hover:bg-neutral-200; }
+  .secondary { @apply border border-neutral-800 bg-neutral-950 hover:border-neutral-600 hover:bg-neutral-900; }
+  .secondary[aria-pressed=true] { @apply bg-white text-black; }
+  .panel { @apply rounded-xl border border-neutral-800 bg-neutral-950; }
+  .label { @apply font-mono text-xs uppercase tracking-widest text-neutral-400; }
+}

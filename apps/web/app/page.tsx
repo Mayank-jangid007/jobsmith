@@ -1,0 +1,63 @@
+import Link from "next/link"
+import { Stack } from "./stack"
+
+const plans = [
+  ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
+  ["Basic", "The agent uses your uploaded resume to fill out official forms and tracks each application with proof."],
+  ["Advance", "Get a tailored version of your resume for each role, along with everything in Basic."],
+]
+
+export default function Home() {
+  return (
+    <main className="wrap">
+      <section className="grid items-center gap-4 py-10 sm:py-14 lg:grid-cols-[1.15fr_1fr]">
+        <div>
+          <p className="label mb-6 flex items-center gap-3"><span className="h-px w-7 bg-neutral-500"/>For junior developers in India</p>
+          <h1 className="text-[clamp(2.5rem,5.5vw,4.65rem)] leading-[1.04] font-semibold tracking-[-0.065em]">
+            Developer jobs,<br/>matched to you.
+          </h1>
+          <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
+            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-5">
+            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
+              Try the demo
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
+            </Link>
+            <span className="text-sm text-neutral-400">No login required</span>
+          </div>
+        </div>
+        <Stack/>
+      </section>
+      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
+        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
+        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
+          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
+            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
+          </p>
+        ))}
+      </section>
+      <section id="plans" className="py-16">
+        <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
+        <div className="mt-7 grid gap-4 md:grid-cols-3">
+          {plans.map(([name, detail]) => (
+            <article key={name} className="panel p-6">
+              <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight">{name}
+                {name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs font-normal tracking-normal text-neutral-300">{name === "Basic" ? "Paid" : "Coming Soon"}</span>}
+              </h3>
+              <p className="mt-4 leading-6 text-neutral-400">{detail}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section id="how" className="border-t border-neutral-800 py-14">
+        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
+        <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
+          Review your resume skills, check the match breakdown and choose where to apply.
+          Applications go only to official company boards. Jobsmith never asks for portal passwords.
+          If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
+        </p>
+      </section>
+    </main>
+  )
+}
