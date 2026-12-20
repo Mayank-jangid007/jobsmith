@@ -1,12 +1,14 @@
 # Jobsmith worker
 
 From the repository root, use Node.js 24 or newer and run `npm ci`, then
-`npm run worker`. The sample reads public listings from Razorpay, Meesho
-and AiPrise. It needs network access and no credentials. Run
+`npm run worker`. The sample reads public listings from Razorpay, Meesho,
+AiPrise, SAP Fioneer, Freshworks and TransPerfect. It needs network access
+and sends no credentials. Run
 `npm run typecheck` and `npm test` for offline verification after install.
 
 `runPipeline(boards)` accepts a list of source, slug and company records.
-It reports each board's raw and listed totals, then counts listed jobs
+It reports each board's raw and listed totals, fetched jobs and failed
+boards per source, then counts listed jobs
 fetched, jobs after filtering and jobs after deduplication. A failed board
 produces an error. The CLI finishes the other boards and exits 1 if any
 failed. Ashby direct-link-only postings stay out of public results.

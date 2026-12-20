@@ -6,9 +6,10 @@ type Posting = Omit<Job, keyof CompanySlug | "skills">
 
 interface BoardApi {
   source: Source
-  url(slug: string): string
+  url(slug: string, offset: number): string
   rows(body: unknown): unknown
-  normalize(row: Row): Posting | null
+  total?(body: unknown, offset: number): number
+  normalize(row: Row, slug: string): Posting | null
 }
 
 export function record(value: unknown): Row {
@@ -68,24 +69,30 @@ export function connector(api: BoardApi, request: typeof fetch): SourceConnector
         return { ok: false, error: "Invalid board source or slug" }
       }
       try {
-        const response = await request(api.url(board.slug), {
-          signal: AbortSignal.timeout(15_000),
-          redirect: "error",
-        })
-        if (!response.ok) {
-          return {
-            ok: false,
-            error: "HTTP " + response.status,
-            status: response.status,
-            retryAfter: response.headers.get("retry-after") ?? undefined,
+        const rows: unknown[] = []
+        const signal = AbortSignal.timeout(15_000)
+        while (true) {
+          const response = await request(api.url(board.slug, rows.length), { signal, redirect: "error" })
+          if (!response.ok) {
+            return {
+              ok: false,
+              error: "HTTP " + response.status,
+              status: response.status,
+              retryAfter: response.headers.get("retry-after") ?? undefined,
+            }
           }
+          const body = await response.json()
+          const page = api.rows(body)
+          if (!Array.isArray(page)) throw new Error("Expected a jobs array")
+          const total = api.total?.(body, rows.length)
+          for (const row of page) rows.push(row)
+          if (total === undefined || rows.length >= total) break
+          if (!page.length) throw new Error("Incomplete board: empty page before advertised total")
         }
-        const rows = api.rows(await response.json())
-        if (!Array.isArray(rows)) throw new Error("Expected a jobs array")
         const jobs: Job[] = []
         for (const [index, row] of rows.entries()) {
           try {
-            const posting = api.normalize(record(row))
+            const posting = api.normalize(record(row), board.slug)
             if (posting) jobs.push(normalizeJob(board, posting))
           } catch (cause) {
             throw new Error("Posting " + (index + 1) + ": " + String(cause))

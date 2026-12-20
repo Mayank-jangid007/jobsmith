@@ -1,3 +1,6 @@
 export { greenhouse } from "./greenhouse.ts"
 export { lever } from "./lever.ts"
 export { ashby } from "./ashby.ts"
+export { workable } from "./workable.ts"
+export { smartrecruiters } from "./smartrecruiters.ts"
+export { recruitee } from "./recruitee.ts"

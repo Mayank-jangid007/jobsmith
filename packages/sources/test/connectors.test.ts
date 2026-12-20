@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { SourceConnector } from "@jobsmith/core"
-import { ashby, greenhouse, lever } from "../src/index.ts"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "../src/index.ts"
 
 const board = { company: "Example", slug: "example" }
 
@@ -68,6 +68,60 @@ test("Ashby counts unlisted exclusions and preserves India eligibility and offic
   })
 })
 
+test("Workable uses the shortcode, details and direct application URL", async () => {
+  const applyUrl = "https://apply.workable.com/example/j/ABC/apply/"
+  const result = await success(workable(fixture("https://www.workable.com/api/accounts/example?details=true", {
+    jobs: [{
+      shortcode: "ABC", title: "Developer", location: { city: "Pune", countryCode: "IN" },
+      description: "<p>React</p>", requirements: "SQL", application_url: applyUrl,
+    }],
+  })))
+  assert.deepEqual(result.jobs, [{
+    ...board, source: "workable", externalId: "ABC", title: "Developer", location: "Pune",
+    countries: ["IN"], description: "React\nSQL", skills: ["React", "SQL"], applyUrl,
+  }])
+})
+
+test("SmartRecruiters advances by returned rows and links to public postings", async () => {
+  let offset = 0
+  const result = await success(smartrecruiters(async input => {
+    assert.equal(input, "https://api.smartrecruiters.com/v1/companies/example/postings?limit=100&offset=" + offset)
+    return Response.json({ offset, totalFound: 2, content: [{
+      id: String(++offset), name: "Java Developer", location: { city: "Remote", country: "in" },
+      ref: "https://api.smartrecruiters.com/v1/companies/example/postings/" + offset,
+    }] })
+  }))
+  assert.equal(result.before, 2)
+  assert.equal(result.after, 2)
+  assert.deepEqual(result.jobs.map(job => job.externalId), ["1", "2"])
+  assert.deepEqual(result.jobs[1], {
+    ...board, source: "smartrecruiters", externalId: "2", title: "Java Developer", location: "Remote",
+    countries: ["in"], description: "", skills: ["Java"], applyUrl: "https://jobs.smartrecruiters.com/example/2",
+  })
+})
+
+test("an incomplete SmartRecruiters board fails instead of returning partial results", async () => {
+  const api = smartrecruiters(async () => Response.json({ totalFound: 1, content: [] }))
+  const result = await api.fetchJobs({ ...board, source: api.source })
+  if (result.ok) assert.fail("Expected an incomplete board error")
+  assert.match(result.error, /Incomplete board/)
+})
+
+test("Recruitee retains secondary locations, requirements and the form link", async () => {
+  const applyUrl = "https://example.recruitee.com/o/dev/c/new"
+  const result = await success(recruitee(fixture("https://example.recruitee.com/api/offers", {
+    offers: [{
+      id: 45, title: "Developer", city: "London", country_code: "GB",
+      locations: [{ city: "Pune", country_code: "IN" }], requirements: "<p>Python</p>",
+      careers_apply_url: applyUrl, careers_url: "https://example.recruitee.com/o/dev",
+    }],
+  })))
+  assert.deepEqual(result.jobs, [{
+    ...board, source: "recruitee", externalId: "45", title: "Developer", location: "London / Pune",
+    countries: ["GB", "IN"], description: "Python", skills: ["Python"], applyUrl,
+  }])
+})
+
 test("a valid empty board is a successful fetch", async () => {
   assert.deepEqual(await success(lever(async () => Response.json([]))), {
     ok: true, before: 0, after: 0, jobs: [],
@@ -84,7 +138,7 @@ test("a nested transport error identifies the failed lookup", async () => {
 })
 
 test("all connectors surface HTTP errors and Retry-After", async () => {
-  for (const create of [greenhouse, lever, ashby]) {
+  for (const create of [greenhouse, lever, ashby, workable, smartrecruiters, recruitee]) {
     const api = create(async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } }))
     assert.deepEqual(await api.fetchJobs({ ...board, source: api.source }), {
       ok: false, error: "HTTP 429", status: 429, retryAfter: "60",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { CompanySlug, Job } from "@jobsmith/core"
 import { match } from "@jobsmith/core"
-import { ashby, greenhouse, lever } from "@jobsmith/sources"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
 import { dedupeJobs, filterJobs } from "../src/jobs.ts"
 import { runPipeline } from "../src/pipeline.ts"
 
@@ -75,12 +75,15 @@ test("the pipeline prints every count and returns usable jobs across a partial o
       applyUrl: "https://jobs.lever.co/example-inc/b/apply",
     }])),
     ashby: ashby(async () => new Response(null, { status: 503 })),
+    workable: workable(unused), smartrecruiters: smartrecruiters(unused), recruitee: recruitee(unused),
   }, line => lines.push(line))
   assert.deepEqual(result.counts, { fetched: 3, afterFilter: 2, afterDedupe: 1 })
   assert.deepEqual(result.errors, ["ashby/other failed: HTTP 503"])
   assert.deepEqual(lines, [
     "greenhouse/example returned 2, listed 2", "lever/example-inc returned 1, listed 1",
-    "ashby/other failed: HTTP 503", "Fetched: 3", "After filter: 2", "After dedupe: 1",
+    "ashby/other failed: HTTP 503",
+    "greenhouse fetched: 2, failed boards: 0", "lever fetched: 1, failed boards: 0",
+    "ashby fetched: 0, failed boards: 1", "Fetched: 3", "After filter: 2", "After dedupe: 1",
   ])
   const [first] = result.jobs
   assert.ok(first)
@@ -90,7 +93,12 @@ test("the pipeline prints every count and returns usable jobs across a partial o
   })
 })
 
-test("all three built-in boards run with injected offline responses", async () => {
+async function unused(): Promise<Response> {
+  assert.fail("Unexpected board request")
+}
+
+test("all six built-in boards run with injected offline responses", async () => {
+  const lines: string[] = []
   const result = await runPipeline(undefined, {
     greenhouse: greenhouse(async () => Response.json({ jobs: [
       { id: 1, title: "Software Developer", location: { name: "India" }, absolute_url: job.applyUrl },
@@ -106,8 +114,19 @@ test("all three built-in boards run with injected offline responses", async () =
         jobUrl: "https://jobs.ashbyhq.com/example/c", applyUrl: "https://jobs.ashbyhq.com/example/c/application",
       },
     ] })),
-  }, () => {})
-  assert.deepEqual(result.counts, { fetched: 3, afterFilter: 3, afterDedupe: 3 })
+    workable: workable(async () => Response.json({ jobs: [
+      { shortcode: "d", title: job.title, location: { city: "Pune" }, url: "https://apply.workable.com/example/j/d/" },
+    ] })),
+    smartrecruiters: smartrecruiters(async () => Response.json({
+      totalFound: 1, content: [{ id: "123", name: job.title, location: { country: "in" } }],
+    })),
+    recruitee: recruitee(async () => Response.json({ offers: [
+      { id: 6, title: job.title, country: "India", careers_url: "https://example.recruitee.com/o/dev" },
+    ] })),
+  }, line => lines.push(line))
+  assert.deepEqual(result.counts, { fetched: 6, afterFilter: 6, afterDedupe: 6 })
   assert.deepEqual(result.errors, [])
-  assert.deepEqual(result.jobs.map(row => row.source), ["greenhouse", "lever", "ashby"])
+  const sources = ["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "recruitee"]
+  assert.deepEqual(result.jobs.map(row => row.source), sources)
+  for (const source of sources) assert.ok(lines.includes(source + " fetched: 1, failed boards: 0"))
 })

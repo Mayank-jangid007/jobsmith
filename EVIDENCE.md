@@ -88,6 +88,24 @@ Rules for this file:
   `npm test` exited 0 with 16 tests, 16 passed, 0 failed, 0 cancelled,
   0 skipped and 0 todo.
 
+### 2026-12-20 — Task 3, six public ATS connectors
+
+- Prompt summary — Add keyless Workable, SmartRecruiters and Recruitee
+  connectors, extend the India sample and print per-source and total counts.
+- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Result — Extended the shared Source type and registered all three
+  connectors. Added SAP Fioneer (fioneer), Freshworks (Freshworks) and
+  TransPerfect (transperfect). The CLI reports listed jobs fetched and
+  failed boards per source alongside board visibility and pipeline totals.
+- What was wrong and how it was fixed — The shared fetcher read one
+  response per board. SmartRecruiters paginates, so it now advances by
+  the number of rows received until totalFound is reached. An early empty
+  page fails the board. Public posting links replace JSON detail references.
+  SmartRecruiters list rows without descriptions yield title-only skills.
+- Verification — Typecheck exited 0 with 0 diagnostics. All 20 tests
+  passed. The two-page fixture returned 2 postings with 2 distinct IDs.
+  The six-board fixture fetched 1 listed job per source, 6 in total.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check
@@ -109,6 +127,26 @@ Rules for this file:
 - Verification — `npm run typecheck` ran `tsc --noEmit` and exited 0 with
   no diagnostics. `npm test` ran `node --test` and exited 0. The summary
   was 16 tests, 0 suites, 16 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo.
+
+### 2026-12-20 — Task 3, offline fixtures and one live worker attempt
+
+- Prompt summary — Test each new connector offline, including failures,
+  run typecheck and the full suite, then run the worker once and record counts.
+- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Result — Added normalization fixtures for all 3 new sources, tested HTTP
+  429 with Retry-After on all 6 and checked incomplete pagination. Offline
+  counts were 6 fetched, 6 after filter, 6 after dedupe for the sample and
+  3 fetched, 2 after filter, 1 after dedupe for the partial outage.
+- Verification — On Node v24.11.0, `npm run typecheck` exited 0 with no
+  diagnostics. `npm test` exited 0 with 20 tests, 0 suites, 20 passed,
+  0 failed, 0 cancelled, 0 skipped and 0 todo.
+- What went wrong and how it was handled — Network access was blocked.
+  The single `npm run worker` attempt exited 1 with DNS ENOTFOUND for all
+  6 hosts. Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee
+  each printed 0 fetched and 1 failed board. The CLI printed 0 fetched,
+  0 after filter and 0 after dedupe because no board responded. Recorded
+  the failures separately from fixture results. Live job counts remain
+  unknown and DNS access remains unresolved.
 
 ## Stage 5 — Debug
 
