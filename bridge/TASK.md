@@ -1,35 +1,24 @@
-# Task 2 — Worker core: contracts, three ATS connectors, filter, dedupe, tests
-Reasoning-Effort: high
+# Task 3 — Remaining ATS connectors and live worker run
+Reasoning-Effort: medium
 
 Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md exactly.
-Stage: Build + Test. This is one large task; make all changes in this run.
+Stage: Build + Test. One large task; make all changes in this run.
 
-Build the worker core in TypeScript:
+1. Add Workable, SmartRecruiters and Recruitee connectors in
+   packages/sources, same SourceConnector contract and error handling as
+   Greenhouse/Lever/Ashby. Public board JSON only, no key, no scraping.
+2. Add fixture tests for the three new connectors (no network in tests),
+   including one error case each.
+3. Extend the worker slug sample to cover all six sources with real
+   India-relevant company slugs, and make the worker CLI print per-source
+   counts plus total fetched / after filter / after dedupe.
+4. Run typecheck and the full test suite. Then run the worker live once
+   if network allows; record the exact counts. If network is blocked,
+   say so plainly in EVIDENCE.md, do not invent numbers.
+5. Update EVIDENCE.md Stage 3 and Stage 4 with this task: date, prompt
+   summary, model, reasoning level (medium), result, verification with
+   exact numbers, what went wrong and the fix.
 
-1. packages/core: shared types (Job, CompanySlug, Profile, MatchResult),
-   SourceConnector interface, PlanGate, and a match function that returns
-   matched skills, missing skills and a score. No silent filtering: filter
-   functions return counts before and after.
-2. packages/sources: Greenhouse, Lever and Ashby connectors using their
-   public board JSON APIs (no key). Each takes a company slug, returns
-   normalized Jobs with official apply URLs, and an explicit error on
-   failure. No scraping, no portal passwords.
-3. apps/worker: a fetch pipeline that runs connectors over a slug list,
-   filters India + junior/non-senior developer roles (title and location),
-   dedupes by company+title+location, and prints counts at every step:
-   fetched, after filter, after dedupe. Include a small built-in slug
-   sample so it runs without config.
-4. Tests with fixtures (no network in tests): connector normalization for
-   each of the three sources, filter counts, dedupe, match reasons.
-   Use node:test. Wire root package.json scripts: typecheck and test must
-   actually run. Add TypeScript config as needed.
-5. Update EVIDENCE.md Stage 3 (Build) and Stage 4 (Test) entries: date,
-   prompt summary, model, reasoning level (high), result, verification
-   (exact test/typecheck output summary), what went wrong and the fix.
-
-Rules:
-- Free tiers only, no new paid service, no secrets in repo.
-- Unknown screening answers are out of scope here; do not guess anything.
-- Do not touch apps/web or apps/agent beyond their README.
-- Run typecheck and tests before finishing; report exact results.
-- Do not push; the bridge pushes for review.
+Rules: free tiers only, no secrets, no portal scraping or passwords,
+no silent filtering (counts before/after), do not touch apps/web or
+apps/agent. Do not push; the bridge pushes for review.
