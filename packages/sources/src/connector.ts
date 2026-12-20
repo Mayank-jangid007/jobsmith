@@ -1,0 +1,103 @@
+import type { CompanySlug, Job, Source, SourceConnector } from "@jobsmith/core"
+import { decodeHTML } from "entities"
+
+type Row = Record<string, unknown>
+type Posting = Omit<Job, keyof CompanySlug | "skills">
+
+interface BoardApi {
+  source: Source
+  url(slug: string): string
+  rows(body: unknown): unknown
+  normalize(row: Row): Posting | null
+}
+
+export function record(value: unknown): Row {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Expected a JSON object")
+  }
+  return value as Row
+}
+
+export function optionalText(value: unknown): string {
+  if (value == null) return ""
+  if (typeof value !== "string") throw new Error("Expected text")
+  return value.trim()
+}
+
+export function required(value: unknown, field: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error("Invalid " + field)
+  return value.trim()
+}
+
+export function plainText(html: unknown): string {
+  return decodeHTML(optionalText(html)).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
+}
+
+function distinctText(values: unknown[]) {
+  const valuesSet = new Set(values.map(optionalText))
+  valuesSet.delete("")
+  return [...valuesSet]
+}
+
+// Keep structured country hints separate so they don't change the location dedupe key.
+export function locations(names: unknown[], codes: unknown[]) {
+  const countries = distinctText(codes)
+  const location = distinctText(names).join(" / ") || countries.join(" / ")
+  return countries.length ? { location, countries } : { location }
+}
+
+// Match whole skill names only. Keep punctuation in C++, C# and Node.js.
+const skillPattern = /(?<![\w+#])(?:TypeScript|JavaScript|Java|Python|C\+\+|C#|HTML|CSS|React|Angular|Vue|Node\.js|Spring Boot|Django|SQL|PostgreSQL|MongoDB|Kotlin|Swift|Rust|Golang|Docker|AWS|Git)(?![\w+#])/gi
+
+function normalizeJob(board: CompanySlug, posting: Posting): Job {
+  const url = new URL(posting.applyUrl)
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("Invalid application URL")
+  }
+  const text = posting.title + " " + posting.description
+  const skills = new Map<string, string>()
+  for (const skill of text.match(skillPattern) ?? []) skills.set(skill.toLowerCase(), skill)
+  return { ...board, ...posting, skills: [...skills.values()] }
+}
+
+export function connector(api: BoardApi, request: typeof fetch): SourceConnector {
+  return {
+    source: api.source,
+    async fetchJobs(board) {
+      if (board.source !== api.source || !/^[\w.-]+$/.test(board.slug) || /^\.+$/.test(board.slug)) {
+        return { ok: false, error: "Invalid board source or slug" }
+      }
+      try {
+        const response = await request(api.url(board.slug), {
+          signal: AbortSignal.timeout(15_000),
+          redirect: "error",
+        })
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: "HTTP " + response.status,
+            status: response.status,
+            retryAfter: response.headers.get("retry-after") ?? undefined,
+          }
+        }
+        const rows = api.rows(await response.json())
+        if (!Array.isArray(rows)) throw new Error("Expected a jobs array")
+        const jobs: Job[] = []
+        for (const [index, row] of rows.entries()) {
+          try {
+            const posting = api.normalize(record(row))
+            if (posting) jobs.push(normalizeJob(board, posting))
+          } catch (cause) {
+            throw new Error("Posting " + (index + 1) + ": " + String(cause))
+          }
+        }
+        return { ok: true, before: rows.length, after: jobs.length, jobs }
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : String(cause)
+        const detail = cause instanceof Error && cause.cause instanceof Error
+          ? " (" + cause.cause.message + ")" : ""
+        return { ok: false, error: error + detail }
+      }
+    },
+  }
+}

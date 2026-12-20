@@ -68,7 +68,47 @@ Rules for this file:
 
 ## Stage 3 — Build
 
+### 2026-12-20 — Task 2, TypeScript worker core
+
+- Prompt summary — Build shared job, profile, matching and plan contracts,
+  three public ATS connectors and a runnable India junior developer pipeline
+  with counts and a built-in board sample.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Added three npm workspaces, a lockfile and TypeScript checks.
+  Greenhouse, Lever and Ashby normalize listings with source IDs and official
+  links. The worker reports board visibility counts, filters on title and
+  location, and groups by company, title and location while retaining other
+  postings. Matching reports skill coverage and gaps.
+- What was wrong and how it was fixed — The registry was unreachable.
+  Installed pinned versions from a writable copy of the needed npm cache
+  entries. Country codes initially changed the display location and could
+  split a duplicate group. Kept those codes separate for India eligibility.
+- Verification — On Node v24.11.0, an offline `npm ci` added 7 packages.
+  `npm run typecheck` ran `tsc --noEmit` and exited 0 with no diagnostics.
+  `npm test` exited 0 with 16 tests, 16 passed, 0 failed, 0 cancelled,
+  0 skipped and 0 todo.
+
 ## Stage 4 — Test
+
+### 2026-12-20 — Task 2, offline fixtures and CLI smoke check
+
+- Prompt summary — Exercise normalization, filter counts, deduplication
+  and match explanations using node:test with no network in tests. Run
+  root typecheck and test scripts and record the results.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Covered all three board formats, plan decisions, skill scoring,
+  invalid responses, throttling, visibility, India eligibility, seniority
+  and duplicate links. The partial outage fixture logged 3 fetched, 2 after
+  filter and 1 after dedupe. The sample with injected responses returned
+  3 fetched, 3 after filter and 3 after dedupe.
+- What was wrong and how it was fixed — The separate live CLI smoke check
+  initially reported only `fetch failed`. Surfaced the nested transport
+  error and added a regression test. On rerun, `npm run worker` exited 1
+  with DNS `ENOTFOUND` for all three hosts. The three zero counts reflect
+  those failures. Live results remain unverified in this environment.
+- Verification — `npm run typecheck` ran `tsc --noEmit` and exited 0 with
+  no diagnostics. `npm test` ran `node --test` and exited 0. The summary
+  was 16 tests, 0 suites, 16 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo.
 
 ## Stage 5 — Debug
 

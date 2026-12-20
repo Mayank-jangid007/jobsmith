@@ -1,0 +1,9 @@
+{
+  "name": "@jobsmith/worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jobsmith/core": "*",
+    "@jobsmith/sources": "*"
+  }
+}
