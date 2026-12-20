@@ -34,8 +34,15 @@ while true; do
       # silently spend credits on the same task a second time.
       printf '%s' "$current" > bridge/.last_task_hash
       echo "New task found. Running Codex..."
-      codex exec "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
-      echo "Done. Result in bridge/RESULT.md — review before any push."
+      codex exec --sandbox workspace-write "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
+      echo "Done. Result in bridge/RESULT.md."
+      # Developer approved auto-push 20 Dec 2026: commit and push the
+      # result so it can be reviewed remotely. Never force-push.
+      if [ -n "$(git status --porcelain)" ]; then
+        git add -A
+        git commit -m "task result: $(head -1 bridge/TASK.md | sed 's/^# //')" >/dev/null 2>&1 || true
+        git push --quiet 2>/dev/null && echo "Pushed for review." || echo "Push failed - check git credentials."
+      fi
     fi
   fi
   sleep 60
