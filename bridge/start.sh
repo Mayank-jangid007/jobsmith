@@ -34,7 +34,11 @@ while true; do
       # silently spend credits on the same task a second time.
       printf '%s' "$current" > bridge/.last_task_hash
       echo "New task found. Running Codex..."
-      codex exec --sandbox workspace-write "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
+      # Reasoning level comes from the task file so evidence matches reality.
+      effort="$(grep -i '^Reasoning-Effort:' bridge/TASK.md | head -1 | awk '{print $2}' | tr '[:upper:]' '[:lower:]')"
+      case "$effort" in high|medium|low) ;; *) effort="medium" ;; esac
+      echo "Reasoning effort: $effort"
+      codex exec --ignore-user-config --sandbox workspace-write -c model_reasoning_effort="\"$effort\"" "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
       echo "Done. Result in bridge/RESULT.md."
       # Developer approved auto-push 20 Dec 2026: commit and push the
       # result so it can be reviewed remotely. Never force-push.

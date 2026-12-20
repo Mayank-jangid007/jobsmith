@@ -1,4 +1,5 @@
 # Task 1 — Planning and scaffolding (high reasoning)
+Reasoning-Effort: high
 
 You are working in the Jobsmith repository. Read README.md, AGENTS.md and
 EVIDENCE.md first and follow AGENTS.md exactly.
@@ -37,3 +38,9 @@ Rules:
   unclear.
 
 Retry note: previous run was read-only and created no files. Write access is now enabled; do the full task.
+
+Retry 2: approval policy fixed in bridge script. Create the files now.
+
+Retry 3: sandbox_mode config override added. Create the files now.
+
+Retry 4: root cause found - codex exec is read-only by default and user config/trust can force it back. Bridge now uses --ignore-user-config --sandbox workspace-write.
