@@ -87,6 +87,7 @@ async function hasBrowser(t: TestContext) {
     try {
       browser = await chromium.launch()
     } catch (error) {
+      if (process.env.GITHUB_ACTIONS === "true") throw error
       if (!(error instanceof Error) || !error.message.includes("Executable doesn't exist")) throw error
       unavailable = "Chromium is missing. Run npx playwright install chromium."
     }

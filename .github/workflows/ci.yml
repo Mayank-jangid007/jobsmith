@@ -12,10 +12,12 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: '24.11.0'
           cache: npm
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Install Chromium headless shell for the offline agent tests
+        run: npx --no playwright install --with-deps --only-shell chromium
       - run: npm test
       - run: npm run build

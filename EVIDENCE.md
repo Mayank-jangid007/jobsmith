@@ -244,6 +244,28 @@ Rules for this file:
 - Live limitation — Local DNS could not resolve either Workable host.
   The actual Fioneer redirect headers and live job count remain unverified.
 
+### 2026-12-21 — Task 8, reproduce the CI install failure
+
+- Prompt summary — Replay the failed push workflow from a clean checkout,
+  identify the first failing step and correct it without changing app behavior.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning.
+- Root cause — Commit `557f0ea` added TypeScript 5.9.3 and Node types
+  24.10.1 to the web manifest without updating the root lockfile. The
+  existing installation used the root Node types 24.13.2, so local checks
+  bypassed the mismatch. The earlier Task 6 dry run preceded that change.
+- Reproduction — Registry DNS failed on the first clean `npm ci`. With
+  cached npm metadata on macOS x64, Node 24.11.0 and npm 11.6.1, clean
+  checkouts of `f06edfa`, `89b6caf` and `e2421f1` each exited 1 at
+  `npm ci` with EUSAGE. All three reported missing `@types/node@24.10.1`
+  and `undici-types@7.16.0` before typecheck or browser setup. The parent
+  of `557f0ea` passed the dry run. Hosted logs were unavailable.
+- Fix and verification — Matched the web Node types to the root 24.13.2,
+  kept both web development dependencies and regenerated the lockfile
+  with `npm install --package-lock-only`. A repeat left it byte-identical.
+  A clean `npm ci --dry-run --os=linux --cpu=x64 --libc=glibc` resolved
+  111 packages, including Playwright and the Linux Next.js and Tailwind
+  binaries. No runtime dependencies or application code changed.
+
 ## Stage 6 — Refactor
 
 ### 2026-12-21 — Task 6, shared connector failures
@@ -333,3 +355,32 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 9. ambiguous response locks out a second submission
 10. pre-existing confirmation cannot become proof
 11. a new question between fields stops filling before the next control
+
+### 2026-12-21 — Task 8, make push verification reproducible
+
+- Prompt summary — Pin Node, check npm caching and browser coverage,
+  run the local checks and leave the proving push to the bridge.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning.
+- Result — Pinned Node 24.11.0, keyed the npm cache on the root lockfile
+  and kept `npm ci`. Every full run includes the 11 agent fixtures above.
+  After typecheck, the installed Playwright CLI installs the Chromium
+  headless shell and system dependencies. A missing executable could
+  previously skip those tests on Actions. It now fails there. Local
+  runs still give an explicit skip reason when Chromium is absent.
+- Verification — Checked the YAML push trigger, read-only permissions
+  and 7 steps. With `GITHUB_ACTIONS=true` and an empty browser directory,
+  one targeted fixture failed as intended with 0 skips. In the working
+  tree, `npm run typecheck` exited 0 with 0 diagnostics. `npm test` exited
+  0 with 44 tests, 0 suites, 33 passed, 0 failed, 0 cancelled, 11 skipped
+  for missing Chromium and 0 todo. `npm run build` exited 0 with 4/4
+  static pages generated.
+- Clean install limits — Registry and Playwright download hosts failed
+  DNS resolution. The full offline install passed lock validation but
+  lacked the Playwright Core 1.57.0 tarball. A separate clean, cached
+  install of the six non-agent workspaces added 107 packages. Their
+  29 tests passed, web typecheck passed and the build generated 4/4
+  static pages. Full local checks used the existing Playwright Core
+  1.57.0 link. A separate local headless shell probe exited with SIGTRAP.
+- Hosted status — No push or green run verified. The bridge push will
+  trigger the proving run on Ubuntu 24.04, including the full install
+  and real Chromium fixtures.
