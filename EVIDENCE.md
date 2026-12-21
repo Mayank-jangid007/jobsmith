@@ -129,6 +129,28 @@ Rules for this file:
   Coming Soon label and four HTTPS board links. Five simulated clicks
   verified tracker counts and list length across changes and undo.
 
+### 2026-12-21 — Task 5, apply agent and proof
+
+- Prompt summary — Build Basic resume and answer providers plus a paid
+  Playwright agent that pauses on unknowns, prevents duplicates and
+  records a result for each run. Leave the website untouched.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Added the provider workspaces and agent. The core plan gate
+  runs before launch. The engine uses isolated contexts, approved ATS
+  hosts and DOM text. It records pending actions, failures, new receipt
+  text or an unconfirmed attempt. A SQLite partial unique index protects
+  the user and canonical job across workers and restarts. Blocked runs
+  leave separate proof. No web files changed.
+- What went wrong and how it was handled — A form could insert a new
+  question between fills. Added checks before each field and in the
+  same browser task as the click. Registry DNS failed. Used a local
+  node_modules link to cached playwright-core 1.57.0 for verification.
+  The agent manifest and lockfile specify playwright 1.57.0. A clean
+  registry install remains unverified.
+- Verification — npm accepted the lockfile in offline package-lock-only
+  mode. The agent dependency tree resolved in the lockfile. Root
+  `npm run typecheck` exited 0 with no diagnostics on Node v24.11.0.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check
@@ -170,6 +192,29 @@ Rules for this file:
   0 after filter and 0 after dedupe because no board responded. Recorded
   the failures separately from fixture results. Live job counts remain
   unknown and DNS access remains unresolved.
+
+### 2026-12-21 — Task 5, offline application safety checks
+
+- Prompt summary — Test provider boundaries, duplicate prevention, form
+  completion, challenge stops and confirmation using controlled fixtures.
+  Run typecheck and the full suite. Never submit a real application.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Unit tests exercised ownership, conflicting answers, plan
+  denials, URL checks, launch failure and durable duplicate blocking.
+  Browser fixtures cover file and option selection, questions, CAPTCHA,
+  login, OTP, changed forms, off-site actions and uncertain or stale
+  receipts. No live boards or real applications were used.
+- What went wrong and how it was handled — A localhost listener failed
+  with EPERM, so the fixtures use offline Playwright routes. Chromium
+  was missing. Installation failed with EPERM in the default cache and
+  DNS ENOTFOUND on the download hosts in a writable cache. Local Chrome
+  and headless shell probes exited with SIGABRT or SIGTRAP. A temporary
+  jsdom adapter exercised the same agent scenarios with simulated browser
+  methods. Real Playwright browser behavior remains unverified.
+- Verification — `npm run typecheck` exited 0. `npm test` exited 0 with
+  42 tests, 0 suites, 31 passed, 0 failed, 0 cancelled, 11 Chromium
+  fixtures skipped and 0 todo. The separate jsdom simulation passed
+  15 of 15 agent checks, including those 11 scenarios.
 
 ## Stage 5 — Debug
 

@@ -1,0 +1,205 @@
+import assert from "node:assert/strict"
+import { after, test, type TestContext } from "node:test"
+import { DatabaseSync } from "node:sqlite"
+import { chromium, type Browser } from "playwright"
+import { ApplicationTracker } from "@jobsmith/core/tracker"
+import { basicAnswerProvider } from "@jobsmith/answers"
+import { basicResumeProvider } from "@jobsmith/resume"
+import { apply, type Application, type Dependencies } from "../src/index.ts"
+
+const key = { userId: "candidate", jobId: "canonical" }
+const request: Application = {
+  profile: { userId: key.userId, skills: [], fullName: "Sam Example", email: "sam@example.test" },
+  jobId: key.jobId,
+  job: {
+    source: "lever", company: "Fixture", slug: "fixture", externalId: "123",
+    title: "Developer", location: "India", skills: [], description: "",
+    applyUrl: "https://jobs.lever.co/fixture/123/apply",
+  },
+  saved: [{ userId: key.userId, question: "Can you relocate?", value: "Yes" }],
+}
+
+function setup(t: TestContext) {
+  const db = new DatabaseSync(":memory:")
+  t.after(() => db.close())
+  const tracker = new ApplicationTracker(db)
+  let starts = 0
+  const deps: Dependencies = {
+    tracker, entitlement: async () => ({ plan: "basic", active: true }),
+    answer: basicAnswerProvider,
+    resume: basicResumeProvider({
+      userId: key.userId,
+      file: { name: "resume.pdf", mediaType: "application/pdf", bytes: Buffer.from("fixture") },
+    }),
+    getBrowser: async () => { starts++; throw new Error("private details") },
+  }
+  return { deps, tracker, starts: () => starts }
+}
+
+test("Free and unknown entitlements record failures without starting a browser", async t => {
+  const { deps, tracker, starts } = setup(t)
+  for (const entitlement of [null, { plan: "free", active: true } as const]) {
+    const proof = await apply(request, { ...deps, entitlement: async () => entitlement })
+    assert.equal(proof.state, "failed")
+    assert.deepEqual(tracker.history(key).at(-1), proof)
+  }
+  assert.equal(starts(), 0)
+})
+
+test("rejects unrelated hosts, credentials, other boards and insecure URLs before launch", async t => {
+  const { deps, starts } = setup(t)
+  for (const applyUrl of [
+    "https://jobs.lever.co.example.test/fixture/123", "https://example.test@jobs.lever.co/fixture/123",
+    "https://jobs.lever.co/other/123", "http://jobs.lever.co/fixture/123",
+  ]) {
+    const proof = await apply({ ...request, job: { ...request.job, applyUrl } }, deps)
+    assert.equal(proof.state, "failed")
+  }
+  assert.equal(starts(), 0)
+})
+
+test("duplicate attempts never open a context or replace the original record", async t => {
+  const { deps, tracker, starts } = setup(t)
+  const id = tracker.claim(key)!
+  assert.equal((await apply(request, deps)).state, "failed")
+  const first = tracker.finish(id, { state: "unconfirmed", reason: "Connection lost" })
+  const duplicate = await apply(request, deps)
+  assert.equal(duplicate.state, "failed")
+  assert.deepEqual(tracker.history(key)[0], first)
+  assert.deepEqual(tracker.history(key).at(-1), duplicate)
+  assert.equal(starts(), 0)
+})
+
+test("browser startup failure leaves a safe reason and a retryable claim", async t => {
+  const { deps, tracker, starts } = setup(t)
+  const result = await apply(request, deps)
+  assert.equal(result.state, "failed")
+  assert.match(result.reason, /opening an isolated browser context/)
+  assert.deepEqual(tracker.history(key), [result])
+  assert.ok(tracker.claim(key))
+  assert.equal(starts(), 1)
+})
+
+let browser: Browser
+let unavailable: string | undefined
+async function hasBrowser(t: TestContext) {
+  if (!browser && !unavailable) {
+    try {
+      browser = await chromium.launch()
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("Executable doesn't exist")) throw error
+      unavailable = "Chromium is missing. Run npx playwright install chromium."
+    }
+  }
+  if (unavailable) t.skip(unavailable)
+  return !!browser
+}
+after(async () => { await browser?.close() })
+
+const standard = `
+  <label for="name">Full name *</label><input id="name" required>
+  <label>Email<input id="email" type="email" required></label>
+  <label>Can you relocate?<select id="move" required>
+    <option value="">Choose</option><option value="n">No</option><option value="y">Yes</option>
+  </select></label>
+  <label>Resume<input id="cv" type="file" required></label>`
+
+function fixture(t: TestContext, extra = "", message = "Application received!") {
+  const { deps, tracker } = setup(t)
+  const submissions: string[] = []
+  let visits = 0
+  const body = `<!doctype html><form method="post">${standard}${extra}
+    <button type="submit">Submit application</button></form>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        const file = document.querySelector("#cv").files[0]
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value, document.querySelector("#move").value,
+          file.name, file.type, file.size]))
+        document.body.textContent = ${JSON.stringify(message)}
+      })
+    </script>`
+  deps.getBrowser = async () => browser
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") submissions.push(event.text()) })
+    visits++
+    await route.fulfill({ contentType: "text/html", body })
+  }
+  return { deps, tracker, submissions, visits: () => visits }
+}
+
+test("offline form fills, uploads, confirms, closes and blocks another run", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, tracker, submissions, visits } = fixture(t)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(proof.confirmation, "Application received!")
+  assert.deepEqual(tracker.history(key), [proof])
+  assert.equal((await apply(request, deps)).state, "failed")
+  assert.equal(visits(), 1)
+  assert.deepEqual(submissions, [JSON.stringify(["Sam Example", "sam@example.test", "y", "resume.pdf", "application/pdf", 7])])
+  assert.equal(browser.contexts().length, 0)
+})
+
+for (const [description, kind, extra] of [
+  ["an unknown question", "question", "<label>Preferred shift?<select><option>Day</option><option>Night</option></select></label>"],
+  ["a CAPTCHA widget", "captcha", '<div class="g-recaptcha"></div>'],
+  ["a login wall", "login", '<input type="password">'],
+  ["an OTP input", "otp", '<input autocomplete="one-time-code">'],
+  ["an accessible verification prompt", "otp", '<input aria-label="Verification code">'],
+  ["an off-site action", "review", '<script>document.forms[0].action = "https://example.test/elsewhere"</script>'],
+  ["a CAPTCHA revealed during fill", "captcha", '<script>document.querySelector("#email").oninput = () => document.body.append("CAPTCHA")</script>'],
+] as const) {
+  test("offline form pauses before submit for " + description, async t => {
+    if (!await hasBrowser(t)) return
+    const { deps, tracker, submissions } = fixture(t, extra)
+    const proof = await apply(request, deps)
+    assert.equal(proof.state, "paused")
+    assert.equal(proof.pending.kind, kind)
+    if (kind === "question") assert.deepEqual(proof.pending, {
+      kind: "question", text: "Preferred shift?", options: ["Day", "Night"],
+    })
+    assert.deepEqual(tracker.history(key), [proof])
+    assert.deepEqual(submissions, [])
+    assert.equal(browser.contexts().length, 0)
+  })
+}
+
+test("ambiguous response locks out a second submission", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, tracker, submissions, visits } = fixture(t, "", "Thanks. Application not submitted.")
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "unconfirmed")
+  assert.equal((await apply(request, deps)).state, "failed")
+  assert.deepEqual(tracker.history(key)[0], proof)
+  assert.equal(submissions.length, 1)
+  assert.equal(visits(), 1)
+})
+
+test("pre-existing confirmation cannot become proof", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t, "<p>Application received!</p>")
+  assert.equal((await apply(request, deps)).state, "failed")
+  assert.deepEqual(submissions, [])
+})
+
+test("a new question between fields stops filling before the next control", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t, `<script>
+    document.querySelector("#name").oninput = () => {
+      const label = document.createElement("label")
+      label.textContent = "Notice period?"
+      const input = document.createElement("input")
+      input.oninput = () => console.log("unexpected fill")
+      label.append(input)
+      document.querySelector("#name").after(label)
+    }
+  </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.deepEqual(proof.pending, { kind: "question", text: "Notice period?" })
+  assert.deepEqual(submissions, [])
+})

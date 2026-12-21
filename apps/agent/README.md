@@ -4,3 +4,19 @@ The TypeScript Playwright engine applies on authorized official forms in
 one isolated browser context per user. Use the resume and answer providers.
 Pause for unknown questions, CAPTCHA, OTP or login, and record the tracker
 entry and confirmation state for each application.
+
+Call `apply` from trusted server code with the authorized profile, saved
+answers, approved job and canonical job ID. Supply a server entitlement
+lookup, providers and an `ApplicationTracker` backed by a shared private
+`node:sqlite` database. Use `tracker.history({ userId, jobId })` for proof.
+Resolve pending input on the user's side and run again with fresh data.
+Review submitting or unconfirmed entries manually. A retry cannot clear them.
+
+This version supports a single native form on a recognized HTTPS ATS host,
+with labeled text, select and resume controls and a clear submit button.
+It restricts requests to the board origin and blocks redirects. Custom
+domains, embedded forms and unsupported controls require manual review.
+Each context closes after the run, so login sessions do not persist.
+For the offline browser tests, install Chromium as described in
+`docs/decisions.md`. The test transport serves local HTML and disables
+network access in the browser context.

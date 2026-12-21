@@ -10,5 +10,12 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["packages/core/**/*.ts", "packages/sources/**/*.ts", "apps/worker/**/*.ts"]
+  "include": [
+    "packages/core/**/*.ts",
+    "packages/sources/**/*.ts",
+    "apps/worker/**/*.ts",
+    "packages/answers/**/*.ts",
+    "packages/resume/**/*.ts",
+    "apps/agent/**/*.ts"
+  ]
 }
