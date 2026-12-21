@@ -1,61 +1,77 @@
 # Jobsmith
 
-Resume-matched jobs for India fresher and junior developers, with an agent that
-applies on official company job boards — and stops to ask when a form asks
-something it does not know.
+[Live demo](https://jobsmith-roan.vercel.app) · [Open the sample dashboard](https://jobsmith-roan.vercel.app/demo)
 
-## The problem
+Jobsmith helps freshers and junior developers in India find jobs that match
+their resume. Each match shows which skills overlap and which are missing.
 
-A fresher developer in India spends hours every day searching portals, most of
-which show senior roles, sales roles, or jobs that need 3+ years. Applying is
-the same form filled again and again. Auto-apply bots exist, but they blast
-applications, guess answers, and ask for portal passwords.
+The dashboard uses **labelled demo data**. Try changing a job's status or
+undoing a change. Refreshing resets the tracker. Links open official company
+boards, and the demo never submits an application.
 
-Jobsmith takes the opposite approach:
+## Plans
 
-- Jobs come only from official company boards (Greenhouse, Lever, Ashby,
-  Workable, SmartRecruiters, Recruitee) and a job-data API — no portal
-  scraping, no passwords.
-- The user uploads a resume once. Jobs are matched against real skills and
-  experience, with a match reason shown for every job.
-- Free plan: matched jobs, the user applies himself.
-- Paid plan: an agent fills the official form and applies, with proof and a
-  tracker for every application.
-- If a form asks something unknown, the agent stops and asks the user.
-  It never guesses.
+| Plan | How it works |
+| --- | --- |
+| Free | Review explained matches and apply yourself on the company board. |
+| Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
+| Advance (planned) | Adds a resume tailored to each job. |
 
-## Research behind it (19 Dec 2026)
+The Basic agent runs separately from the demo. It pauses for an unknown
+question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
+passwords.
 
-- 646 company boards with India jobs verified through public ATS APIs
-  (6,198 slugs tried, 5,455 live boards).
-- 11,980 India jobs on clean boards; 437 India non-senior developer jobs;
-  only 21 with junior/intern in the title — companies rarely say "junior",
-  so the worker reads experience from the job description.
-- Headcount Labs sample: 55 clean India junior developer jobs, 0 login walls,
-  apply links on direct company/ATS forms.
+## Run locally
 
-## Stack
+Use Node.js 24 or newer. Run these commands from the repository root.
 
-- Next.js + TypeScript + Tailwind (web)
-- TypeScript worker (job fetching, filtering, matching)
-- Neon Postgres (database), Cloudflare R2 (resume files)
-- Playwright (apply agent, one browser context per user)
-- Gemini / OpenRouter (resume parsing, unknown-question help)
+```sh
+npm install
+npm run typecheck
+npm test
+npm run worker
+npm run dev
+```
 
-## Refresh jobs
+Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
+The worker is a separate, one-time network check. You can start the web demo
+even if the worker cannot reach a board.
 
-Use Node.js 24 or newer. From the repository root, install dependencies
-with `npm ci`, then run `npm run worker` for a single refresh.
+The worker reads six public boards without credentials. It reports raw and
+listed counts per board, jobs and failures per source, and totals before
+filtering, after filtering and after deduplication. If a board fails, the
+worker finishes the others and exits 1. Results stay in memory.
 
-The worker reads six public company boards over the network without
-credentials. It reports raw and listed counts per board, fetched jobs
-and failures per source, then totals before filtering, after filtering
-and after deduplication. If any board fails, the worker finishes the
-others and exits 1. The results stay in memory. The web demo keeps its
-labelled sample data and the worker submits no applications.
+The last local run skipped 11 browser tests because Chromium was unavailable.
+[Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
+system dependencies before running the tests and building the web app.
 
-## Status
+## Architecture
 
-In active development for the GeeksforGeeks x OpenAI Build with Codex
-challenge. See `EVIDENCE.md` for the stage-by-stage build log and
-`AGENTS.md` for the rules the coding agent follows.
+| Workspace | Responsibility |
+| --- | --- |
+| `apps/web` | Next.js, TypeScript and Tailwind landing page and demo dashboard |
+| `apps/worker` | Fetch, filter, deduplicate and match jobs |
+| `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
+| `packages/core` | Shared job and profile types, skill matching and plan checks |
+| `packages/sources` | Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee |
+| `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
+| `packages/answers` | AnswerProvider resolves profile fields and saved answers |
+
+The provider interfaces let Advance add tailoring without changing the
+apply engine. The `bridge/` scripts run development tasks on the laptop.
+
+## Job-source research
+
+On 19 December 2026, the developer tested 6,198 company board identifiers.
+Of 5,455 live boards, **646 had jobs in India**. The cleaned boards yielded
+11,980 India jobs, including **437 non-senior developer roles**. Only 21
+had junior or intern in the title, so a title-only search for those words
+would miss many potential matches.
+
+A separate Headcount Labs sample contained **55 clean India junior developer
+jobs** with direct company or ATS links and **0 login walls**. Headcount
+was part of the research. The current worker uses the six connectors above.
+
+See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
+and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.

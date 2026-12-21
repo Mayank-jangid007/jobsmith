@@ -5,7 +5,7 @@ Each entry: date, lifecycle stage, prompt given, model, reasoning level,
 result, and what was wrong and how it was fixed.
 
 Rules for this file:
-- Entries are written when the work happens, not reconstructed later.
+- Record work as it happens. Identify sources for later clarifications.
 - Only work actually done by Codex is credited to Codex. Research, design
   and review done by the developer (with AI assistance) are labelled as such.
 - A `/status` screenshot is saved for major stages under `docs/evidence/`.
@@ -14,17 +14,23 @@ Rules for this file:
 
 ### 2026-12-19 — Job-source research (developer-led, before Codex build)
 
-- What: Tested where India fresher developer jobs actually come from.
+- Prompt summary — Identify reliable sources of India fresher developer
+  jobs. This summarizes the research goal. No original prompt was recorded.
+- Model and reasoning — Developer-led before Codex. No model or reasoning
+  level was recorded for the research.
+- Verification — The developer tested the following sources and samples.
   Six ATS public APIs, six free remote feeds, five aggregator APIs,
   slug discovery across 6,198 company boards, and a clean Headcount Labs
   India junior sample.
-- Key numbers: 646 India-relevant boards; 437 India non-senior developer
+- Result — 646 India-relevant boards; 437 India non-senior developer
   jobs; 21 junior-title jobs; remote feeds gave ~1 India job total;
   Headcount sample 55 clean junior jobs, 0 login walls.
-- Decision: Basic sourcing = 6 ATS APIs (direct apply forms) + Headcount
-  Labs (volume) + remote feeds as Free extra. No portal scraping.
-- Codex role: none yet. First Codex task is to validate this research
-  summary against the repo docs and turn it into the worker design.
+- What went wrong and how it was handled — Remote feeds yielded about
+  one India job and few titles explicitly identified junior roles. The
+  sourcing plan prioritized six ATS APIs and Headcount Labs, kept remote
+  feeds as a Free extra and avoided requiring a junior keyword.
+- Source — Original developer research summary and README, clarified
+  during Task 7. No Codex run was involved in this stage.
 
 ## Stage 2 — Plan
 
@@ -33,7 +39,7 @@ Rules for this file:
 - Prompt summary — Validate README.md against AGENTS.md, plan the lifecycle,
   build order, contracts, data and risks, then scaffold npm workspaces and
   document each app and package without adding application code.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Found no direct conflicts. Wrote `docs/PLAN.md`, a private root
   `package.json` and seven app and package READMEs. Documented when to stop
   for user input and how to keep Basic separate from future Advance.
@@ -53,7 +59,7 @@ Rules for this file:
 
 - Prompt summary — Recheck the plan and create any missing workspace
   files after the sandbox change. Leave the work uncommitted.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — The plan, private manifest and seven READMEs were already
   tracked. Rechecked README.md against AGENTS.md and found no direct
   conflict. Clarified duplicate handling in `docs/PLAN.md`.
@@ -73,7 +79,7 @@ Rules for this file:
 - Prompt summary — Build shared job, profile, matching and plan contracts,
   three public ATS connectors and a runnable India junior developer pipeline
   with counts and a built-in board sample.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Added three npm workspaces, a lockfile and TypeScript checks.
   Greenhouse, Lever and Ashby normalize listings with source IDs and official
   links. The worker reports board visibility counts, filters on title and
@@ -92,7 +98,7 @@ Rules for this file:
 
 - Prompt summary — Add keyless Workable, SmartRecruiters and Recruitee
   connectors, extend the India sample and print per-source and total counts.
-- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), medium reasoning requested.
 - Result — Extended the shared Source type and registered all three
   connectors. Added SAP Fioneer (fioneer), Freshworks (Freshworks) and
   TransPerfect (transperfect). The CLI reports listed jobs fetched and
@@ -111,7 +117,7 @@ Rules for this file:
 - Prompt summary — Build a dark Next.js, TypeScript and Tailwind landing
   page with research and plans, plus a login-free demo with explained
   matches, official links and a local tracker.
-- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), medium reasoning requested.
 - Result — Added / and /demo, root dev and build scripts, and two web
   tests. Four sample jobs use the shared Job, Profile, MatchResult and
   match function. The tracker supports changing and undoing a status.
@@ -134,7 +140,7 @@ Rules for this file:
 - Prompt summary — Build Basic resume and answer providers plus a paid
   Playwright agent that pauses on unknowns, prevents duplicates and
   records a result for each run. Leave the website untouched.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Added the provider workspaces and agent. The core plan gate
   runs before launch. The engine uses isolated contexts, approved ATS
   hosts and DOM text. It records pending actions, failures, new receipt
@@ -158,7 +164,7 @@ Rules for this file:
 - Prompt summary — Exercise normalization, filter counts, deduplication
   and match explanations using node:test with no network in tests. Run
   root typecheck and test scripts and record the results.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Covered all three board formats, plan decisions, skill scoring,
   invalid responses, throttling, visibility, India eligibility, seniority
   and duplicate links. The partial outage fixture logged 3 fetched, 2 after
@@ -177,7 +183,7 @@ Rules for this file:
 
 - Prompt summary — Test each new connector offline, including failures,
   run typecheck and the full suite, then run the worker once and record counts.
-- Model and reasoning — Codex (GPT-6), medium reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), medium reasoning requested.
 - Result — Added normalization fixtures for all 3 new sources, tested HTTP
   429 with Retry-After on all 6 and checked incomplete pagination. Offline
   counts were 6 fetched, 6 after filter, 6 after dedupe for the sample and
@@ -198,7 +204,7 @@ Rules for this file:
 - Prompt summary — Test provider boundaries, duplicate prevention, form
   completion, challenge stops and confirmation using controlled fixtures.
   Run typecheck and the full suite. Never submit a real application.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Unit tests exercised ownership, conflicting answers, plan
   denials, URL checks, launch failure and durable duplicate blocking.
   Browser fixtures cover file and option selection, questions, CAPTCHA,
@@ -222,7 +228,7 @@ Rules for this file:
 
 - Prompt summary — Diagnose the live `workable/fioneer` redirect failure,
   correct the connector and reproduce it with an offline fixture.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Root cause and fix — The [Workable accounts URL](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page)
   can redirect to the [public widget API](https://job-data-labs.github.io/guides/workable-recruitee-personio-feeds/).
   Our shared fetcher sets `redirect: "error"`, so Node rejected the redirect
@@ -244,7 +250,7 @@ Rules for this file:
 
 - Prompt summary — Consolidate error handling in `packages/sources` while
   preserving connector behavior and test coverage.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - What was wrong and how it was fixed — The 6 connectors already shared
   one fetch loop, but it built failures in several places and rethrew
   posting errors. One `connectorFailure` helper now returns board validation,
@@ -260,13 +266,36 @@ Rules for this file:
 
 ## Stage 7 — Deploy
 
+### 2026-12-21 — Vercel deployment and Task 7 documentation
+
+- Prompt summary — Document the Vercel deployment, add the live demo
+  and local instructions to README, audit all eight stages against
+  bridge RESULT history and rerun typecheck and tests.
+- Model and reasoning — Codex (gpt-6.3-astra), medium reasoning for
+  Task 7 documentation and checks. The developer reported the deployment.
+  No separate deployment model or reasoning level was recorded.
+- What went wrong and how it was fixed — The first Vercel build failed
+  because the web workspace lacked two development dependencies. Commit
+  `557f0ea` added `typescript` 5.9.3 and `@types/node` 24.10.1 to
+  `apps/web/package.json`.
+- Result — Vercel project `jobsmith` uses root directory `apps/web`. The
+  developer reported that the redeploy reached Ready and verified that
+  [the live URL](https://jobsmith-roan.vercel.app) opened. The Task 7
+  recheck could not resolve the host locally.
+- Verification — Checked both dependencies in the commit and reviewed
+  all 8 stages. Model identifiers for Tasks 1–6 come from the recorded
+  `bridge/RESULT.md` headers. On Node v24.11.0, `npm run typecheck`
+  exited 0 with 0 diagnostics. `npm test` exited 0 with 44 tests,
+  0 suites, 33 passed, 0 failed, 0 cancelled, 11 Chromium tests skipped
+  and 0 todo. Stage 8 lists the skipped scenarios.
+
 ## Stage 8 — Automate
 
 ### 2026-12-21 — Task 6, push CI and worker refresh
 
 - Prompt summary — Run install, typecheck, tests and the web build on push.
   Make the worker refresh command available and document the results.
-- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Added `.github/workflows/ci.yml` with read-only repository
   access, Node 24, `npm ci`, typecheck, Playwright Chromium headless shell
   and system dependencies, the full suite and the web build. The root
