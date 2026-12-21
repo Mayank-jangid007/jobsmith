@@ -1,24 +1,21 @@
-# Task 6 — Debug, refactor, CI and evidence completion
-Reasoning-Effort: high
+# Task 7 — Evidence pack final and README live link
+Reasoning-Effort: medium
 
-Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md exactly.
-Stages: Debug + Refactor + Automate. One large task, all changes in this run.
+Read AGENTS.md and EVIDENCE.md first. Follow AGENTS.md exactly.
+Stages: Deploy + final documentation. One large task.
 
-1. Debug: fix the Workable connector redirect failure seen in the live run
-   (workable/fioneer: fetch failed, unexpected redirect). Add a regression
-   test with a fixture. Report root cause in EVIDENCE.md Stage 5.
-2. Refactor: remove duplicated connector error handling into one shared
-   helper in packages/sources, keep behaviour identical, tests must pass
-   unchanged in count or grow. Record in EVIDENCE.md Stage 6.
-3. Automate: add GitHub Actions CI (.github/workflows/ci.yml) running
-   install, typecheck, test and web build on push. Add a worker refresh
-   script entry (npm run worker) documented in README. Record Stage 8.
-4. Evidence: complete EVIDENCE.md entries for Stages 5, 6 and 8 with date,
-   prompt summary, model, reasoning level (high), result, verification
-   with exact numbers, what went wrong and the fix. Leave Stage 7
-   (Deploy) for the live URL entry.
-5. Run typecheck, full tests and web build. Report exact results.
-   Browser tests that cannot run must be named, not hidden.
-
-Rules: free tiers only, no secrets, no portal scraping/passwords, no
-silent filtering, demo data stays labelled. Do not push; bridge pushes.
+1. README: add live demo link https://jobsmith-roan.vercel.app near the
+   top, what the product does, Free/Basic/Advance, how to run locally
+   (install, typecheck, test, worker, web dev), architecture layout,
+   research numbers (646 boards, 437 India junior developer jobs,
+   Headcount sample), and honest limits (demo data labelled, browser
+   tests skipped locally, CI installs Chromium).
+2. EVIDENCE.md: complete Stage 7 (Deploy) — Vercel project jobsmith,
+   root directory apps/web, first build failed on missing typescript
+   and @types/node, fixed, redeploy Ready, live URL verified opening.
+   Then check all 8 stages have date, stage, prompt summary, model,
+   reasoning level, result, verification numbers, what went wrong and
+   fix. Fill any missing field truthfully from RESULT history; never
+   invent numbers.
+3. Run typecheck and tests, report exact results. Do not change app
+   behaviour. Do not push; bridge pushes.
