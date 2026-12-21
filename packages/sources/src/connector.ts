@@ -1,4 +1,4 @@
-import type { CompanySlug, Job, Source, SourceConnector } from "@jobsmith/core"
+import type { CompanySlug, FetchResult, Job, Source, SourceConnector } from "@jobsmith/core"
 import { decodeHTML } from "entities"
 
 type Row = Record<string, unknown>
@@ -61,26 +61,30 @@ function normalizeJob(board: CompanySlug, posting: Posting): Job {
   return { ...board, ...posting, skills: [...skills.values()] }
 }
 
+function connectorFailure(failure: { response: Response } | { cause: unknown }): Extract<FetchResult, { ok: false }> {
+  if ("response" in failure) {
+    const { status, headers } = failure.response
+    return { ok: false, error: "HTTP " + status, status, retryAfter: headers.get("retry-after") ?? undefined }
+  }
+  const { cause } = failure
+  if (!(cause instanceof Error)) return { ok: false, error: String(cause) }
+  const detail = cause.cause instanceof Error ? " (" + cause.cause.message + ")" : ""
+  return { ok: false, error: cause.message + detail }
+}
+
 export function connector(api: BoardApi, request: typeof fetch): SourceConnector {
   return {
     source: api.source,
     async fetchJobs(board) {
       if (board.source !== api.source || !/^[\w.-]+$/.test(board.slug) || /^\.+$/.test(board.slug)) {
-        return { ok: false, error: "Invalid board source or slug" }
+        return connectorFailure({ cause: "Invalid board source or slug" })
       }
       try {
         const rows: unknown[] = []
         const signal = AbortSignal.timeout(15_000)
         while (true) {
           const response = await request(api.url(board.slug, rows.length), { signal, redirect: "error" })
-          if (!response.ok) {
-            return {
-              ok: false,
-              error: "HTTP " + response.status,
-              status: response.status,
-              retryAfter: response.headers.get("retry-after") ?? undefined,
-            }
-          }
+          if (!response.ok) return connectorFailure({ response })
           const body = await response.json()
           const page = api.rows(body)
           if (!Array.isArray(page)) throw new Error("Expected a jobs array")
@@ -95,15 +99,12 @@ export function connector(api: BoardApi, request: typeof fetch): SourceConnector
             const posting = api.normalize(record(row), board.slug)
             if (posting) jobs.push(normalizeJob(board, posting))
           } catch (cause) {
-            throw new Error("Posting " + (index + 1) + ": " + String(cause))
+            return connectorFailure({ cause: "Posting " + (index + 1) + ": " + String(cause) })
           }
         }
         return { ok: true, before: rows.length, after: jobs.length, jobs }
       } catch (cause) {
-        const error = cause instanceof Error ? cause.message : String(cause)
-        const detail = cause instanceof Error && cause.cause instanceof Error
-          ? " (" + cause.cause.message + ")" : ""
-        return { ok: false, error: error + detail }
+        return connectorFailure({ cause })
       }
     },
   }

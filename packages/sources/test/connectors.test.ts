@@ -70,7 +70,7 @@ test("Ashby counts unlisted exclusions and preserves India eligibility and offic
 
 test("Workable uses the shortcode, details and direct application URL", async () => {
   const applyUrl = "https://apply.workable.com/example/j/ABC/apply/"
-  const result = await success(workable(fixture("https://www.workable.com/api/accounts/example?details=true", {
+  const result = await success(workable(fixture("https://apply.workable.com/api/v1/widget/accounts/example?details=true", {
     jobs: [{
       shortcode: "ABC", title: "Developer", location: { city: "Pune", countryCode: "IN" },
       description: "<p>React</p>", requirements: "SQL", application_url: applyUrl,
@@ -80,6 +80,25 @@ test("Workable uses the shortcode, details and direct application URL", async ()
     ...board, source: "workable", externalId: "ABC", title: "Developer", location: "Pune",
     countries: ["IN"], description: "React\nSQL", skills: ["React", "SQL"], applyUrl,
   }])
+})
+
+test("Workable fetches Fioneer directly from the widget API with redirects blocked", async () => {
+  const applyUrl = "https://apply.workable.com/j/TEST/apply/"
+  const widget = fixture("https://apply.workable.com/api/v1/widget/accounts/fioneer?details=true", {
+    jobs: [{ shortcode: "TEST", title: "Developer", location: "Pune", application_url: applyUrl }],
+  })
+  const api = workable(async (input, init) => {
+    assert.equal(init?.redirect, "error")
+    if (input === "https://www.workable.com/api/accounts/fioneer?details=true") {
+      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") })
+    }
+    return widget(input, init)
+  })
+  const result = await api.fetchJobs({ source: "workable", slug: "fioneer", company: "SAP Fioneer" })
+  if (!result.ok) assert.fail(result.error)
+  assert.equal(result.before, 1)
+  assert.equal(result.after, 1)
+  assert.equal(result.jobs[0]?.applyUrl, applyUrl)
 })
 
 test("SmartRecruiters advances by returned rows and links to public postings", async () => {
@@ -144,6 +163,25 @@ test("all connectors surface HTTP errors and Retry-After", async () => {
       ok: false, error: "HTTP 429", status: 429, retryAfter: "60",
     })
   }
+})
+
+test("invalid boards fail before fetching and malformed postings keep their row number", async () => {
+  let requests = 0
+  const api = greenhouse(async () => {
+    requests++
+    return Response.json({ jobs: [
+      { id: 1, title: "Developer", absolute_url: "https://careers.example.com/jobs/1" },
+      { title: "Missing id" },
+    ] })
+  })
+  assert.deepEqual(await api.fetchJobs({ ...board, source: api.source, slug: "../other" }), {
+    ok: false, error: "Invalid board source or slug",
+  })
+  assert.equal(requests, 0)
+  assert.deepEqual(await api.fetchJobs({ ...board, source: api.source }), {
+    ok: false, error: "Posting 2: Error: Invalid id",
+  })
+  assert.equal(requests, 1)
 })
 
 test("network, JSON, shape and unsafe URL errors cannot look like empty boards", async () => {

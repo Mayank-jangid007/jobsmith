@@ -218,8 +218,89 @@ Rules for this file:
 
 ## Stage 5 — Debug
 
+### 2026-12-21 — Task 6, Workable redirect
+
+- Prompt summary — Diagnose the live `workable/fioneer` redirect failure,
+  correct the connector and reproduce it with an offline fixture.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Root cause and fix — The [Workable accounts URL](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page)
+  can redirect to the [public widget API](https://job-data-labs.github.io/guides/workable-recruitee-personio-feeds/).
+  Our shared fetcher sets `redirect: "error"`, so Node rejected the redirect
+  before reading any jobs. Workable now requests
+  `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true`
+  directly. All 6 connectors retain the redirect restriction.
+- Result and verification — The synthetic Fioneer fixture failed against
+  the old URL with `fetch failed (unexpected redirect)`. Of 17 source and
+  worker tests, 16 passed and 1 failed before the change. After the fix,
+  17 passed, 0 failed and 0 skipped. The fixture returned 1 posting and
+  listed 1 with its application URL intact. `npm run typecheck` exited 0
+  with 0 diagnostics.
+- Live limitation — Local DNS could not resolve either Workable host.
+  The actual Fioneer redirect headers and live job count remain unverified.
+
 ## Stage 6 — Refactor
+
+### 2026-12-21 — Task 6, shared connector failures
+
+- Prompt summary — Consolidate error handling in `packages/sources` while
+  preserving connector behavior and test coverage.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- What was wrong and how it was fixed — The 6 connectors already shared
+  one fetch loop, but it built failures in several places and rethrew
+  posting errors. One `connectorFailure` helper now returns board validation,
+  HTTP, posting and transport errors with the original messages, HTTP
+  status and Retry-After values.
+- Result and verification — `npm run typecheck` exited 0 with 0 diagnostics.
+  All 18 source and worker tests passed, up from 17 after Stage 5, with
+  0 failures and 0 skips. The new test verified 0 requests for an invalid
+  slug and an explicit error on posting 2 for a malformed second row.
+  A separate in-memory comparison against the original connector in Git
+  matched 12 of 12 failure results exactly, including malformed JSON,
+  incomplete pagination, nested errors, unsafe links and HTTP 429 and 503.
 
 ## Stage 7 — Deploy
 
 ## Stage 8 — Automate
+
+### 2026-12-21 — Task 6, push CI and worker refresh
+
+- Prompt summary — Run install, typecheck, tests and the web build on push.
+  Make the worker refresh command available and document the results.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Added `.github/workflows/ci.yml` with read-only repository
+  access, Node 24, `npm ci`, typecheck, Playwright Chromium headless shell
+  and system dependencies, the full suite and the web build. The root
+  `worker` script already ran `node apps/worker/src/cli.ts`. Documented
+  `npm run worker`, counts, failure behavior and the separate demo in README.
+- Verification — Parsed the workflow YAML and checked its push trigger,
+  Node version and 7 steps. On Node v24.11.0, `npm run typecheck` exited 0
+  with 0 diagnostics. `npm test` exited 0 with 44 tests, 0 suites,
+  33 passed, 0 failed, 0 cancelled, 11 skipped and 0 todo. The baseline
+  was 42 tests, 31 passed, 0 failed and 11 skipped. `npm run build`
+  exited 0 with 4/4 static pages generated. No push or hosted CI run.
+- What went wrong and how it was handled — An isolated `npm ci` dry run
+  resolved 111 packages. The real install lacked the cached Playwright
+  Core 1.57.0 tarball and registry DNS failed. Local checks used the
+  existing Playwright Core 1.57.0 link. Chromium was missing, its download
+  failed with DNS ENOTFOUND and a local Chrome launch exited with SIGABRT.
+  CI explicitly installs the browser before testing. A clean install and
+  real browser results remain unverified here.
+- Worker verification — Both live refresh attempts reported 6 failed
+  boards due to DNS ENOTFOUND, with 0 fetched, 0 after filtering and
+  0 after deduplication. The CLI returned exit code 1. The offline
+  six-board fixture had 0 failures, 6 fetched, 6 after filtering and
+  6 after deduplication. The partial outage fixture counted 3, 2 and 1.
+
+The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
+
+1. offline form fills, uploads, confirms, closes and blocks another run
+2. offline form pauses before submit for an unknown question
+3. offline form pauses before submit for a CAPTCHA widget
+4. offline form pauses before submit for a login wall
+5. offline form pauses before submit for an OTP input
+6. offline form pauses before submit for an accessible verification prompt
+7. offline form pauses before submit for an off-site action
+8. offline form pauses before submit for a CAPTCHA revealed during fill
+9. ambiguous response locks out a second submission
+10. pre-existing confirmation cannot become proof
+11. a new question between fields stops filling before the next control

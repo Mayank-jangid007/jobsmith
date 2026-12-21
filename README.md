@@ -42,6 +42,18 @@ Jobsmith takes the opposite approach:
 - Playwright (apply agent, one browser context per user)
 - Gemini / OpenRouter (resume parsing, unknown-question help)
 
+## Refresh jobs
+
+Use Node.js 24 or newer. From the repository root, install dependencies
+with `npm ci`, then run `npm run worker` for a single refresh.
+
+The worker reads six public company boards over the network without
+credentials. It reports raw and listed counts per board, fetched jobs
+and failures per source, then totals before filtering, after filtering
+and after deduplication. If any board fails, the worker finishes the
+others and exits 1. The results stay in memory. The web demo keeps its
+labelled sample data and the worker submits no applications.
+
 ## Status
 
 In active development for the GeeksforGeeks x OpenAI Build with Codex
