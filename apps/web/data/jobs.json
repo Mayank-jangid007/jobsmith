@@ -1,109 +1,315 @@
 {
-  "origin": "fixture",
-  "generatedAt": "2026-12-22T09:39:54.747Z",
+  "origin": "live",
+  "generatedAt": "2026-12-22T09:46:07.935Z",
   "counts": {
-    "boardsAttempted": 6,
-    "boardsFetched": 6,
+    "boardsAttempted": 11,
+    "boardsFetched": 11,
     "sourcesFetched": 6,
-    "returned": 11,
-    "fetched": 10,
-    "india": 9,
-    "developers": 8,
-    "afterFilter": 7,
-    "afterDedupe": 6
+    "returned": 1367,
+    "fetched": 1367,
+    "india": 329,
+    "developers": 54,
+    "afterFilter": 18,
+    "afterDedupe": 16
   },
   "failedBoards": [],
   "jobs": [
     {
-      "id": "smartrecruiters/fixture/1",
-      "company": "Test smartrecruiters",
-      "title": "Android Developer Intern",
-      "location": "India",
-      "remote": true,
-      "source": "smartrecruiters",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/smartrecruiters",
-      "skills": [
-        "Kotlin"
-      ],
-      "postedAt": "2026-01-05T00:00:00.000Z"
-    },
-    {
-      "id": "lever/fixture/1",
-      "company": "Test lever",
-      "title": "SDE",
-      "location": "Remote",
-      "remote": true,
-      "source": "lever",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/lever",
-      "skills": [
-        "Java",
-        "SQL"
-      ],
-      "postedAt": "2026-01-04T00:00:00.000Z"
-    },
-    {
-      "id": "workable/fixture/1",
-      "company": "Test workable",
-      "title": "Full Stack Developer",
-      "location": "Chennai",
-      "remote": false,
-      "source": "workable",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/workable",
-      "skills": [
-        "Node.js",
-        "React"
-      ],
-      "postedAt": "2026-01-03T00:00:00.000Z"
-    },
-    {
-      "id": "greenhouse/fixture/1",
-      "company": "Test greenhouse",
-      "title": "Frontend Developer",
-      "location": "Bengaluru, India",
+      "id": "greenhouse/nice/5078898101",
+      "company": "NICE",
+      "title": "Software Engineer, CX",
+      "location": "India - Pune",
       "remote": false,
       "source": "greenhouse",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/jobs/1",
+      "slug": "nice",
+      "externalId": "5078898101",
+      "applyUrl": "https://boards.eu.greenhouse.io/nice/jobs/5078898101?gh_jid=5078898101",
       "skills": [
+        "Java",
+        "Spring Boot",
+        "AWS"
+      ],
+      "postedAt": "2026-12-16T08:37:08.000Z"
+    },
+    {
+      "id": "lever/hevodata/4eccaf98-ba19-42ea-b040-e0976d4dadfe",
+      "company": "Hevo Data",
+      "title": "Associate SDE",
+      "location": "Bangalore, India",
+      "remote": false,
+      "source": "lever",
+      "slug": "hevodata",
+      "externalId": "4eccaf98-ba19-42ea-b040-e0976d4dadfe",
+      "applyUrl": "https://jobs.lever.co/hevodata/4eccaf98-ba19-42ea-b040-e0976d4dadfe/apply",
+      "skills": [
+        "Java",
+        "TypeScript",
+        "Python"
+      ],
+      "postedAt": "2026-11-18T08:50:48.167Z"
+    },
+    {
+      "id": "ashby/aiprise/4994f7fc-b974-420f-9823-32d6c493f5c2",
+      "company": "AiPrise",
+      "title": "Software Engineer I, Frontend (Bangalore, India)",
+      "location": "Bengaluru",
+      "remote": false,
+      "source": "ashby",
+      "slug": "aiprise",
+      "externalId": "4994f7fc-b974-420f-9823-32d6c493f5c2",
+      "applyUrl": "https://jobs.ashbyhq.com/aiprise/4994f7fc-b974-420f-9823-32d6c493f5c2/application",
+      "skills": [
+        "React",
+        "Python",
+        "JavaScript",
+        "TypeScript",
+        "HTML",
+        "CSS",
+        "Node.js"
+      ],
+      "postedAt": "2026-11-11T06:28:29.997Z"
+    },
+    {
+      "id": "greenhouse/nice/5020189101",
+      "company": "NICE",
+      "title": "Specialist Software Engineer, Actimize (.NET Fullstack)",
+      "location": "India - Pune",
+      "remote": false,
+      "source": "greenhouse",
+      "slug": "nice",
+      "externalId": "5020189101",
+      "applyUrl": "https://boards.eu.greenhouse.io/nice/jobs/5020189101?gh_jid=5020189101",
+      "skills": [
+        "C#",
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "React",
+        "Angular",
+        "SQL",
+        "PostgreSQL",
+        "AWS",
+        "Docker",
+        "MongoDB"
+      ],
+      "postedAt": "2026-10-29T12:41:05.000Z"
+    },
+    {
+      "id": "ashby/aiprise/ade1484a-8158-4a7f-8991-69ce294ca11d",
+      "company": "AiPrise",
+      "title": "Software Engineer II, Frontend (Bangalore, India)",
+      "location": "Bengaluru",
+      "remote": false,
+      "source": "ashby",
+      "slug": "aiprise",
+      "externalId": "ade1484a-8158-4a7f-8991-69ce294ca11d",
+      "applyUrl": "https://jobs.ashbyhq.com/aiprise/ade1484a-8158-4a7f-8991-69ce294ca11d/application",
+      "skills": [
+        "React",
+        "Python",
+        "JavaScript",
+        "TypeScript",
+        "HTML",
+        "CSS",
+        "Node.js"
+      ],
+      "postedAt": "2026-10-14T08:51:09.491Z"
+    },
+    {
+      "id": "smartrecruiters/blueoptima/744000154410554",
+      "company": "BlueOptima",
+      "title": "Full Stack Developer",
+      "location": "Bangalore",
+      "remote": false,
+      "source": "smartrecruiters",
+      "slug": "blueoptima",
+      "externalId": "744000154410554",
+      "applyUrl": "https://jobs.smartrecruiters.com/blueoptima/744000154410554",
+      "skills": [],
+      "postedAt": "2026-10-08T11:17:34.858Z"
+    },
+    {
+      "id": "recruitee/transperfect/2729971",
+      "company": "TransPerfect",
+      "title": "Software Engineer (Localization Automation & CI/CD)",
+      "location": "Bangalore",
+      "remote": false,
+      "source": "recruitee",
+      "slug": "transperfect",
+      "externalId": "2729971",
+      "applyUrl": "https://transperfect.com/o/software-engineer-localization-automation-cicd/c/new",
+      "skills": [
+        "Python",
+        "Git"
+      ],
+      "postedAt": "2026-09-01T19:53:41.000Z"
+    },
+    {
+      "id": "ashby/aiprise/3763c791-a387-4078-9ca4-00cbfbf9b1a6",
+      "company": "AiPrise",
+      "title": "Software Engineer I (Bangalore, India)",
+      "location": "Bengaluru",
+      "remote": false,
+      "source": "ashby",
+      "slug": "aiprise",
+      "externalId": "3763c791-a387-4078-9ca4-00cbfbf9b1a6",
+      "applyUrl": "https://jobs.ashbyhq.com/aiprise/3763c791-a387-4078-9ca4-00cbfbf9b1a6/application",
+      "skills": [
+        "Python",
+        "Java",
+        "Node.js",
+        "PostgreSQL",
+        "Git",
+        "Docker",
+        "AWS",
+        "MongoDB",
         "React",
         "TypeScript"
       ],
-      "postedAt": "2026-01-02T00:00:00.000Z"
+      "postedAt": "2026-08-24T19:35:25.230Z"
     },
     {
-      "id": "ashby/fixture/1",
-      "company": "Test ashby",
-      "title": "Backend Engineer",
-      "location": "Pune",
+      "id": "ashby/aiprise/02112df8-70fa-4133-a860-151b5f585ed9",
+      "company": "AiPrise",
+      "title": "Software Engineer II (Bangalore, India)",
+      "location": "Bengaluru",
       "remote": false,
       "source": "ashby",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/ashby",
+      "slug": "aiprise",
+      "externalId": "02112df8-70fa-4133-a860-151b5f585ed9",
+      "applyUrl": "https://jobs.ashbyhq.com/aiprise/02112df8-70fa-4133-a860-151b5f585ed9/application",
       "skills": [
         "Python",
-        "Django"
+        "Java",
+        "Node.js",
+        "PostgreSQL",
+        "AWS",
+        "Git",
+        "Docker",
+        "MongoDB",
+        "React",
+        "TypeScript"
       ],
-      "postedAt": "2026-01-01T00:00:00.000Z"
+      "postedAt": "2026-08-24T19:32:40.453Z"
     },
     {
-      "id": "recruitee/fixture/1",
-      "company": "Test recruitee",
-      "title": "Software Engineer I",
+      "id": "lever/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a",
+      "company": "Hevo Data",
+      "title": "SDE I",
+      "location": "Bangalore, India",
+      "remote": false,
+      "source": "lever",
+      "slug": "hevodata",
+      "externalId": "6cbbe304-e065-4711-bf3e-756795d2bc2a",
+      "applyUrl": "https://jobs.lever.co/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a/apply",
+      "skills": [
+        "Java",
+        "TypeScript",
+        "Python"
+      ],
+      "postedAt": "2026-07-27T06:58:22.493Z"
+    },
+    {
+      "id": "lever/zimperium/6b50bb8b-2a86-4e93-8c17-39b66f3e0789",
+      "company": "Zimperium",
+      "title": "Java Engineer (Back-End & Microservices) - Bangalore, India",
+      "location": "Bangalore, India",
+      "remote": false,
+      "source": "lever",
+      "slug": "zimperium",
+      "externalId": "6b50bb8b-2a86-4e93-8c17-39b66f3e0789",
+      "applyUrl": "https://jobs.lever.co/zimperium/6b50bb8b-2a86-4e93-8c17-39b66f3e0789/apply",
+      "skills": [
+        "Java",
+        "Python",
+        "Docker",
+        "Git",
+        "AWS",
+        "Kotlin",
+        "Spring Boot"
+      ],
+      "postedAt": "2026-07-22T20:16:29.867Z"
+    },
+    {
+      "id": "lever/zimperium/5b35759a-d445-4fcb-b255-d719330af055",
+      "company": "Zimperium",
+      "title": "AI Software Engineer (DevOps) - Bangalore, India",
+      "location": "India (Remote) / Bangalore, India",
+      "remote": true,
+      "source": "lever",
+      "slug": "zimperium",
+      "externalId": "5b35759a-d445-4fcb-b255-d719330af055",
+      "applyUrl": "https://jobs.lever.co/zimperium/5b35759a-d445-4fcb-b255-d719330af055/apply",
+      "skills": [
+        "Python",
+        "AWS",
+        "Docker",
+        "Git",
+        "PostgreSQL"
+      ],
+      "postedAt": "2026-03-17T18:50:13.992Z"
+    },
+    {
+      "id": "recruitee/transperfect/2516189",
+      "company": "TransPerfect",
+      "title": "BI (Business Intelligence) Developer | Pune",
       "location": "Pune",
       "remote": false,
       "source": "recruitee",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/recruitee",
-      "skills": []
+      "slug": "transperfect",
+      "externalId": "2516189",
+      "applyUrl": "https://transperfect.com/o/bi-business-intelligence-developer-pune/c/new",
+      "skills": [
+        "SQL"
+      ],
+      "postedAt": "2026-03-06T06:57:17.000Z"
+    },
+    {
+      "id": "lever/hevodata/53987105-3d28-42b1-9132-3672abcef2aa",
+      "company": "Hevo Data",
+      "title": "SDE II",
+      "location": "Bangalore, India",
+      "remote": false,
+      "source": "lever",
+      "slug": "hevodata",
+      "externalId": "53987105-3d28-42b1-9132-3672abcef2aa",
+      "applyUrl": "https://jobs.lever.co/hevodata/53987105-3d28-42b1-9132-3672abcef2aa/apply",
+      "skills": [
+        "Java"
+      ],
+      "postedAt": "2026-02-18T12:30:41.013Z"
+    },
+    {
+      "id": "recruitee/transperfect/2290255",
+      "company": "TransPerfect",
+      "title": "Software Engineer",
+      "location": "Bangalore",
+      "remote": false,
+      "source": "recruitee",
+      "slug": "transperfect",
+      "externalId": "2290255",
+      "applyUrl": "https://transperfect.com/o/software-engineer-3/c/new",
+      "skills": [
+        "C#",
+        "Angular"
+      ],
+      "postedAt": "2025-09-30T07:37:01.000Z"
+    },
+    {
+      "id": "recruitee/transperfect/2284824",
+      "company": "TransPerfect",
+      "title": "Software Engineer (Fullstack - .Net & Angular) | Bangalore",
+      "location": "Bangalore",
+      "remote": false,
+      "source": "recruitee",
+      "slug": "transperfect",
+      "externalId": "2284824",
+      "applyUrl": "https://transperfect.com/o/software-engineer-fullstack-net-angular-bangalore/c/new",
+      "skills": [
+        "Angular",
+        "C#"
+      ],
+      "postedAt": "2025-09-25T07:56:44.000Z"
     }
   ]
 }
