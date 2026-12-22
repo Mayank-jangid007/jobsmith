@@ -157,6 +157,52 @@ Rules for this file:
   mode. The agent dependency tree resolved in the lockfile. Root
   `npm run typecheck` exited 0 with no diagnostics on Node v24.11.0.
 
+### 2026-12-22 — Task 9, official job listings and skill matching
+
+- Prompt summary — Publish a counted India junior developer snapshot
+  from the six official ATS sources. Replace the demo with searchable
+  listings, explained matches, a local tracker and landing page counts.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
+- Result — Added a curated 11-board list. The repository had six starter
+  slugs and the 646-board research total. Added five boards with India
+  listings in public board search results for
+  [DoorDash India](https://job-boards.greenhouse.io/doordashindia),
+  [NICE](https://job-boards.greenhouse.io/nice/jobs/5078898101),
+  [Hevo Data](https://jobs.lever.co/hevodata?location=Bangalore%2C+India),
+  [Zimperium](https://jobs.lever.co/zimperium?location=Bangalore%2C+India)
+  and [BlueOptima](https://jobs.smartrecruiters.com/blueoptima/744000154410554).
+  Search results informed slug selection only. The worker counts each
+  stage, checks available experience text and writes a compact snapshot
+  with official URLs, remote status, skills and available posting dates.
+  Vercel builds attempt a refresh. Local builds read the existing file.
+- Website — The homepage uses the latest listings and successful board
+  and source counts. `/jobs` supports text, role, city, remote and status
+  filters with visible totals. Skills use the shared match function.
+  Tracker actions persist in local storage. `/demo` redirects to `/jobs`.
+  No apply agent behavior changed. No push or deployment was performed.
+- What went wrong and how it was handled — DNS ENOTFOUND blocked the
+  initial six-board run and the expanded run. Network approval requests
+  were rejected. The expanded `npm run worker` exited 1 with 0/11 boards
+  and 0/6 sources reached, 11 failures and 0 rows at every stage. Live
+  counts and posting links remain unverified. Failed refreshes without
+  usable jobs preserve the last file.
+- **Fixture fallback only** — `node apps/worker/test/fixtures.ts` generated
+  `apps/web/data/jobs.json` from six synthetic boards. Counts were 11
+  returned, 10 public, 9 India, 8 developer, 7 non-senior and 6 distinct.
+  The public pages hide all fixture jobs and counts and show an unavailable
+  state. **Run `npm run worker` from the repo root with network access to
+  produce the real snapshot.** Rebuild static pages after a refresh.
+- Verification — Updated two stale count assertions and narrowed the
+  types of restored tracker values after a TypeScript error. On Node
+  24.11.0, `npm run typecheck` exited 0 with no diagnostics. `npm test`
+  exited 0 with 51 tests, 0 suites, 40 passed, 0 failed, 0 cancelled,
+  11 skipped for missing Chromium and 0 todo. `npm run build` exited 0
+  with 5/5 static pages generated. HTML and metadata checks confirmed
+  the unavailable state, fixture exclusion and 308 redirect. A separate
+  offline jsdom check exercised six fixture cards, skill selection,
+  tracker persistence across remount, filtering, empty state and reset.
+  No browser layout or live Vercel refresh was verified.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check

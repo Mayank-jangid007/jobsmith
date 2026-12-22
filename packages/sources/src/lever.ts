@@ -1,4 +1,4 @@
-import { connector, locations, optionalText, plainText, record, required } from "./connector.ts"
+import { connector, postingInfo, locations, optionalText, plainText, record, required } from "./connector.ts"
 
 export function lever(request: typeof fetch = fetch) {
   return connector({
@@ -18,6 +18,7 @@ export function lever(request: typeof fetch = fetch) {
         optionalText(row.additionalPlain),
       ]
       return {
+        ...postingInfo(row.createdAt, row.workplaceType),
         externalId: required(row.id, "id"),
         title: required(row.text, "text"),
         ...locations([categories.location, ...others], [row.country]),

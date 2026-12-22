@@ -13,16 +13,36 @@ function inIndia({ location, countries }: Job) {
     || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
 }
 
-function juniorDeveloper(title: string) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  if (!developer.test(role) && !specialty.test(role)) return false
-  if (unrelated.test(role) || senior.test(role) || higherLevel.test(role)) return false
-  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-  return !years || Number(years[1]) < 3
+function normalizeTitle(title: string) {
+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
+}
+
+function isDeveloper(title: string) {
+  const role = normalizeTitle(title)
+  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
+}
+
+function nonSenior({ title, description }: Job) {
+  const role = normalizeTitle(title)
+  if (senior.test(role) || higherLevel.test(role)) return false
+  const years = role.match(/\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
+  if (years && Number(years[1]) >= 3) return false
+  // Require an experience context to avoid company ages and graduation dates.
+  const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
+  for (const requirement of description.matchAll(experience)) {
+    if (Number(requirement[1]) >= 3) return false
+  }
+  return true
+}
+
+export function filterStages(input: readonly Job[]) {
+  const local = input.filter(inIndia)
+  const developers = local.filter(job => isDeveloper(job.title))
+  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
 }
 
 export function filterJobs(input: readonly Job[]): JobList {
-  const jobs = input.filter(job => inIndia(job) && juniorDeveloper(job.title))
+  const { jobs } = filterStages(input)
   return { jobs, before: input.length, after: jobs.length }
 }
 

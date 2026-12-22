@@ -1,5 +1,7 @@
 import Link from "next/link"
 import { Stack } from "./stack"
+import { snapshot } from "./snapshot"
+import { dateLabel } from "./jobs/data"
 
 const plans = [
   ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
@@ -17,25 +19,44 @@ export default function Home() {
             Developer jobs,<br/>matched to you.
           </h1>
           <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
-            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
+            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-5">
-            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
-              Try the demo
+            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
+              Browse jobs
               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
             </Link>
             <span className="text-sm text-neutral-400">No login required</span>
           </div>
         </div>
-        <Stack/>
+        {snapshot?.jobs.length ? (
+          <section className="panel px-6 py-5">
+            <h2 className="label mb-4">Latest openings</h2>
+            {snapshot.jobs.slice(0, 3).map(job => (
+              <a key={job.id} className="group block border-t border-neutral-800 py-4"
+                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
+                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
+                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
+              </a>
+            ))}
+            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
+          </section>
+        ) : <Stack/>}
       </section>
-      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
-        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
-        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
-          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
-            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
-          </p>
-        ))}
+      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
+        {snapshot ? (
+          <>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
+                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
+                <p key={label} className="flex items-center gap-4">
+                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
+                </p>
+              ))}
+            </div>
+            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
+          </>
+        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
       </section>
       <section id="plans" className="py-16">
         <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
@@ -53,7 +74,7 @@ export default function Home() {
       <section id="how" className="border-t border-neutral-800 py-14">
         <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
         <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
-          Review your resume skills, check the match breakdown and choose where to apply.
+          Enter the skills on your resume, check the match breakdown and choose where to apply.
           Applications go only to official company boards. Jobsmith never asks for portal passwords.
           If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
         </p>

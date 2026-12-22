@@ -1,13 +1,14 @@
 # Jobsmith
 
-[Live demo](https://jobsmith-roan.vercel.app) · [Open the sample dashboard](https://jobsmith-roan.vercel.app/demo)
+[Jobsmith](https://jobsmith-roan.vercel.app) · [Browse developer jobs](https://jobsmith-roan.vercel.app/jobs)
 
 Jobsmith helps freshers and junior developers in India find jobs that match
 their resume. Each match shows which skills overlap and which are missing.
 
-The dashboard uses **labelled demo data**. Try changing a job's status or
-undoing a change. Refreshing resets the tracker. Links open official company
-boards, and the demo never submits an application.
+Search by company, title or skill and filter by role, city and remote work.
+Enter comma-separated skills or pick them from the listings. Save, Skip and
+Applied are personal notes stored in this browser. Select the same action
+again to undo it. Only the official posting link takes you to an application.
 
 ## Plans
 
@@ -17,7 +18,7 @@ boards, and the demo never submits an application.
 | Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
 | Advance (planned) | Adds a resume tailored to each job. |
 
-The Basic agent runs separately from the demo. It pauses for an unknown
+The Basic agent runs separately from the dashboard. It pauses for an unknown
 question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
 passwords.
 
@@ -34,13 +35,15 @@ npm run dev
 ```
 
 Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
-The worker is a separate, one-time network check. You can start the web demo
-even if the worker cannot reach a board.
+Run `npm run worker` whenever you want to refresh [the snapshot](apps/web/data/jobs.json)
+from [the curated boards](apps/worker/src/boards.ts). The worker needs network
+access. It prints filter counts and exits 1 if any board fails. A partial run
+can still publish listings. See [refresh behavior](apps/worker/README.md).
 
-The worker reads six public boards without credentials. It reports raw and
-listed counts per board, jobs and failures per source, and totals before
-filtering, after filtering and after deduplication. If a board fails, the
-worker finishes the others and exits 1. Results stay in memory.
+The website reads the snapshot at build time. Run `npm run build` again after
+a refresh for a new production build. Vercel builds attempt a refresh
+automatically. If only the offline fixture file is present, the website
+reports that listings are unavailable and hides test jobs and counts.
 
 The last local run skipped 11 browser tests because Chromium was unavailable.
 [Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
@@ -50,7 +53,7 @@ system dependencies before running the tests and building the web app.
 
 | Workspace | Responsibility |
 | --- | --- |
-| `apps/web` | Next.js, TypeScript and Tailwind landing page and demo dashboard |
+| `apps/web` | Next.js, TypeScript and Tailwind landing page and searchable job board |
 | `apps/worker` | Fetch, filter, deduplicate and match jobs |
 | `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
 | `packages/core` | Shared job and profile types, skill matching and plan checks |

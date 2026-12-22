@@ -1,4 +1,4 @@
-import { connector, locations, optionalText, plainText, record, required } from "./connector.ts"
+import { connector, postingInfo, locations, optionalText, plainText, record, required } from "./connector.ts"
 
 function countryOf(address: unknown) {
   const value = record(address ?? {})
@@ -19,6 +19,7 @@ export function ashby(request: typeof fetch = fetch) {
       const names = places.map(place => place.location)
       const countries = places.map(place => countryOf(place.address))
       return {
+        ...postingInfo(row.publishedAt, row.workplaceType ?? row.isRemote),
         externalId: required(row.id ?? row.jobUrl, "id or jobUrl"),
         title: required(row.title, "title"),
         ...locations(names, countries),

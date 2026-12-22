@@ -47,6 +47,19 @@ export function locations(names: unknown[], codes: unknown[]) {
   return countries.length ? { location, countries } : { location }
 }
 
+// Only use dates from the posting itself, never an edit or refresh time.
+export function postingInfo(date: unknown, mode: unknown) {
+  const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
+  const posted = new Date(time)
+  const workplace = typeof mode === "string" ? mode.trim().toLowerCase() : mode
+  return {
+    ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
+    ...(typeof workplace === "boolean" ? { remote: workplace }
+      : workplace === "remote" ? { remote: true }
+      : ["hybrid", "onsite", "on-site"].includes(String(workplace)) ? { remote: false } : {}),
+  }
+}
+
 // Match whole skill names only. Keep punctuation in C++, C# and Node.js.
 const skillPattern = /(?<![\w+#])(?:TypeScript|JavaScript|Java|Python|C\+\+|C#|HTML|CSS|React|Angular|Vue|Node\.js|Spring Boot|Django|SQL|PostgreSQL|MongoDB|Kotlin|Swift|Rust|Golang|Docker|AWS|Git)(?![\w+#])/gi
 

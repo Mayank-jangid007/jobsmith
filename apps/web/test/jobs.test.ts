@@ -1,0 +1,72 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { JobsSnapshot, Listing } from "@jobsmith/core"
+import { defaults, explain, findJobs, parseSkills, publicSnapshot, readTracker, track } from "../app/jobs/data.ts"
+import data from "../data/jobs.json" with { type: "json" }
+
+const first: Listing = {
+  id: "greenhouse/example/1", company: "Test A", title: "Front-end Developer", source: "greenhouse",
+  externalId: "1", slug: "example", location: "Bengaluru / Pune", skills: ["React", "C++", "SQL"],
+  remote: false, applyUrl: "https://example.invalid/1", postedAt: "2026-01-02T00:00:00.000Z",
+}
+const second = {
+  ...first, company: "Test B", title: "Backend Developer Intern", id: "lever/example/1", source: "lever",
+  skills: ["Java", "Spring Boot"], location: "Remote, Gurgaon", remote: true, postedAt: "2026-01-04T00:00:00.000Z",
+} satisfies Listing
+const third = { ...first, id: "third", title: "Software Engineer", skills: [], postedAt: undefined }
+const jobs = [first, third, second]
+
+test("the web snapshot has consistent counts, safe links, unique IDs and explicit provenance", () => {
+  const snapshot = data as JobsSnapshot
+  assert.ok(["live", "fixture"].includes(snapshot.origin))
+  assert.ok(Date.parse(snapshot.generatedAt))
+  assert.equal(snapshot.jobs.length, snapshot.counts.afterDedupe)
+  assert.equal(snapshot.failedBoards.length + snapshot.counts.boardsFetched, snapshot.counts.boardsAttempted)
+  assert.equal(new Set(snapshot.jobs.map(job => job.id)).size, snapshot.jobs.length)
+  for (const job of snapshot.jobs) {
+    assert.ok(job.company && job.title && job.location && job.source && job.id)
+    assert.equal(typeof job.remote, "boolean")
+    assert.ok(job.skills.every(skill => typeof skill === "string"))
+    assert.equal(new URL(job.applyUrl).protocol, "https:")
+    if (job.postedAt) assert.equal(new Date(job.postedAt).toISOString(), job.postedAt)
+  }
+  assert.equal(publicSnapshot({ ...snapshot, origin: "fixture" }), null)
+  assert.deepEqual(publicSnapshot({ ...snapshot, origin: "live", jobs: [] })?.jobs, [])
+})
+
+test("newest first, undated last, with case-insensitive search over multiple fields", () => {
+  assert.deepEqual(findJobs(jobs, defaults, {}), [second, first, third])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: " TEST c++   greenHOUSE " }, {}), [first])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: "spring intern" }, {}), [second])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: "React Java" }, {}), [])
+  assert.deepEqual(findJobs([], defaults, {}), [])
+})
+
+test("city aliases, role, remote and tracker filters combine without hiding other jobs by default", () => {
+  const tracker = track({}, second.id, "Saved")
+  assert.deepEqual(findJobs(jobs, { ...defaults, role: "Frontend", city: "Bangalore" }, tracker), [first])
+  assert.deepEqual(findJobs(jobs, { ...defaults, city: "Pune", remote: true }, tracker), [])
+  assert.deepEqual(findJobs(jobs, { ...defaults, city: "gurugram", role: "Internship", remote: true, status: "Saved" }, tracker), [second])
+  assert.deepEqual(findJobs(jobs, { ...defaults, role: "Backend", status: "Applied" }, tracker), [])
+  assert.equal(findJobs(jobs, defaults, tracker).length, 3)
+})
+
+test("typed skills explain coverage without assigning a score to unknown requirements", () => {
+  const skills = parseSkills(" REACT, c++, react, , Spring Boot")
+  assert.deepEqual(skills, ["react", "c++", "spring boot"])
+  assert.deepEqual(explain(first, skills), { score: 67, matchedSkills: ["React", "C++"], missingSkills: ["SQL"] })
+  assert.deepEqual(explain(second, skills), { score: 50, matchedSkills: ["Spring Boot"], missingSkills: ["Java"] })
+  assert.equal(explain(third, skills), null)
+  assert.equal(explain(first, []), null)
+})
+
+test("stored statuses survive reload, replacement and undo across board-local ID collisions", () => {
+  const initial = track({}, first.id, "Saved")
+  const both = readTracker(JSON.stringify(track(initial, second.id, "Skipped")))
+  const applied = track(both, first.id, "Applied")
+  assert.deepEqual(initial, { [first.id]: "Saved" })
+  assert.deepEqual(applied, { [first.id]: "Applied", [second.id]: "Skipped" })
+  assert.deepEqual(track(applied, first.id, "Applied"), { [second.id]: "Skipped" })
+  assert.deepEqual(readTracker("broken"), {})
+  assert.deepEqual(readTracker('{"old":"unsupported"}'), {})
+})

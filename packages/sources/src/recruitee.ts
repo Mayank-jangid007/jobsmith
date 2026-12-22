@@ -1,4 +1,4 @@
-import { connector, locations, plainText, record, required } from "./connector.ts"
+import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
 
 export function recruitee(request: typeof fetch = fetch) {
   return connector({
@@ -13,6 +13,7 @@ export function recruitee(request: typeof fetch = fetch) {
       if (!Array.isArray(other)) throw new Error("Invalid offer locations")
       const places = [row, ...other.map(record)]
       return {
+        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? (row.hybrid ? "hybrid" : row.remote)),
         externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
         title: required(row.title, "title"),
         ...locations(places.map(place => place.city ?? place.location),

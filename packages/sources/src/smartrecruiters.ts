@@ -1,4 +1,4 @@
-import { connector, locations, plainText, record, required } from "./connector.ts"
+import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
 
 export function smartrecruiters(request: typeof fetch = fetch) {
   return connector({
@@ -21,6 +21,7 @@ export function smartrecruiters(request: typeof fetch = fetch) {
       // The list API's ref points to JSON, not the public posting.
       const posting = "https://jobs.smartrecruiters.com/" + slug + "/" + encodeURIComponent(id)
       return {
+        ...postingInfo(row.releasedDate, place.type ?? place.remote),
         externalId: id,
         title: required(row.name, "name"),
         ...locations([place.city ?? place.fullLocation], [place.country]),

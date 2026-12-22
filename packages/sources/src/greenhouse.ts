@@ -1,4 +1,4 @@
-import { connector, optionalText, plainText, record, required } from "./connector.ts"
+import { connector, postingInfo, optionalText, plainText, record, required } from "./connector.ts"
 
 export function greenhouse(request: typeof fetch = fetch) {
   return connector({
@@ -7,6 +7,7 @@ export function greenhouse(request: typeof fetch = fetch) {
     rows: body => record(body).jobs,
     normalize(row) {
       return {
+        ...postingInfo(row.first_published, row.workplace_type),
         externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
         title: required(row.title, "title"),
         location: optionalText(record(row.location ?? {}).name),

@@ -1,0 +1,109 @@
+{
+  "origin": "fixture",
+  "generatedAt": "2026-12-22T09:39:54.747Z",
+  "counts": {
+    "boardsAttempted": 6,
+    "boardsFetched": 6,
+    "sourcesFetched": 6,
+    "returned": 11,
+    "fetched": 10,
+    "india": 9,
+    "developers": 8,
+    "afterFilter": 7,
+    "afterDedupe": 6
+  },
+  "failedBoards": [],
+  "jobs": [
+    {
+      "id": "smartrecruiters/fixture/1",
+      "company": "Test smartrecruiters",
+      "title": "Android Developer Intern",
+      "location": "India",
+      "remote": true,
+      "source": "smartrecruiters",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/smartrecruiters",
+      "skills": [
+        "Kotlin"
+      ],
+      "postedAt": "2026-01-05T00:00:00.000Z"
+    },
+    {
+      "id": "lever/fixture/1",
+      "company": "Test lever",
+      "title": "SDE",
+      "location": "Remote",
+      "remote": true,
+      "source": "lever",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/lever",
+      "skills": [
+        "Java",
+        "SQL"
+      ],
+      "postedAt": "2026-01-04T00:00:00.000Z"
+    },
+    {
+      "id": "workable/fixture/1",
+      "company": "Test workable",
+      "title": "Full Stack Developer",
+      "location": "Chennai",
+      "remote": false,
+      "source": "workable",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/workable",
+      "skills": [
+        "Node.js",
+        "React"
+      ],
+      "postedAt": "2026-01-03T00:00:00.000Z"
+    },
+    {
+      "id": "greenhouse/fixture/1",
+      "company": "Test greenhouse",
+      "title": "Frontend Developer",
+      "location": "Bengaluru, India",
+      "remote": false,
+      "source": "greenhouse",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/jobs/1",
+      "skills": [
+        "React",
+        "TypeScript"
+      ],
+      "postedAt": "2026-01-02T00:00:00.000Z"
+    },
+    {
+      "id": "ashby/fixture/1",
+      "company": "Test ashby",
+      "title": "Backend Engineer",
+      "location": "Pune",
+      "remote": false,
+      "source": "ashby",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/ashby",
+      "skills": [
+        "Python",
+        "Django"
+      ],
+      "postedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "recruitee/fixture/1",
+      "company": "Test recruitee",
+      "title": "Software Engineer I",
+      "location": "Pune",
+      "remote": false,
+      "source": "recruitee",
+      "slug": "fixture",
+      "externalId": "1",
+      "applyUrl": "https://example.invalid/recruitee",
+      "skills": []
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import "./globals.css"
 
 export const metadata = {
   title: "Jobsmith — Developer jobs in India",
-  description: "Explore resume matches for fresher and junior developers on official company boards.",
+  description: "Explore skill matches for fresher and junior developers on official company boards.",
 }
 
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -20,7 +20,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </Link>
             <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
             <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
-            <Link href="/demo" className="secondary px-3 py-2">Demo <span aria-hidden="true">↗</span></Link>
+            <Link href="/jobs" className="secondary px-3 py-2">Jobs <span aria-hidden="true">↗</span></Link>
           </nav>
         </header>
         {children}

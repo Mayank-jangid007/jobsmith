@@ -82,6 +82,18 @@ test("Workable uses the shortcode, details and direct application URL", async ()
   }])
 })
 
+test("Workable widget fields retain flat and secondary locations, publication and remote status", async () => {
+  const { jobs } = await success(workable(async () => Response.json({ jobs: [{
+    shortcode: "123", title: "Developer", city: "London", country: "United Kingdom",
+    locations: [{ city: "Pune", countryCode: "IN" }], telecommuting: true,
+    published_on: "2026-01-02", url: "https://apply.workable.com/example/j/123/",
+  }] })))
+  assert.equal(jobs[0]?.location, "London / Pune")
+  assert.deepEqual(jobs[0]?.countries, ["United Kingdom", "IN"])
+  assert.equal(jobs[0]?.remote, true)
+  assert.equal(jobs[0]?.postedAt, "2026-01-02T00:00:00.000Z")
+})
+
 test("Workable fetches Fioneer directly from the widget API with redirects blocked", async () => {
   const applyUrl = "https://apply.workable.com/j/TEST/apply/"
   const widget = fixture("https://apply.workable.com/api/v1/widget/accounts/fioneer?details=true", {

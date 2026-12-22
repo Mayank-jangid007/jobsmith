@@ -22,3 +22,7 @@ button { cursor: pointer; }
   .panel { @apply rounded-xl border border-neutral-800 bg-neutral-950; }
   .label { @apply font-mono text-xs uppercase tracking-widest text-neutral-400; }
 }
+
+@layer components {
+  .field { @apply mt-1.5 block h-11 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 font-normal text-white placeholder:text-neutral-500; }
+}

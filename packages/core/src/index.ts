@@ -11,9 +11,34 @@ export interface Job extends CompanySlug {
   title: string
   location: string
   countries?: readonly string[]
+  remote?: boolean
+  postedAt?: string
   description: string
   applyUrl: string
   skills: readonly string[]
+}
+
+export interface Listing extends Omit<Job, "description" | "countries"> {
+  remote: boolean
+  id: string
+}
+
+export interface JobsSnapshot {
+  origin: "live" | "fixture"
+  generatedAt: string
+  counts: {
+    boardsAttempted: number
+    boardsFetched: number
+    sourcesFetched: number
+    returned: number
+    fetched: number
+    india: number
+    developers: number
+    afterFilter: number
+    afterDedupe: number
+  }
+  failedBoards: string[]
+  jobs: Listing[]
 }
 
 export interface JobList {

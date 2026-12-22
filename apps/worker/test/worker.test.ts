@@ -37,6 +37,13 @@ test("filter counts junior and unlevelled developer roles with positive India si
   assert.deepEqual(filterJobs(all), { before: all.length, after: eligible.length, jobs: eligible })
 })
 
+test("experience ranges use the lower bound, without treating company age as a requirement", () => {
+  const eligible = ["1 to 4 years of professional experience", "Founded 12 years ago", "2+ years' experience"]
+  const rejected = ["3–5 years of relevant experience", "5+ years of software development experience", "4 years’ experience"]
+  const input = [...eligible, ...rejected].map(description => ({ ...job, description }))
+  assert.deepEqual(filterJobs(input).jobs.map(row => row.description), eligible)
+})
+
 test("dedupe uses all three normalized fields and retains original source links", () => {
   const alternate = {
     ...job, company: " EXAMPLE ", title: "software  engineer", location: "pune ",
@@ -77,13 +84,17 @@ test("the pipeline prints every count and returns usable jobs across a partial o
     ashby: ashby(async () => new Response(null, { status: 503 })),
     workable: workable(unused), smartrecruiters: smartrecruiters(unused), recruitee: recruitee(unused),
   }, line => lines.push(line))
-  assert.deepEqual(result.counts, { fetched: 3, afterFilter: 2, afterDedupe: 1 })
+  assert.deepEqual(result.counts, {
+    boardsAttempted: 3, boardsFetched: 2, sourcesFetched: 2, returned: 3, fetched: 3,
+    india: 3, developers: 3, afterFilter: 2, afterDedupe: 1,
+  })
   assert.deepEqual(result.errors, ["ashby/other failed: HTTP 503"])
   assert.deepEqual(lines, [
     "greenhouse/example returned 2, listed 2", "lever/example-inc returned 1, listed 1",
     "ashby/other failed: HTTP 503",
     "greenhouse fetched: 2, failed boards: 0", "lever fetched: 1, failed boards: 0",
-    "ashby fetched: 0, failed boards: 1", "Fetched: 3", "After filter: 2", "After dedupe: 1",
+    "ashby fetched: 0, failed boards: 1",
+    "Boards fetched: 2/3, sources: 2/3", "Returned: 3, listed: 3, India: 3, developer: 3", "After filter: 2", "After dedupe: 1",
   ])
   const [first] = result.jobs
   assert.ok(first)
@@ -96,37 +107,3 @@ test("the pipeline prints every count and returns usable jobs across a partial o
 async function unused(): Promise<Response> {
   assert.fail("Unexpected board request")
 }
-
-test("all six built-in boards run with injected offline responses", async () => {
-  const lines: string[] = []
-  const result = await runPipeline(undefined, {
-    greenhouse: greenhouse(async () => Response.json({ jobs: [
-      { id: 1, title: "Software Developer", location: { name: "India" }, absolute_url: job.applyUrl },
-    ] })),
-    lever: lever(async () => Response.json([{
-      id: "b", text: "SDE", categories: { location: "Remote" }, country: "IN",
-      applyUrl: "https://jobs.lever.co/example/b/apply",
-    }])),
-    ashby: ashby(async () => Response.json({ jobs: [
-      { isListed: false },
-      {
-        title: "Software Engineer I", location: "Remote", address: { postalAddress: { addressCountry: "India" } },
-        jobUrl: "https://jobs.ashbyhq.com/example/c", applyUrl: "https://jobs.ashbyhq.com/example/c/application",
-      },
-    ] })),
-    workable: workable(async () => Response.json({ jobs: [
-      { shortcode: "d", title: job.title, location: { city: "Pune" }, url: "https://apply.workable.com/example/j/d/" },
-    ] })),
-    smartrecruiters: smartrecruiters(async () => Response.json({
-      totalFound: 1, content: [{ id: "123", name: job.title, location: { country: "in" } }],
-    })),
-    recruitee: recruitee(async () => Response.json({ offers: [
-      { id: 6, title: job.title, country: "India", careers_url: "https://example.recruitee.com/o/dev" },
-    ] })),
-  }, line => lines.push(line))
-  assert.deepEqual(result.counts, { fetched: 6, afterFilter: 6, afterDedupe: 6 })
-  assert.deepEqual(result.errors, [])
-  const sources = ["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "recruitee"]
-  assert.deepEqual(result.jobs.map(row => row.source), sources)
-  for (const source of sources) assert.ok(lines.includes(source + " fetched: 1, failed boards: 0"))
-})
