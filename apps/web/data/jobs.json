@@ -1,13 +1,13 @@
 {
   "origin": "live",
-  "generatedAt": "2026-12-22T09:46:07.935Z",
+  "generatedAt": "2026-12-22T11:45:42.448Z",
   "counts": {
     "boardsAttempted": 11,
     "boardsFetched": 11,
     "sourcesFetched": 6,
-    "returned": 1367,
-    "fetched": 1367,
-    "india": 329,
+    "returned": 1361,
+    "fetched": 1361,
+    "india": 327,
     "developers": 54,
     "afterFilter": 18,
     "afterDedupe": 16
