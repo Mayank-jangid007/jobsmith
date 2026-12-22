@@ -1,4 +1,6 @@
 import Link from "next/link"
+import { snapshot } from "./snapshot"
+import { HeadcountCredit } from "./credits"
 import "./globals.css"
 
 export const metadata = {
@@ -24,6 +26,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </nav>
         </header>
         {children}
+        {snapshot?.counts.headcount && <HeadcountCredit />}
       </body>
     </html>
   )

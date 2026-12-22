@@ -36,14 +36,14 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
 Run `npm run worker` whenever you want to refresh [the snapshot](apps/web/data/jobs.json)
-from [the curated boards](apps/worker/src/boards.ts). The worker needs network
-access. It prints filter counts and exits 1 if any board fails. A partial run
-can still publish listings. See [refresh behavior](apps/worker/README.md).
+from [the curated boards](apps/worker/src/boards.ts) and optionally Headcount
+Labs. The worker needs network access. It prints filter counts and exits 1
+if any board fails. A partial run can still publish listings. See
+[refresh behavior](apps/worker/README.md).
 
-The website reads the snapshot at build time. Run `npm run build` again after
-a refresh for a new production build. Vercel builds attempt a refresh
-automatically. If only the offline fixture file is present, the website
-reports that listings are unavailable and hides test jobs and counts.
+The website reads the bundled snapshot at build time. Run `npm run build`
+again after a refresh. If only the offline fixture file is present, the
+website reports that listings are unavailable and hides test jobs and counts.
 
 The last local run skipped 11 browser tests because Chromium was unavailable.
 [Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
@@ -57,7 +57,7 @@ system dependencies before running the tests and building the web app.
 | `apps/worker` | Fetch, filter, deduplicate and match jobs |
 | `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
 | `packages/core` | Shared job and profile types, skill matching and plan checks |
-| `packages/sources` | Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee |
+| `packages/sources` | Six public ATS connectors and optional Headcount Labs |
 | `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
 | `packages/answers` | AnswerProvider resolves profile fields and saved answers |
 
@@ -73,8 +73,9 @@ had junior or intern in the title, so a title-only search for those words
 would miss many potential matches.
 
 A separate Headcount Labs sample contained **55 clean India junior developer
-jobs** with direct company or ATS links and **0 login walls**. Headcount
-was part of the research. The current worker uses the six connectors above.
+jobs** with direct company or ATS links and **0 login walls**. To enable
+this source, provide `HEADCOUNT_API_KEY` in the worker environment.
+See [quota and storage settings](apps/worker/README.md#headcount-labs).
 
 See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
 and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.

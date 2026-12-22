@@ -28,6 +28,7 @@ function officialUrl(job: Job) {
   if (!url || url.protocol !== "https:" || url.username || url.password || url.port ||
       !/^[\w.-]+$/.test(job.slug)) return null
   const hosts: Record<Job["source"], string[]> = {
+    headcount: [], // Aggregated links are for manual review only.
     greenhouse: ["boards.greenhouse.io", "job-boards.greenhouse.io"],
     lever: ["jobs.lever.co", "jobs.eu.lever.co"],
     ashby: ["jobs.ashbyhq.com"],

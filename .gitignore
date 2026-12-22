@@ -10,3 +10,5 @@ coverage/
 bridge/.last_task_hash
 playwright-report/
 test-results/
+
+.jobsmith/

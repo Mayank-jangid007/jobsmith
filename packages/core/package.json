@@ -4,6 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./tracker": "./src/tracker.ts"
+    "./tracker": "./src/tracker.ts",
+    "./eligibility": "./src/eligibility.ts",
+    "./storage": "./src/storage.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.7"
   }
 }

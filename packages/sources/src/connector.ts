@@ -1,11 +1,11 @@
-import type { CompanySlug, FetchResult, Job, Source, SourceConnector } from "@jobsmith/core"
+import type { CompanySlug, FetchResult, Job, BoardSource, SourceConnector } from "@jobsmith/core"
 import { decodeHTML } from "entities"
 
 type Row = Record<string, unknown>
 type Posting = Omit<Job, keyof CompanySlug | "skills">
 
 interface BoardApi {
-  source: Source
+  source: BoardSource
   url(slug: string, offset: number): string
   rows(body: unknown): unknown
   total?(body: unknown, offset: number): number
@@ -63,7 +63,7 @@ export function postingInfo(date: unknown, mode: unknown) {
 // Match whole skill names only. Keep punctuation in C++, C# and Node.js.
 const skillPattern = /(?<![\w+#])(?:TypeScript|JavaScript|Java|Python|C\+\+|C#|HTML|CSS|React|Angular|Vue|Node\.js|Spring Boot|Django|SQL|PostgreSQL|MongoDB|Kotlin|Swift|Rust|Golang|Docker|AWS|Git)(?![\w+#])/gi
 
-function normalizeJob(board: CompanySlug, posting: Posting): Job {
+export function normalizeJob(board: Pick<Job, "source" | "company" | "slug">, posting: Posting): Job {
   const url = new URL(posting.applyUrl)
   if (url.protocol !== "https:" || url.username || url.password) {
     throw new Error("Invalid application URL")

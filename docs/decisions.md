@@ -18,3 +18,17 @@ Use Node's built-in SQLite for the local tracker. All workers must use the
 same private database file. A partial unique index reserves each user and
 canonical job before browser launch and retains the reservation on uncertain
 outcomes or a crash. Review those records manually before any retry.
+
+# Headcount and storage
+
+2026-12-22 — Use the Headcount Labs free allowance with an account usage
+check, a 50,000-record default cap and no billing operations. Limit the
+first import and the incremental cache to 30 days. Discover boards only
+from recognized posting URLs. Follow the
+[API terms](https://headcountlabs.com/terms/) and retain source credit.
+
+Use Node SQLite locally and Postgres.js 3.4.7 for the optional Neon or
+Postgres connection. This driver has no runtime dependencies. A server-only
+core export shares bound queries and a portable SQL schema between the two.
+The SQL migration is a deployment artifact. Only local SQLite initializes
+its schema automatically. No new paid service is required.

@@ -1,0 +1,40 @@
+import type { BoardSource, Job } from "@jobsmith/core"
+
+type Link = {
+  type: NonNullable<Job["linkType"]>
+  board?: { source: BoardSource; slug: string }
+}
+
+// Classify supplied links only. Never visit a page to see if it asks for a login.
+export function classifyLink(href: string): Link | null {
+  const url = URL.parse(href)
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return null
+  const host = url.hostname
+  let path: string
+  try { path = decodeURIComponent(url.pathname + url.search + url.hash) } catch { return null }
+  if (/(^|\.)(linkedin\.com|naukri\.com|internshala\.com|indeed\.com|glassdoor\.com)$/.test(host)
+    || /^(login|auth|accounts|signin|sso)\./.test(host)
+    || /(?:^|[\/?.#=&_-])(?:log-?in|sign-?in|auth|sso|register)(?:$|[\/?.#=&_-])/i.test(path)) return { type: "login-wall" }
+
+  const [, first, second, third] = url.pathname.split("/")
+  const tenant = host.match(/^([a-z0-9-]+)\.recruitee\.com$/)?.[1]
+  let source: BoardSource | undefined
+  if (/^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$/.test(host) && second === "jobs" && third) source = "greenhouse"
+  if (/^jobs(?:\.eu)?\.lever\.co$/.test(host) && second) source = "lever"
+  if (host === "jobs.ashbyhq.com" && second) source = "ashby"
+  if (host === "apply.workable.com" && second === "j" && third) source = "workable"
+  if (host === "jobs.smartrecruiters.com" && second) source = "smartrecruiters"
+  if (tenant && first === "o" && second) source = "recruitee"
+  let slug = tenant ?? first
+  if (/^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$/.test(host)
+    && first === "embed" && second === "job_app" && url.searchParams.has("token")) {
+    source = "greenhouse"
+    slug = url.searchParams.get("for") ?? undefined
+  }
+  if (source && slug && /^[\w-][\w.-]*$/.test(slug)) {
+    return { type: "direct-ats", board: { source, slug } }
+  }
+  if (/(^|\.)(?:myworkdayjobs\.com|myworkdaysite\.com|icims\.com|taleo\.net|successfactors\.(?:com|eu)|oraclecloud\.com)$/.test(host)
+    || host === "apply.workable.com" || host === "jobs.smartrecruiters.com") return { type: "direct-ats" }
+  return { type: "company-site" }
+}

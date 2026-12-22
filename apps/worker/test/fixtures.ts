@@ -1,9 +1,10 @@
-import type { CompanySlug, Source, SourceConnector } from "@jobsmith/core"
+import type { CompanySlug, BoardSource, SourceConnector } from "@jobsmith/core"
 import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import type { Feed } from "../src/headcount.ts"
 import { runPipeline } from "../src/pipeline.ts"
 import { publish, snapshot } from "../src/snapshot.ts"
 
-const responses: Record<Source, SourceConnector> = {
+const responses: Record<BoardSource, SourceConnector> = {
   greenhouse: greenhouse(async () => Response.json({ jobs: [
     { id: 1, title: "Frontend Developer", location: { name: "Bengaluru, India" }, content: "React, TypeScript",
       first_published: "2026-01-02", absolute_url: "https://example.invalid/jobs/1" },
@@ -36,10 +37,10 @@ const responses: Record<Source, SourceConnector> = {
   }] })),
 }
 
-export function fixtureRun(log: (line: string) => void) {
+export function fixtureRun(log: (line: string) => void, feed?: Feed) {
   const boards: CompanySlug[] = Object.values(responses).map(({ source }) =>
     ({ source, slug: "fixture", company: "Test " + source }))
-  return runPipeline(boards, responses, log)
+  return runPipeline(boards, responses, log, feed)
 }
 
 if (import.meta.main) {

@@ -203,6 +203,46 @@ Rules for this file:
   tracker persistence across remount, filtering, empty state and reset.
   No browser layout or live Vercel refresh was verified.
 
+### 2026-12-22 — Task 10, Headcount source and database-ready worker
+
+- Prompt summary — Add a capped, incremental India junior developer feed,
+  combine it with the six ATS sources, discover boards, prepare local and
+  Neon storage and verify the worker and web build. Leave pushing to the bridge.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning.
+- Result — Added the optional environment-only connector and an account
+  usage check with a 50,000-record default. Shared eligibility checks,
+  city normalization, cached jobs and per-stage counts feed the atomic
+  JSON snapshot. Recognized ATS slugs join the next refresh. Headcount
+  links remain manual. Added public credits, SQLite memory/file storage,
+  an optional Postgres.js adapter and SQL for jobs, users, profiles,
+  applications and tracker. No real database connection or migration.
+- What was wrong and how it was handled — Comparing whole location strings
+  split Bangalore and Bengaluru, India. Grouping now uses city aliases
+  and removes state and country suffixes. A new-only page could replace
+  still-recent results. The worker retains them for 30 days. API cursors
+  require the original page size, so the worker saves the cursor and stops
+  when the next full page would exceed the cap. A failed window leaves
+  its previous checkpoint intact. Independent consumers can still spend
+  the shared allowance concurrently. Run one worker on persistent disk.
+- Fixture verification — The parsing fixture returned 11 charged records,
+  including 4 unavailable and 1 login wall. Of 6 public links, 5 were in
+  India, 4 were developer roles and 2 qualified. The merge fixture reached
+  6 boards and 7 sources. It counted 13 returned, 12 public, 11 India,
+  10 developer, 9 eligible and 7 distinct, with 1 new board. Two isolated
+  offline CLI runs used 11 mocked requests without a key and 13 with a
+  synthetic key. The latter wrote 1 job to SQLite and JSON with no key
+  or quota details in the snapshot. The bundled 16 live jobs were unchanged.
+- Verification — Node 24.11.0, typecheck exited 0 with 0 diagnostics.
+  The full suite ran 65 tests, 0 suites, 54 passed, 0 failed, 0 cancelled,
+  11 skipped and 0 todo. The production web build generated 5/5 static
+  pages. An offline npm ci dry run accepted the lockfile. Postgres.js
+  came from the local npm cache.
+- Limits — HEADCOUNT_API_KEY was absent, so no live Headcount request
+  ran. DATABASE_URL was absent. The Chromium headless shell was missing.
+  Download hosts failed DNS resolution and the noninteractive runner
+  rejected the request to retry outside the sandbox. The 11 browser
+  fixtures remain unverified locally. No push or deployment.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check

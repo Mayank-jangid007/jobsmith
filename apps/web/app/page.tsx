@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { JobCredits } from "./credits"
 import { Stack } from "./stack"
 import { snapshot } from "./snapshot"
 import { dateLabel } from "./jobs/data"
@@ -33,11 +34,13 @@ export default function Home() {
           <section className="panel px-6 py-5">
             <h2 className="label mb-4">Latest openings</h2>
             {snapshot.jobs.slice(0, 3).map(job => (
-              <a key={job.id} className="group block border-t border-neutral-800 py-4"
-                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-              </a>
+              <div key={job.id} className="border-t border-neutral-800 py-4">
+                <a className="group block" href={job.applyUrl} target="_blank" rel="noopener noreferrer">
+                  <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
+                  <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
+                </a>
+                <JobCredits job={job} />
+              </div>
             ))}
             <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
           </section>

@@ -1,12 +1,17 @@
-export type Source = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
+export type BoardSource = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
+
+export type Source = BoardSource | "headcount"
 
 export interface CompanySlug {
-  source: Source
+  source: BoardSource
   slug: string
   company: string
 }
 
-export interface Job extends CompanySlug {
+export interface Job extends Omit<CompanySlug, "source"> {
+  source: Source
+  linkType?: "direct-ats" | "company-site" | "login-wall"
+  attribution?: { text: string; link: string }
   externalId: string
   title: string
   location: string
@@ -36,6 +41,11 @@ export interface JobsSnapshot {
     developers: number
     afterFilter: number
     afterDedupe: number
+    headcount?: {
+      status: "complete" | "capped" | "failed"
+      returned: number; invalid: number; loginWalls: number; directAts: number; companySites: number
+      eligible: number; cached: number; expired: number; addedBoards: number; merged: number
+    }
   }
   failedBoards: string[]
   jobs: Listing[]
@@ -51,9 +61,9 @@ export type FetchResult =
   | ({ ok: true } & JobList)
   | { ok: false; error: string; status?: number; retryAfter?: string }
 
-export interface SourceConnector {
-  readonly source: Source
-  fetchJobs(board: CompanySlug): Promise<FetchResult>
+export interface SourceConnector<Input = CompanySlug, Result extends FetchResult = FetchResult> {
+  readonly source: Input extends CompanySlug ? BoardSource : Source
+  fetchJobs(input: Input): Promise<Result>
 }
 
 export interface Profile {

@@ -2,7 +2,7 @@ import { match, type JobsSnapshot, type Listing } from "@jobsmith/core"
 
 export const sourceNames = {
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters",
-  workable: "Workable", recruitee: "Recruitee",
+  headcount: "Headcount Labs", workable: "Workable", recruitee: "Recruitee",
 }
 
 export function publicSnapshot(data: JobsSnapshot) {

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { JobCredits } from "../credits"
 import type { Listing } from "@jobsmith/core"
 import {
   actions, dateLabel, defaults, explain, findJobs, parseSkills, readTracker, roles,
@@ -122,6 +123,7 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
                   {job.location}
                   {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
                 </p>
+                <JobCredits job={job} />
                 <div className="my-5 text-sm leading-6">
                   {result ? (
                     <>

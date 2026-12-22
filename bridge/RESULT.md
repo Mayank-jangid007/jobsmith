@@ -11,45 +11,43 @@ approval: on-request
 sandbox: workspace-write [workdir, /tmp, $TMPDIR]
 reasoning effort: high
 reasoning summaries: none
-session id: 01a29d17-5552-7492-bd8c-0f31a0d71145
+session id: 01a29e0a-6feb-7d51-964d-0a249c4ecbb5
 --------
 user
-# Task 9 — Real jobs on the website, no demo data
+# Task 10 — Headcount source and database-ready worker
 Reasoning-Effort: high
 
 Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md.
-Stage: Build. One large task, one big change. The user rejected the
-demo/template feel: the website must show REAL jobs.
+Stage: Build. One large task, one big change.
 
-1. Worker output as data: extend the worker so a refresh run writes a
-   jobs snapshot JSON (company, title, location, remote, source,
-   official apply URL, skills extracted, posted date if available)
-   that the web app reads. Include the 646-board slug sample approach:
-   use a curated slug list file in the repo (start with verified
-   India-relevant boards from research, at least the six sources),
-   fetch, filter India + junior/non-senior developer, dedupe, count
-   every step. No silent filtering.
-2. Website real listings: replace demo dashboard data with the real
-   snapshot. Job list with company, role, location, source, skills,
-   official apply link. Search by text, filter by role type, city
-   and remote. Sort newest first. Empty state honest.
-3. Skill match, real: user picks/types skills on the page (no login
-   yet), match % computed from job skills vs user skills with matched
-   and missing lists, using packages/core match logic. Save/Skip/
-   Applied tracker stays, stored in browser.
-4. Landing page: show real counts from the snapshot (jobs listed,
-   boards, sources) instead of only research numbers. Remove or
-   clearly retire demo labelling where data is now real; never label
-   real data as demo and never label sample data as real.
-5. Tests for snapshot shape, filtering, search and match. Typecheck,
-   full tests, web build, exact numbers. Update EVIDENCE.md Stage 3
-   with what changed and verification. If live fetching is blocked in
-   your sandbox, generate the snapshot from fixtures ONLY as a
-   fallback and state that plainly in RESULT and EVIDENCE, with the
-   exact command that produces the real snapshot.
-6. Do not change agent behaviour. Do not push; bridge pushes.
+Context: Headcount Labs free account is ready (100,000 records/month,
+no card, paid usage OFF). The API key exists but is NOT in the repo
+and must never be committed. Neon Postgres signup is pending the
+user's password, so build the interface now, wire the real connection
+later.
+
+1. Headcount connector in packages/sources: reads HEADCOUNT_API_KEY
+   from environment only. Fetches India junior/fresher developer jobs,
+   new-only where the API allows, counts records used, hard-stops
+   before exceeding a configurable monthly cap (default well under
+   100,000), never enables paid usage. Apply links classified:
+   direct ATS vs company site vs login wall. Extract ATS slugs from
+   apply links to grow the board list. Fixture tests; live test only
+   if the key is present in env, otherwise state that plainly.
+2. Worker merge: ATS snapshot + Headcount jobs merged, deduped by
+   company+title+city, every step counted, snapshot JSON written for
+   the web app as before.
+3. Database-ready layer: packages/core storage interface with an
+   in-memory/file implementation now and a Neon/Postgres
+   implementation behind DATABASE_URL env (no connection string in
+   repo). Tables: jobs, users, profiles, applications, tracker.
+   Migration SQL file included, not run against any real database.
+4. Tests for connector parsing, cap stop, dedupe merge and storage
+   interface. Typecheck, full tests, web build, exact numbers.
+   Update EVIDENCE.md. Do not push; bridge pushes.
+2026-12-22T13:56:58.827676Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
 codex
-I’ll read the project rules, plan, and evidence first, then trace how the worker and dashboard handle jobs. I’ll try a live refresh and verify the counts before wiring them into the site.
+I’ll read the project instructions, plan, and evidence log first, then check the existing worker and Headcount’s API contract before making changes.
 exec
 /bin/bash -lc 'cat AGENTS.md docs/PLAN.md EVIDENCE.md' in /Users/mj/Desktop/jobsmith
  succeeded in 0ms:
@@ -383,6 +381,52 @@ Rules for this file:
   mode. The agent dependency tree resolved in the lockfile. Root
   `npm run typecheck` exited 0 with no diagnostics on Node v24.11.0.
 
+### 2026-12-22 — Task 9, official job listings and skill matching
+
+- Prompt summary — Publish a counted India junior developer snapshot
+  from the six official ATS sources. Replace the demo with searchable
+  listings, explained matches, a local tracker and landing page counts.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
+- Result — Added a curated 11-board list. The repository had six starter
+  slugs and the 646-board research total. Added five boards with India
+  listings in public board search results for
+  [DoorDash India](https://job-boards.greenhouse.io/doordashindia),
+  [NICE](https://job-boards.greenhouse.io/nice/jobs/5078898101),
+  [Hevo Data](https://jobs.lever.co/hevodata?location=Bangalore%2C+India),
+  [Zimperium](https://jobs.lever.co/zimperium?location=Bangalore%2C+India)
+  and [BlueOptima](https://jobs.smartrecruiters.com/blueoptima/744000154410554).
+  Search results informed slug selection only. The worker counts each
+  stage, checks available experience text and writes a compact snapshot
+  with official URLs, remote status, skills and available posting dates.
+  Vercel builds attempt a refresh. Local builds read the existing file.
+- Website — The homepage uses the latest listings and successful board
+  and source counts. `/jobs` supports text, role, city, remote and status
+  filters with visible totals. Skills use the shared match function.
+  Tracker actions persist in local storage. `/demo` redirects to `/jobs`.
+  No apply agent behavior changed. No push or deployment was performed.
+- What went wrong and how it was handled — DNS ENOTFOUND blocked the
+  initial six-board run and the expanded run. Network approval requests
+  were rejected. The expanded `npm run worker` exited 1 with 0/11 boards
+  and 0/6 sources reached, 11 failures and 0 rows at every stage. Live
+  counts and posting links remain unverified. Failed refreshes without
+  usable jobs preserve the last file.
+- **Fixture fallback only** — `node apps/worker/test/fixtures.ts` generated
+  `apps/web/data/jobs.json` from six synthetic boards. Counts were 11
+  returned, 10 public, 9 India, 8 developer, 7 non-senior and 6 distinct.
+  The public pages hide all fixture jobs and counts and show an unavailable
+  state. **Run `npm run worker` from the repo root with network access to
+  produce the real snapshot.** Rebuild static pages after a refresh.
+- Verification — Updated two stale count assertions and narrowed the
+  types of restored tracker values after a TypeScript error. On Node
+  24.11.0, `npm run typecheck` exited 0 with no diagnostics. `npm test`
+  exited 0 with 51 tests, 0 suites, 40 passed, 0 failed, 0 cancelled,
+  11 skipped for missing Chromium and 0 todo. `npm run build` exited 0
+  with 5/5 static pages generated. HTML and metadata checks confirmed
+  the unavailable state, fixture exclusion and 308 redirect. A separate
+  offline jsdom check exercised six fixture cards, skill selection,
+  tracker persistence across remount, filtering, empty state and reset.
+  No browser layout or live Vercel refresh was verified.
+
 ## Stage 4 — Test
 
 ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check
@@ -612,70 +656,24 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   and real Chromium fixtures.
 
 exec
-/bin/bash -lc 'git status --short; git ls-files | head -160; cat package.json tsconfig.json apps/web/tsconfig.json README.md; node -v; npm -v' in /Users/mj/Desktop/jobsmith
- succeeded in 409ms:
+/bin/bash -lc "git status --short; ls -a; cat package.json tsconfig.json .gitignore; rg --files apps/worker packages/core packages/sources; rg -in 'headcount|DATABASE_URL' --glob '"'!bridge/**'"' --glob '"'!EVIDENCE.md'"'; node -p \"JSON.stringify([process.version,"'!!process.env.HEADCOUNT_API_KEY?.trim(),!!process.env.DATABASE_URL])"' in /Users/mj/Desktop/jobsmith
+ succeeded in 406ms:
  M bridge/RESULT.md
-.github/workflows/ci.yml
+.
+..
+.git
+.github
 .gitignore
 AGENTS.md
 EVIDENCE.md
 README.md
-apps/agent/README.md
-apps/agent/package.json
-apps/agent/src/form.ts
-apps/agent/src/index.ts
-apps/agent/test/agent.test.ts
-apps/web/.gitignore
-apps/web/.postcssrc.json
-apps/web/README.md
-apps/web/app/demo/data.ts
-apps/web/app/demo/page.tsx
-apps/web/app/globals.css
-apps/web/app/layout.tsx
-apps/web/app/page.tsx
-apps/web/app/stack.tsx
-apps/web/next.config.ts
-apps/web/package.json
-apps/web/test/demo.test.ts
-apps/web/tsconfig.json
-apps/worker/README.md
-apps/worker/package.json
-apps/worker/src/cli.ts
-apps/worker/src/jobs.ts
-apps/worker/src/pipeline.ts
-apps/worker/test/worker.test.ts
-bridge/RESULT.md
-bridge/TASK.md
-bridge/start.sh
-docs/PLAN.md
-docs/decisions.md
+apps
+bridge
+docs
+node_modules
 package-lock.json
 package.json
-packages/answers/README.md
-packages/answers/package.json
-packages/answers/src/index.ts
-packages/answers/test/answers.test.ts
-packages/core/README.md
-packages/core/package.json
-packages/core/src/index.ts
-packages/core/src/tracker.ts
-packages/core/test/core.test.ts
-packages/core/test/tracker.test.ts
-packages/resume/README.md
-packages/resume/package.json
-packages/resume/src/index.ts
-packages/resume/test/resume.test.ts
-packages/sources/README.md
-packages/sources/package.json
-packages/sources/src/ashby.ts
-packages/sources/src/connector.ts
-packages/sources/src/greenhouse.ts
-packages/sources/src/index.ts
-packages/sources/src/lever.ts
-packages/sources/src/recruitee.ts
-packages/sources/src/smartrecruiters.ts
-packages/sources/src/workable.ts
-packages/sources/test/connectors.test.ts
+packages
 tsconfig.json
 {
   "name": "jobsmith",
@@ -720,338 +718,59 @@ tsconfig.json
     "apps/agent/**/*.ts"
   ]
 }
-{
-  "extends": "../../tsconfig.json",
-  "compilerOptions": {
-    "module": "esnext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "types": ["node", "react", "react-dom"],
-    "lib": ["dom", "dom.iterable", "esnext"],
-    "skipLibCheck": true,
-    "esModuleInterop": true,
-    "isolatedModules": true,
-    "resolveJsonModule": true,
-    "plugins": [{ "name": "next" }]
-  },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
-  "exclude": ["node_modules"]
-}
-# Jobsmith
+node_modules/
+.next/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+bridge/.last_task_hash
+playwright-report/
+test-results/
+packages/core/src/index.ts
+apps/worker/src/jobs.ts
+packages/core/src/tracker.ts
+packages/core/package.json
+packages/core/README.md
+packages/sources/src/workable.ts
+packages/sources/src/smartrecruiters.ts
+packages/sources/src/index.ts
+packages/sources/src/lever.ts
+packages/sources/src/greenhouse.ts
+packages/sources/src/ashby.ts
+packages/sources/src/connector.ts
+packages/sources/src/recruitee.ts
+apps/worker/src/cli.ts
+apps/worker/src/pipeline.ts
+apps/worker/src/boards.ts
+packages/sources/package.json
+apps/worker/src/snapshot.ts
+packages/sources/README.md
+apps/worker/package.json
+apps/worker/README.md
+packages/sources/test/connectors.test.ts
+packages/core/test/core.test.ts
+packages/core/test/tracker.test.ts
+apps/worker/test/worker.test.ts
+apps/worker/test/snapshot.test.ts
+apps/worker/test/fixtures.ts
+docs/PLAN.md:14:  SmartRecruiters and Recruitee. Stage 1 also identifies Headcount Labs
+README.md:75:A separate Headcount Labs sample contained **55 clean India junior developer
+README.md:76:jobs** with direct company or ATS links and **0 login walls**. Headcount
+packages/sources/README.md:5:Recruitee, Headcount Labs and approved remote feeds. Normalize listings
+AGENTS.md:19:  headcount / remote feeds)
+["v24.11.0",false,false]
 
-[Live demo](https://jobsmith-roan.vercel.app) · [Open the sample dashboard](https://jobsmith-roan.vercel.app/demo)
-
-Jobsmith helps freshers and junior developers in India find jobs that match
-their resume. Each match shows which skills overlap and which are missing.
-
-The dashboard uses **labelled demo data**. Try changing a job's status or
-undoing a change. Refreshing resets the tracker. Links open official company
-boards, and the demo never submits an application.
-
-## Plans
-
-| Plan | How it works |
-| --- | --- |
-| Free | Review explained matches and apply yourself on the company board. |
-| Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
-| Advance (planned) | Adds a resume tailored to each job. |
-
-The Basic agent runs separately from the demo. It pauses for an unknown
-question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
-passwords.
-
-## Run locally
-
-Use Node.js 24 or newer. Run these commands from the repository root.
-
-```sh
-npm install
-npm run typecheck
-npm test
-npm run worker
-npm run dev
-```
-
-Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
-The worker is a separate, one-time network check. You can start the web demo
-even if the worker cannot reach a board.
-
-The worker reads six public boards without credentials. It reports raw and
-listed counts per board, jobs and failures per source, and totals before
-filtering, after filtering and after deduplication. If a board fails, the
-worker finishes the others and exits 1. Results stay in memory.
-
-The last local run skipped 11 browser tests because Chromium was unavailable.
-[Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
-system dependencies before running the tests and building the web app.
-
-## Architecture
-
-| Workspace | Responsibility |
-| --- | --- |
-| `apps/web` | Next.js, TypeScript and Tailwind landing page and demo dashboard |
-| `apps/worker` | Fetch, filter, deduplicate and match jobs |
-| `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
-| `packages/core` | Shared job and profile types, skill matching and plan checks |
-| `packages/sources` | Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee |
-| `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
-| `packages/answers` | AnswerProvider resolves profile fields and saved answers |
-
-The provider interfaces let Advance add tailoring without changing the
-apply engine. The `bridge/` scripts run development tasks on the laptop.
-
-## Job-source research
-
-On 19 December 2026, the developer tested 6,198 company board identifiers.
-Of 5,455 live boards, **646 had jobs in India**. The cleaned boards yielded
-11,980 India jobs, including **437 non-senior developer roles**. Only 21
-had junior or intern in the title, so a title-only search for those words
-would miss many potential matches.
-
-A separate Headcount Labs sample contained **55 clean India junior developer
-jobs** with direct company or ATS links and **0 login walls**. Headcount
-was part of the research. The current worker uses the six connectors above.
-
-See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
-and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
-v24.11.0
-11.6.1
-
+web search: 
+web search: Headcount Labs jobs API docs job search API India headcount labs new jobs free 100000
+web search: 
+web search: Headcount Labs jobs API docs job search API India headcount labs new jobs free 100000
 exec
-/bin/bash -lc 'cat apps/worker/src/*.ts apps/worker/test/*.ts packages/core/src/index.ts packages/sources/src/*.ts' in /Users/mj/Desktop/jobsmith
+/bin/bash -lc 'cat packages/core/src/index.ts packages/core/src/tracker.ts packages/sources/src/{index,connector}.ts apps/worker/src/*.ts' in /Users/mj/Desktop/jobsmith
  succeeded in 0ms:
-import { runPipeline } from "./pipeline.ts"
-
-const result = await runPipeline()
-if (result.errors.length) process.exitCode = 1
-import type { Job, JobList } from "@jobsmith/core"
-
-const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
-const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
-const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
-const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
-const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
-const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
-
-function inIndia({ location, countries }: Job) {
-  // A suffix like Indianapolis, IN is ambiguous.
-  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
-    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
-}
-
-function juniorDeveloper(title: string) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  if (!developer.test(role) && !specialty.test(role)) return false
-  if (unrelated.test(role) || senior.test(role) || higherLevel.test(role)) return false
-  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-  return !years || Number(years[1]) < 3
-}
-
-export function filterJobs(input: readonly Job[]): JobList {
-  const jobs = input.filter(job => inIndia(job) && juniorDeveloper(job.title))
-  return { jobs, before: input.length, after: jobs.length }
-}
-
-function canonical(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, " ")
-}
-
-// Group for display only. Distinct postings can share a title and location.
-export function dedupeJobs(input: readonly Job[]) {
-  const groups = new Map<string, Job & { alternatives: Job[] }>()
-  for (const job of input) {
-    const key = JSON.stringify([job.company, job.title, job.location].map(canonical))
-    const group = groups.get(key)
-    if (group) group.alternatives.push(job)
-    else groups.set(key, { ...job, alternatives: [] })
-  }
-  return { jobs: [...groups.values()], before: input.length, after: groups.size }
-}
-import type { CompanySlug, Job, Source, SourceConnector } from "@jobsmith/core"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
-import { dedupeJobs, filterJobs } from "./jobs.ts"
-
-export const sampleBoards: readonly CompanySlug[] = [
-  { source: "greenhouse", slug: "razorpaysoftwareprivatelimited", company: "Razorpay" },
-  { source: "lever", slug: "meesho", company: "Meesho" },
-  { source: "ashby", slug: "aiprise", company: "AiPrise" },
-  { source: "workable", slug: "fioneer", company: "SAP Fioneer" },
-  { source: "smartrecruiters", slug: "Freshworks", company: "Freshworks" },
-  { source: "recruitee", slug: "transperfect", company: "TransPerfect" },
-]
-
-export async function runPipeline(
-  boards: readonly CompanySlug[] = sampleBoards,
-  connectors: Record<Source, SourceConnector> = {
-    greenhouse: greenhouse(), lever: lever(), ashby: ashby(),
-    workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee(),
-  },
-  log: (line: string) => void = console.log,
-) {
-  const fetched: Job[] = []
-  const errors: string[] = []
-  const sources = new Map<Source, { fetched: number, failed: number }>()
-  for (const board of boards) {
-    const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
-    sources.set(board.source, source)
-    const label = board.source + "/" + board.slug
-    const result = await connectors[board.source].fetchJobs(board)
-    if (!result.ok) {
-      source.failed++
-      const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
-      const message = label + " failed: " + result.error + retry
-      errors.push(message)
-      log(message)
-      continue
-    }
-    log(label + " returned " + result.before + ", listed " + result.after)
-    source.fetched += result.after
-    fetched.push(...result.jobs)
-  }
-
-  for (const [name, source] of sources) {
-    log(name + " fetched: " + source.fetched + ", failed boards: " + source.failed)
-  }
-  const filtered = filterJobs(fetched)
-  const unique = dedupeJobs(filtered.jobs)
-  const counts = { fetched: fetched.length, afterFilter: filtered.after, afterDedupe: unique.after }
-  log("Fetched: " + counts.fetched)
-  log("After filter: " + counts.afterFilter)
-  log("After dedupe: " + counts.afterDedupe)
-  return { jobs: unique.jobs, counts, errors }
-}
-import assert from "node:assert/strict"
-import test from "node:test"
-import type { CompanySlug, Job } from "@jobsmith/core"
-import { match } from "@jobsmith/core"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
-import { dedupeJobs, filterJobs } from "../src/jobs.ts"
-import { runPipeline } from "../src/pipeline.ts"
-
-const job: Job = {
-  company: "Example", source: "greenhouse", slug: "example", externalId: "1",
-  title: "Software Engineer", location: "Pune", description: "", skills: [],
-  applyUrl: "https://boards.greenhouse.io/example/jobs/1",
-}
-
-test("filter counts junior and unlevelled developer roles with positive India signals", () => {
-  const eligible = [
-    job,
-    { ...job, title: "SDE-1", location: "Remote - India" },
-    { ...job, title: "Junior Frontend Engineer", location: "Bengaluru" },
-    { ...job, title: "Software Development Engineer I", location: "Hyderabad" },
-    { ...job, title: "Full Stack Developer Intern", location: "Gurgaon" },
-    { ...job, title: "SDE1", location: "IN" },
-    { ...job, title: "Associate Backend Engineer", location: "London / Mumbai" },
-    { ...job, title: "Software Engineering Intern", location: "Remote", countries: ["IN"] },
-    { ...job, title: "Java Engineer (1-3 years)" },
-  ]
-  const rejected = [
-    ...["Remote", "Indianapolis, IN", "Indiana", "Singapore", ""].map(location => ({ ...job, location })),
-    ...[
-      "Senior Software Engineer", "Sr. Developer", "Engineering Manager", "Staff SWE",
-      "Tech Lead - Java Developer", "Principal Programmer", "SDE III", "Software Engineer 3",
-      "Software Architect", "Sales Engineer", "Business Developer", "Developer Advocate", "Recruiter",
-      "Software Engineer (5+ years)", "Web Developer - 3–5 yrs",
-    ].map(title => ({ ...job, title })),
-  ]
-  const all = [...eligible, ...rejected]
-  assert.deepEqual(filterJobs(all), { before: all.length, after: eligible.length, jobs: eligible })
-})
-
-test("dedupe uses all three normalized fields and retains original source links", () => {
-  const alternate = {
-    ...job, company: " EXAMPLE ", title: "software  engineer", location: "pune ",
-    externalId: "2", applyUrl: "https://boards.greenhouse.io/example/jobs/2",
-  }
-  const result = dedupeJobs([
-    job, alternate, { ...job, company: "Other" }, { ...job, location: "Delhi" },
-    { ...job, title: "Backend Engineer" },
-  ])
-  assert.equal(result.before, 5)
-  assert.equal(result.after, 4)
-  assert.deepEqual(result.jobs[0], { ...job, alternatives: [alternate] })
-  assert.equal(result.jobs.length, 4)
-})
-
-test("empty input reports zero counts", () => {
-  assert.deepEqual(filterJobs([]), { before: 0, after: 0, jobs: [] })
-  assert.deepEqual(dedupeJobs([]), { before: 0, after: 0, jobs: [] })
-})
-
-const boards: CompanySlug[] = [
-  { source: "greenhouse", slug: "example", company: "Example" },
-  { source: "lever", slug: "example-inc", company: "Example" },
-  { source: "ashby", slug: "other", company: "Other" },
-]
-
-test("the pipeline prints every count and returns usable jobs across a partial outage", async () => {
-  const lines: string[] = []
-  const result = await runPipeline(boards, {
-    greenhouse: greenhouse(async () => Response.json({ jobs: [
-      { id: 1, title: job.title, location: { name: "Pune" }, absolute_url: job.applyUrl, content: "Java and SQL" },
-      { id: 2, title: "Senior Developer", location: { name: "Delhi" }, absolute_url: job.applyUrl },
-    ] })),
-    lever: lever(async () => Response.json([{
-      id: "b", text: job.title, categories: { location: "Pune" }, country: "IN",
-      applyUrl: "https://jobs.lever.co/example-inc/b/apply",
-    }])),
-    ashby: ashby(async () => new Response(null, { status: 503 })),
-    workable: workable(unused), smartrecruiters: smartrecruiters(unused), recruitee: recruitee(unused),
-  }, line => lines.push(line))
-  assert.deepEqual(result.counts, { fetched: 3, afterFilter: 2, afterDedupe: 1 })
-  assert.deepEqual(result.errors, ["ashby/other failed: HTTP 503"])
-  assert.deepEqual(lines, [
-    "greenhouse/example returned 2, listed 2", "lever/example-inc returned 1, listed 1",
-    "ashby/other failed: HTTP 503",
-    "greenhouse fetched: 2, failed boards: 0", "lever fetched: 1, failed boards: 0",
-    "ashby fetched: 0, failed boards: 1", "Fetched: 3", "After filter: 2", "After dedupe: 1",
-  ])
-  const [first] = result.jobs
-  assert.ok(first)
-  assert.equal(first.alternatives[0]?.source, "lever")
-  assert.deepEqual(match({ userId: "test", skills: ["java"] }, first), {
-    matchedSkills: ["Java"], missingSkills: ["SQL"], score: 50,
-  })
-})
-
-async function unused(): Promise<Response> {
-  assert.fail("Unexpected board request")
-}
-
-test("all six built-in boards run with injected offline responses", async () => {
-  const lines: string[] = []
-  const result = await runPipeline(undefined, {
-    greenhouse: greenhouse(async () => Response.json({ jobs: [
-      { id: 1, title: "Software Developer", location: { name: "India" }, absolute_url: job.applyUrl },
-    ] })),
-    lever: lever(async () => Response.json([{
-      id: "b", text: "SDE", categories: { location: "Remote" }, country: "IN",
-      applyUrl: "https://jobs.lever.co/example/b/apply",
-    }])),
-    ashby: ashby(async () => Response.json({ jobs: [
-      { isListed: false },
-      {
-        title: "Software Engineer I", location: "Remote", address: { postalAddress: { addressCountry: "India" } },
-        jobUrl: "https://jobs.ashbyhq.com/example/c", applyUrl: "https://jobs.ashbyhq.com/example/c/application",
-      },
-    ] })),
-    workable: workable(async () => Response.json({ jobs: [
-      { shortcode: "d", title: job.title, location: { city: "Pune" }, url: "https://apply.workable.com/example/j/d/" },
-    ] })),
-    smartrecruiters: smartrecruiters(async () => Response.json({
-      totalFound: 1, content: [{ id: "123", name: job.title, location: { country: "in" } }],
-    })),
-    recruitee: recruitee(async () => Response.json({ offers: [
-      { id: 6, title: job.title, country: "India", careers_url: "https://example.recruitee.com/o/dev" },
-    ] })),
-  }, line => lines.push(line))
-  assert.deepEqual(result.counts, { fetched: 6, afterFilter: 6, afterDedupe: 6 })
-  assert.deepEqual(result.errors, [])
-  const sources = ["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "recruitee"]
-  assert.deepEqual(result.jobs.map(row => row.source), sources)
-  for (const source of sources) assert.ok(lines.includes(source + " fetched: 1, failed boards: 0"))
-})
 export type Source = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
 
 export interface CompanySlug {
@@ -1065,9 +784,34 @@ export interface Job extends CompanySlug {
   title: string
   location: string
   countries?: readonly string[]
+  remote?: boolean
+  postedAt?: string
   description: string
   applyUrl: string
   skills: readonly string[]
+}
+
+export interface Listing extends Omit<Job, "description" | "countries"> {
+  remote: boolean
+  id: string
+}
+
+export interface JobsSnapshot {
+  origin: "live" | "fixture"
+  generatedAt: string
+  counts: {
+    boardsAttempted: number
+    boardsFetched: number
+    sourcesFetched: number
+    returned: number
+    fetched: number
+    india: number
+    developers: number
+    afterFilter: number
+    afterDedupe: number
+  }
+  failedBoards: string[]
+  jobs: Listing[]
 }
 
 export interface JobList {
@@ -1139,36 +883,90 @@ export const planGate: PlanGate = (entitlement, action) => {
   const reason = allowed ? "Included in plan" : "Unavailable on this plan"
   return { allowed, reason, capabilities }
 }
-import { connector, locations, optionalText, plainText, record, required } from "./connector.ts"
+import { randomUUID } from "node:crypto"
+import type { DatabaseSync } from "node:sqlite"
 
-function countryOf(address: unknown) {
-  const value = record(address ?? {})
-  return record(value.postalAddress ?? value).addressCountry
+export type Pending =
+  | { kind: "question"; text: string; options?: readonly string[] }
+  | { kind: "captcha" | "login" | "otp" | "resume" | "review"; text: string }
+
+export type Outcome =
+  | { state: "submitted"; confirmation: string }
+  | { state: "unconfirmed"; reason: string }
+  | { state: "paused"; pending: Pending }
+  | { state: "failed"; reason: string }
+
+export interface ApplicationKey {
+  userId: string
+  jobId: string // Canonical ID shared by all source references.
 }
 
-export function ashby(request: typeof fetch = fetch) {
-  return connector({
-    source: "ashby",
-    url: slug => "https://api.ashbyhq.com/posting-api/job-board/" + slug,
-    rows: body => record(body).jobs,
-    normalize(row) {
-      // Direct-link-only postings must not appear in public results.
-      if (row.isListed === false) return null
-      const secondary = row.secondaryLocations ?? []
-      if (!Array.isArray(secondary)) throw new Error("Invalid secondaryLocations")
-      const places = [row, ...secondary.map(record)]
-      const names = places.map(place => place.location)
-      const countries = places.map(place => countryOf(place.address))
-      return {
-        externalId: required(row.id ?? row.jobUrl, "id or jobUrl"),
-        title: required(row.title, "title"),
-        ...locations(names, countries),
-        description: optionalText(row.descriptionPlain) || plainText(row.descriptionHtml),
-        applyUrl: required(row.applyUrl, "applyUrl"),
-      }
-    },
-  }, request)
+export type Proof = ApplicationKey & { runId: string } & Outcome
+
+export class ApplicationTracker {
+  private readonly db: DatabaseSync
+
+  constructor(db: DatabaseSync) {
+    this.db = db
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS application_runs (
+        runId TEXT PRIMARY KEY, userId TEXT NOT NULL, jobId TEXT NOT NULL,
+        startedAt TEXT DEFAULT CURRENT_TIMESTAMP, finishedAt TEXT,
+        state TEXT NOT NULL, outcome TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS one_submission
+        ON application_runs(userId, jobId)
+        WHERE state IN ('submitting', 'submitted', 'unconfirmed');
+    `)
+  }
+
+  // A single insert arbitrates between workers, including after a restart.
+  claim(key: ApplicationKey): string | null {
+    const id = randomUUID()
+    const result = this.db.prepare(`
+      INSERT INTO application_runs(runId, userId, jobId, state)
+      VALUES (?, ?, ?, 'submitting') ON CONFLICT DO NOTHING
+    `).run(id, key.userId, key.jobId)
+    return result.changes ? id : null
+  }
+
+  reject(key: ApplicationKey, reason: string): Proof {
+    const runId = randomUUID()
+    const outcome = { state: "failed", reason } as const
+    this.db.prepare(`
+      INSERT INTO application_runs(runId, userId, jobId, state, outcome, finishedAt)
+      VALUES (?, ?, ?, 'failed', ?, CURRENT_TIMESTAMP)
+    `).run(runId, key.userId, key.jobId, JSON.stringify(outcome))
+    return { ...key, runId, ...outcome }
+  }
+
+  finish(runId: string, outcome: Outcome): Proof {
+    if (outcome.state === "submitted" && !outcome.confirmation.trim()) {
+      throw new Error("Missing confirmation")
+    }
+    const row = this.db.prepare(`
+      UPDATE application_runs SET state = ?, outcome = ?, finishedAt = CURRENT_TIMESTAMP
+      WHERE runId = ? AND state = 'submitting' RETURNING userId, jobId
+    `).get(outcome.state, JSON.stringify(outcome), runId)
+    if (!row) throw new Error("No active claim")
+    return { runId, userId: String(row.userId), jobId: String(row.jobId), ...outcome }
+  }
+
+  history(key: ApplicationKey): (Proof | (ApplicationKey & { runId: string; state: "submitting" }))[] {
+    return this.db.prepare(`
+      SELECT runId, outcome FROM application_runs WHERE userId = ? AND jobId = ? ORDER BY rowid
+    `).all(key.userId, key.jobId).map(row => ({
+      ...key, runId: String(row.runId),
+      ...(row.outcome ? JSON.parse(String(row.outcome)) : { state: "submitting" }),
+    }))
+  }
 }
+export { greenhouse } from "./greenhouse.ts"
+export { lever } from "./lever.ts"
+export { ashby } from "./ashby.ts"
+export { workable } from "./workable.ts"
+export { smartrecruiters } from "./smartrecruiters.ts"
+export { recruitee } from "./recruitee.ts"
 import type { CompanySlug, FetchResult, Job, Source, SourceConnector } from "@jobsmith/core"
 import { decodeHTML } from "entities"
 
@@ -1216,6 +1014,19 @@ export function locations(names: unknown[], codes: unknown[]) {
   const countries = distinctText(codes)
   const location = distinctText(names).join(" / ") || countries.join(" / ")
   return countries.length ? { location, countries } : { location }
+}
+
+// Only use dates from the posting itself, never an edit or refresh time.
+export function postingInfo(date: unknown, mode: unknown) {
+  const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
+  const posted = new Date(time)
+  const workplace = typeof mode === "string" ? mode.trim().toLowerCase() : mode
+  return {
+    ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
+    ...(typeof workplace === "boolean" ? { remote: workplace }
+      : workplace === "remote" ? { remote: true }
+      : ["hybrid", "onsite", "on-site"].includes(String(workplace)) ? { remote: false } : {}),
+  }
 }
 
 // Match whole skill names only. Keep punctuation in C++, C# and Node.js.
@@ -1280,1118 +1091,101 @@ export function connector(api: BoardApi, request: typeof fetch): SourceConnector
     },
   }
 }
-import { connector, optionalText, plainText, record, required } from "./connector.ts"
-
-export function greenhouse(request: typeof fetch = fetch) {
-  return connector({
-    source: "greenhouse",
-    url: slug => "https://boards-api.greenhouse.io/v1/boards/" + slug + "/jobs?content=true",
-    rows: body => record(body).jobs,
-    normalize(row) {
-      return {
-        externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
-        title: required(row.title, "title"),
-        location: optionalText(record(row.location ?? {}).name),
-        description: plainText(row.content),
-        applyUrl: required(row.absolute_url, "absolute_url"),
-      }
-    },
-  }, request)
-}
-export { greenhouse } from "./greenhouse.ts"
-export { lever } from "./lever.ts"
-export { ashby } from "./ashby.ts"
-export { workable } from "./workable.ts"
-export { smartrecruiters } from "./smartrecruiters.ts"
-export { recruitee } from "./recruitee.ts"
-import { connector, locations, optionalText, plainText, record, required } from "./connector.ts"
-
-export function lever(request: typeof fetch = fetch) {
-  return connector({
-    source: "lever",
-    url: slug => "https://api.lever.co/v0/postings/" + slug + "?mode=json",
-    rows: body => body,
-    normalize(row) {
-      const categories = record(row.categories ?? {})
-      const others = categories.allLocations ?? []
-      const lists = row.lists ?? []
-      if (!Array.isArray(others) || !Array.isArray(lists)) {
-        throw new Error("Invalid allLocations or lists")
-      }
-      const sections = [
-        optionalText(row.descriptionPlain) || plainText(row.description),
-        ...lists.map(list => plainText(record(list).content)),
-        optionalText(row.additionalPlain),
-      ]
-      return {
-        externalId: required(row.id, "id"),
-        title: required(row.text, "text"),
-        ...locations([categories.location, ...others], [row.country]),
-        description: sections.join("\n").trim(),
-        applyUrl: required(row.applyUrl, "applyUrl"),
-      }
-    },
-  }, request)
-}
-import { connector, locations, plainText, record, required } from "./connector.ts"
-
-export function recruitee(request: typeof fetch = fetch) {
-  return connector({
-    source: "recruitee",
-    url(slug) {
-      if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error("Invalid Recruitee subdomain")
-      return "https://" + slug + ".recruitee.com/api/offers"
-    },
-    rows: body => record(body).offers,
-    normalize(row) {
-      const other = row.locations ?? []
-      if (!Array.isArray(other)) throw new Error("Invalid offer locations")
-      const places = [row, ...other.map(record)]
-      return {
-        externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
-        title: required(row.title, "title"),
-        ...locations(places.map(place => place.city ?? place.location),
-          places.map(place => place.country_code ?? place.country)),
-        description: [row.description, row.requirements].map(plainText).filter(Boolean).join("\n"),
-        applyUrl: required(row.careers_apply_url ?? row.careers_url, "careers URL"),
-      }
-    },
-  }, request)
-}
-import { connector, locations, plainText, record, required } from "./connector.ts"
-
-export function smartrecruiters(request: typeof fetch = fetch) {
-  return connector({
-    source: "smartrecruiters",
-    url: (slug, offset) =>
-      "https://api.smartrecruiters.com/v1/companies/" + slug + "/postings?limit=100&offset=" + offset,
-    rows: body => record(body).content,
-    total(body, offset) {
-      const page = record(body)
-      const total = page.totalFound
-      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0 ||
-          (page.offset !== undefined && page.offset !== offset)) {
-        throw new Error("Invalid SmartRecruiters pagination")
-      }
-      return total
-    },
-    normalize(row, slug) {
-      const id = required(row.id, "id")
-      const place = record(row.location ?? {})
-      // The list API's ref points to JSON, not the public posting.
-      const posting = "https://jobs.smartrecruiters.com/" + slug + "/" + encodeURIComponent(id)
-      return {
-        externalId: id,
-        title: required(row.name, "name"),
-        ...locations([place.city ?? place.fullLocation], [place.country]),
-        description: plainText(row.description),
-        applyUrl: required(row.applyUrl ?? row.postingUrl ?? posting, "posting URL"),
-      }
-    },
-  }, request)
-}
-import { connector, locations, plainText, record, required } from "./connector.ts"
-
-export function workable(request: typeof fetch = fetch) {
-  return connector({
-    source: "workable",
-    // The www accounts route redirects here. Keep automatic redirects disabled.
-    url: slug => "https://apply.workable.com/api/v1/widget/accounts/" + slug + "?details=true",
-    rows: body => record(body).jobs,
-    normalize(row) {
-      const place = typeof row.location === "string" ? { city: row.location } : record(row.location ?? {})
-      return {
-        externalId: required(row.shortcode, "shortcode"),
-        title: required(row.title, "title"),
-        ...locations([place.city, place.region], [place.countryCode, place.country]),
-        description: [row.description, row.requirements, row.benefits].map(plainText).filter(Boolean).join("\n"),
-        applyUrl: required(row.application_url ?? row.url ?? row.shortlink, "application URL"),
-      }
-    },
-  }, request)
-}
-
-exec
-/bin/bash -lc 'cat apps/web/app/{page.tsx,layout.tsx,stack.tsx,globals.css,demo/*} apps/web/test/* apps/web/next.config.ts apps/{worker,web}/README.md; cat packages/sources/test/*; cat bridge/TASK.md; head -40 bridge/RESULT.md; cat .gitignore; ls -la' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-import Link from "next/link"
-import { Stack } from "./stack"
-
-const plans = [
-  ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-  ["Basic", "The agent uses your uploaded resume to fill out official forms and tracks each application with proof."],
-  ["Advance", "Get a tailored version of your resume for each role, along with everything in Basic."],
-]
-
-export default function Home() {
-  return (
-    <main className="wrap">
-      <section className="grid items-center gap-4 py-10 sm:py-14 lg:grid-cols-[1.15fr_1fr]">
-        <div>
-          <p className="label mb-6 flex items-center gap-3"><span className="h-px w-7 bg-neutral-500"/>For junior developers in India</p>
-          <h1 className="text-[clamp(2.5rem,5.5vw,4.65rem)] leading-[1.04] font-semibold tracking-[-0.065em]">
-            Developer jobs,<br/>matched to you.
-          </h1>
-          <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
-            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-5">
-            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
-              Try the demo
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-            </Link>
-            <span className="text-sm text-neutral-400">No login required</span>
-          </div>
-        </div>
-        <Stack/>
-      </section>
-      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
-        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
-        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
-          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
-            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
-          </p>
-        ))}
-      </section>
-      <section id="plans" className="py-16">
-        <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-        <div className="mt-7 grid gap-4 md:grid-cols-3">
-          {plans.map(([name, detail]) => (
-            <article key={name} className="panel p-6">
-              <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight">{name}
-                {name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs font-normal tracking-normal text-neutral-300">{name === "Basic" ? "Paid" : "Coming Soon"}</span>}
-              </h3>
-              <p className="mt-4 leading-6 text-neutral-400">{detail}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-      <section id="how" className="border-t border-neutral-800 py-14">
-        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-        <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
-          Review your resume skills, check the match breakdown and choose where to apply.
-          Applications go only to official company boards. Jobsmith never asks for portal passwords.
-          If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-        </p>
-      </section>
-    </main>
-  )
-}
-import Link from "next/link"
-import "./globals.css"
-
-export const metadata = {
-  title: "Jobsmith — Developer jobs in India",
-  description: "Explore resume matches for fresher and junior developers on official company boards.",
-}
-
-export default function Layout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        <header className="border-b border-neutral-800">
-          <nav className="wrap flex h-18 items-center gap-5 sm:gap-8 text-sm">
-            <Link href="/" className="mr-auto flex items-center gap-2 text-xl font-semibold tracking-tight">
-              <svg width="29" height="29" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
-                <path d="M1 9 15 2l14 7-14 7zM1 15l3.5-1.75L15 18.5l10.5-5.25L29 15l-14 7zM1 21l3.5-1.75L15 24.5l10.5-5.25L29 21l-14 7z"/>
-              </svg>
-              Jobsmith
-            </Link>
-            <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
-            <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
-            <Link href="/demo" className="secondary px-3 py-2">Demo <span aria-hidden="true">↗</span></Link>
-          </nav>
-        </header>
-        {children}
-      </body>
-    </html>
-  )
-}
-// The three sheets share a projection with the stacked Jobsmith mark.
-export function Stack() {
-  return (
-    <svg viewBox="0 0 520 440" className="w-full max-w-lg justify-self-center" fill="none" aria-hidden="true">
-      <defs>
-        <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
-          <circle cx="4" cy="4" r="0.95" fill="#404040"/>
-        </pattern>
-        <pattern id="mesh" width="16" height="16" patternUnits="userSpaceOnUse">
-          <path d="M0 16V0H16" stroke="#474747"/>
-        </pattern>
-        <rect id="sheet" width="232" height="264" rx="16"/>
-      </defs>
-      <rect x="16" y="16" width="488" height="408" fill="url(#dots)"/>
-      <path stroke="#888" d="M30 52h12m-6-6v12m438-6h12m-6-6v12M30 388h12m-6-6v12m438-6h12m-6-6v12"/>
-      <path d="M62 155v123m396-123v123M247 40v120m26 117v130" stroke="#aaa" strokeDasharray="3 5"/>
-      {[154, 101, 48].map((y, index) => (
-        <g key={y} transform={`matrix(.82 .46 -.71 .41 258 ${y})`}>
-          <use href="#sheet" y="6" fill="#131313" stroke="#888"/>
-          <use href="#sheet" fill={index === 2 ? "#fafafa" : "#101010"} stroke="white" strokeWidth="1.5"/>
-          {index < 2 ? <use href="#sheet" fill="url(#mesh)"/> : (
-            <>
-              <circle cx="46" cy="47" r="24" fill="#141414"/>
-              <circle cx="46" cy="41" r="7" fill="white"/>
-              <path d="M33 59q13-20 26 0" fill="white"/>
-              <path d="M85 40h106M26 101h54m-54 71h54" stroke="#161616" strokeWidth="9" strokeLinecap="round"/>
-              <path d="M85 57h70M26 121h178M26 135h142M26 192h178M26 206h160M26 220h104" stroke="#aaa" strokeWidth="6" strokeLinecap="round"/>
-            </>
-          )}
-        </g>
-      ))}
-      <circle cx="385" cy="210" r="38" fill="#080808" stroke="white" strokeWidth="2"/>
-      <path d="m369 210 11 11 21-23" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  )
-}
-@import "tailwindcss";
-
-:root { color-scheme: dark; }
-body {
-  background: black;
-  color: #fafafa;
-  font-family: Arial, Helvetica, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-button, a { transition: background-color .15s, color .15s, border-color .15s; }
-button { cursor: pointer; }
-:focus-visible { outline: 2px solid white; outline-offset: 4px; }
-
-@layer components {
-  .wrap { @apply mx-auto w-full max-w-6xl px-5 sm:px-9; }
-  .primary, .secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium;
-  }
-  .primary { @apply bg-white text-black hover:bg-neutral-200; }
-  .secondary { @apply border border-neutral-800 bg-neutral-950 hover:border-neutral-600 hover:bg-neutral-900; }
-  .secondary[aria-pressed=true] { @apply bg-white text-black; }
-  .panel { @apply rounded-xl border border-neutral-800 bg-neutral-950; }
-  .label { @apply font-mono text-xs uppercase tracking-widest text-neutral-400; }
-}
-import { match, type Job, type MatchResult, type Profile } from "@jobsmith/core"
-
-export const profile: Profile = {
-  userId: "demo", yearsExperience: 0, skills: ["React", "Node", "TypeScript"],
-}
-
-const jobs: Job[] = [
-  {
-    company: "Razorpay", source: "greenhouse", slug: "razorpaysoftwareprivatelimited",
-    externalId: "demo-1", title: "Frontend Developer", location: "Bengaluru",
-    description: "Build payment interfaces.", skills: ["React", "TypeScript"],
-    applyUrl: "https://job-boards.greenhouse.io/razorpaysoftwareprivatelimited",
-  },
-  {
-    company: "Freshworks", source: "smartrecruiters", slug: "Freshworks",
-    externalId: "demo-2", title: "Junior Full Stack Developer", location: "Chennai",
-    description: "Develop customer support tools.", skills: ["React", "Node", "TypeScript", "SQL"],
-    applyUrl: "https://careers.smartrecruiters.com/Freshworks",
-  },
-  {
-    company: "Meesho", source: "lever", slug: "meesho",
-    externalId: "demo-3", title: "Software Engineer I", location: "Bengaluru",
-    description: "Develop storefront features.", skills: ["React", "TypeScript", "GraphQL"],
-    applyUrl: "https://jobs.lever.co/meesho",
-  },
-  {
-    company: "AiPrise", source: "ashby", slug: "aiprise",
-    externalId: "demo-4", title: "Backend Developer Intern", location: "Remote, India",
-    description: "Help build verification APIs.", skills: ["Node", "TypeScript", "PostgreSQL", "Docker"],
-    applyUrl: "https://jobs.ashbyhq.com/aiprise",
-  },
-]
-
-export const matches = jobs.map((job): { job: Job; result: MatchResult } =>
-  ({ job, result: match(profile, job) }))
-
-export const actions = { Saved: "Save", Skipped: "Skip", Applied: "Applied" } as const
-export type Status = keyof typeof actions
-export type Tracker = Partial<Record<string, Status>>
-export const statuses = Object.keys(actions) as Status[]
-
-export function track(current: Tracker, id: string, status: Status): Tracker {
-  const next = { ...current }
-  if (next[id] === status) delete next[id]
-  else next[id] = status
-  return next
-}
-"use client"
-
-import { useState } from "react"
-import { actions, matches, profile, statuses, track, type Tracker } from "./data.ts"
-
-export default function Demo() {
-  const [tracker, setTracker] = useState<Tracker>({})
-  const tracked = matches.filter(({ job }) => tracker[job.externalId])
-
-  return (
-    <main className="wrap py-10">
-      <p className="label">Demo dashboard</p>
-      <h1 className="mt-3 text-4xl font-semibold tracking-tight">Your matches</h1>
-      <p className="mt-3 max-w-2xl leading-6 text-neutral-400">
-        These are sample roles. Links open official company boards for current openings.
-        Actions only update this demo and reset on refresh. Nothing is submitted.
-      </p>
-      <div className="mt-8 grid items-start gap-6 lg:grid-cols-[1fr_21rem]">
-        <aside className="grid gap-5 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1">
-          <section className="panel p-5">
-            <h2 className="text-lg font-medium">Sample profile</h2>
-            <p className="mt-1 text-sm text-neutral-400">Fresher · India · {profile.yearsExperience} years of experience</p>
-            <ul className="mt-4 flex flex-wrap gap-2">
-              {profile.skills.map(skill => <li className="rounded-md bg-neutral-800 px-2.5 py-1 text-sm" key={skill}>{skill}</li>)}
-            </ul>
-          </section>
-          <section className="panel p-5" aria-live="polite">
-            <h2 className="text-lg font-medium">Tracker</h2>
-            <dl className="my-5 flex justify-between">
-              {statuses.map(status => (
-                <div key={status}>
-                  <dt className="text-sm text-neutral-400">{status}</dt>
-                  <dd className="mt-1 text-2xl">{tracked.filter(({ job }) => tracker[job.externalId] === status).length}</dd>
-                </div>
-              ))}
-            </dl>
-            {tracked.length === 0 && <p className="text-sm text-neutral-400">Choose an action on a job to track it here.</p>}
-            <ul>
-              {tracked.map(({ job }) => (
-                <li key={job.externalId} className="border-t border-neutral-800 py-3 text-sm">
-                  <a href={`#${job.externalId}`} className="hover:underline">{job.title}</a>
-                  <p className="mt-1 flex justify-between text-neutral-400">{job.company}<span>{tracker[job.externalId]}</span></p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        </aside>
-        <section className="grid gap-5" aria-label="Matched jobs">
-          {matches.map(({ job, result }) => (
-            <article className="panel scroll-mt-5 p-5 sm:p-6" id={job.externalId} key={job.externalId}>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-                  <h2 className="mt-2 text-xl font-semibold tracking-tight">{job.title}</h2>
-                </div>
-                <span className="rounded-full border border-neutral-700 px-3 py-1 text-sm whitespace-nowrap">{result.score}% match</span>
-              </div>
-              <dl className="my-6 grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
-                <dt className="text-neutral-400">Matched</dt><dd>{result.matchedSkills.join(", ") || "None"}</dd>
-                <dt className="text-neutral-400">Missing</dt><dd>{result.missingSkills.join(", ") || "None"}</dd>
-              </dl>
-              <div className="flex flex-wrap items-center gap-2 border-t border-neutral-800 pt-5">
-                {statuses.map(status => (
-                  <button key={status} className="secondary px-3 py-2"
-                    aria-pressed={tracker[job.externalId] === status}
-                    onClick={() => setTracker(current => track(current, job.externalId, status))}>
-                    {actions[status]}
-                  </button>
-                ))}
-                <a className="mt-2 w-full text-sm hover:underline sm:mt-0 sm:ml-auto sm:w-auto"
-                  href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-                  Apply on official board <span aria-hidden="true">↗</span>
-                </a>
-              </div>
-            </article>
-          ))}
-        </section>
-      </div>
-    </main>
-  )
-}
-import assert from "node:assert/strict"
-import test from "node:test"
-import { matches, track } from "../app/demo/data.ts"
-
-test("demo jobs have distinct IDs and explain partial and complete matches", () => {
-  assert.equal(new Set(matches.map(({ job }) => job.externalId)).size, matches.length)
-  assert.deepEqual(matches.map(({ result }) => result.score), [100, 75, 67, 50])
-  assert.deepEqual(matches[1]?.result, {
-    score: 75, matchedSkills: ["React", "Node", "TypeScript"], missingSkills: ["SQL"],
-  })
-})
-
-test("statuses can be replaced and undone without changing other jobs", () => {
-  const initial = track({}, "a", "Saved")
-  const both = track(initial, "b", "Skipped")
-  const applied = track(both, "a", "Applied")
-  assert.deepEqual(initial, { a: "Saved" })
-  assert.deepEqual(applied, { a: "Applied", b: "Skipped" })
-  assert.deepEqual(track(applied, "a", "Applied"), { b: "Skipped" })
-})
-import type { NextConfig } from "next"
-
-export default {
-  transpilePackages: ["@jobsmith/core"],
-  devIndicators: false,
-} satisfies NextConfig
-# Jobsmith worker
-
-From the repository root, use Node.js 24 or newer and run `npm ci`, then
-`npm run worker`. The sample reads public listings from Razorpay, Meesho,
-AiPrise, SAP Fioneer, Freshworks and TransPerfect. It needs network access
-and sends no credentials. Run
-`npm run typecheck` and `npm test` for offline verification after install.
-
-`runPipeline(boards)` accepts a list of source, slug and company records.
-It reports each board's raw and listed totals, fetched jobs and failed
-boards per source, then counts listed jobs
-fetched, jobs after filtering and jobs after deduplication. A failed board
-produces an error. The CLI finishes the other boards and exits 1 if any
-failed. Ashby direct-link-only postings stay out of public results.
-
-The filter looks for India in the location or country fields, including
-common Indian cities. Remote alone is insufficient. It accepts junior and
-unlevelled developer titles and excludes senior titles, level III or higher
-and titles with a minimum of three or more years. It does not infer years
-from descriptions. Company, title and location are compared ignoring case
-and repeated whitespace. Each group keeps its other postings in
-`alternatives` for review before any application decision.
-
-Connectors recognize a limited set of skills in titles and descriptions.
-Call `match(profile, job)` from `@jobsmith/core` for matched and missing
-skills. The score is the rounded percentage of distinct job skills covered
-by the profile, or zero when the job has no recognized skills.
-# Jobsmith web
-
-The Next.js, TypeScript and Tailwind website and dashboard belong here.
-Show resume and profile review, match reasons, filter counts, manual apply
-links, paid application controls, pending questions and tracker states.
-import assert from "node:assert/strict"
-import test from "node:test"
-import type { SourceConnector } from "@jobsmith/core"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "../src/index.ts"
-
-const board = { company: "Example", slug: "example" }
-
-function fixture(url: string, body: unknown): typeof fetch {
-  return async (input, init) => {
-    assert.equal(input, url)
-    assert.equal(init?.method ?? "GET", "GET")
-    return Response.json(body)
-  }
-}
-
-async function success(connector: SourceConnector) {
-  const result = await connector.fetchJobs({ ...board, source: connector.source })
-  if (!result.ok) assert.fail(result.error)
-  return result
-}
-
-test("Greenhouse keeps the post ID, official company URL and decoded description", async () => {
-  const applyUrl = "https://careers.example.com/jobs?gh_jid=123"
-  const body = { jobs: [{
-    id: 123, internal_job_id: 456, title: " Java Developer ", location: { name: "Delhi" },
-    content: "&lt;p&gt;Java &amp; SQL&lt;/p&gt;", absolute_url: applyUrl,
-  }] }
-  const result = await success(greenhouse(fixture(
-    "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true", body,
-  )))
-  assert.deepEqual(result, {
-    ok: true, before: 1, after: 1,
-    jobs: [{
-      ...board, source: "greenhouse", externalId: "123", title: "Java Developer",
-      location: "Delhi", description: "Java & SQL", skills: ["Java", "SQL"], applyUrl,
-    }],
-  })
-})
-
-test("Lever uses the application form, extra locations and requirements list", async () => {
-  const applyUrl = "https://jobs.lever.co/example/abc/apply"
-  const body = [{
-    id: "abc", text: "Web Developer", hostedUrl: "https://jobs.lever.co/example/abc", applyUrl,
-    categories: { location: "London", allLocations: ["London", "Pune"] },
-    descriptionPlain: "JavaScript", lists: [{ content: "<li>Node.js</li>" }],
-  }]
-  const result = await success(lever(fixture("https://api.lever.co/v0/postings/example?mode=json", body)))
-  assert.deepEqual(result.jobs, [{
-    ...board, source: "lever", externalId: "abc", title: "Web Developer", location: "London / Pune",
-    description: "JavaScript\nNode.js", skills: ["JavaScript", "Node.js"], applyUrl,
-  }])
-})
-
-test("Ashby counts unlisted exclusions and preserves India eligibility and official form", async () => {
-  const applyUrl = "https://jobs.ashbyhq.com/example/def/application"
-  const body = { jobs: [{ isListed: false }, {
-    id: "def", title: "SDE I", isListed: true, location: "Remote",
-    secondaryLocations: [{ location: "Hybrid", address: { addressCountry: "IN" } }],
-    descriptionPlain: "C++ or C#", applyUrl,
-  }] }
-  const result = await success(ashby(fixture("https://api.ashbyhq.com/posting-api/job-board/example", body)))
-  assert.deepEqual(result, {
-    ok: true, before: 2, after: 1,
-    jobs: [{
-      ...board, source: "ashby", externalId: "def", title: "SDE I", location: "Remote / Hybrid", countries: ["IN"],
-      description: "C++ or C#", skills: ["C++", "C#"], applyUrl,
-    }],
-  })
-})
-
-test("Workable uses the shortcode, details and direct application URL", async () => {
-  const applyUrl = "https://apply.workable.com/example/j/ABC/apply/"
-  const result = await success(workable(fixture("https://apply.workable.com/api/v1/widget/accounts/example?details=true", {
-    jobs: [{
-      shortcode: "ABC", title: "Developer", location: { city: "Pune", countryCode: "IN" },
-      description: "<p>React</p>", requirements: "SQL", application_url: applyUrl,
-    }],
-  })))
-  assert.deepEqual(result.jobs, [{
-    ...board, source: "workable", externalId: "ABC", title: "Developer", location: "Pune",
-    countries: ["IN"], description: "React\nSQL", skills: ["React", "SQL"], applyUrl,
-  }])
-})
-
-test("Workable fetches Fioneer directly from the widget API with redirects blocked", async () => {
-  const applyUrl = "https://apply.workable.com/j/TEST/apply/"
-  const widget = fixture("https://apply.workable.com/api/v1/widget/accounts/fioneer?details=true", {
-    jobs: [{ shortcode: "TEST", title: "Developer", location: "Pune", application_url: applyUrl }],
-  })
-  const api = workable(async (input, init) => {
-    assert.equal(init?.redirect, "error")
-    if (input === "https://www.workable.com/api/accounts/fioneer?details=true") {
-      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") })
-    }
-    return widget(input, init)
-  })
-  const result = await api.fetchJobs({ source: "workable", slug: "fioneer", company: "SAP Fioneer" })
-  if (!result.ok) assert.fail(result.error)
-  assert.equal(result.before, 1)
-  assert.equal(result.after, 1)
-  assert.equal(result.jobs[0]?.applyUrl, applyUrl)
-})
-
-test("SmartRecruiters advances by returned rows and links to public postings", async () => {
-  let offset = 0
-  const result = await success(smartrecruiters(async input => {
-    assert.equal(input, "https://api.smartrecruiters.com/v1/companies/example/postings?limit=100&offset=" + offset)
-    return Response.json({ offset, totalFound: 2, content: [{
-      id: String(++offset), name: "Java Developer", location: { city: "Remote", country: "in" },
-      ref: "https://api.smartrecruiters.com/v1/companies/example/postings/" + offset,
-    }] })
-  }))
-  assert.equal(result.before, 2)
-  assert.equal(result.after, 2)
-  assert.deepEqual(result.jobs.map(job => job.externalId), ["1", "2"])
-  assert.deepEqual(result.jobs[1], {
-    ...board, source: "smartrecruiters", externalId: "2", title: "Java Developer", location: "Remote",
-    countries: ["in"], description: "", skills: ["Java"], applyUrl: "https://jobs.smartrecruiters.com/example/2",
-  })
-})
-
-test("an incomplete SmartRecruiters board fails instead of returning partial results", async () => {
-  const api = smartrecruiters(async () => Response.json({ totalFound: 1, content: [] }))
-  const result = await api.fetchJobs({ ...board, source: api.source })
-  if (result.ok) assert.fail("Expected an incomplete board error")
-  assert.match(result.error, /Incomplete board/)
-})
-
-test("Recruitee retains secondary locations, requirements and the form link", async () => {
-  const applyUrl = "https://example.recruitee.com/o/dev/c/new"
-  const result = await success(recruitee(fixture("https://example.recruitee.com/api/offers", {
-    offers: [{
-      id: 45, title: "Developer", city: "London", country_code: "GB",
-      locations: [{ city: "Pune", country_code: "IN" }], requirements: "<p>Python</p>",
-      careers_apply_url: applyUrl, careers_url: "https://example.recruitee.com/o/dev",
-    }],
-  })))
-  assert.deepEqual(result.jobs, [{
-    ...board, source: "recruitee", externalId: "45", title: "Developer", location: "London / Pune",
-    countries: ["GB", "IN"], description: "Python", skills: ["Python"], applyUrl,
-  }])
-})
-
-test("a valid empty board is a successful fetch", async () => {
-  assert.deepEqual(await success(lever(async () => Response.json([]))), {
-    ok: true, before: 0, after: 0, jobs: [],
-  })
-})
-
-test("a nested transport error identifies the failed lookup", async () => {
-  const api = lever(async () => {
-    throw new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND api.lever.co") })
-  })
-  assert.deepEqual(await api.fetchJobs({ ...board, source: "lever" }), {
-    ok: false, error: "fetch failed (getaddrinfo ENOTFOUND api.lever.co)",
-  })
-})
-
-test("all connectors surface HTTP errors and Retry-After", async () => {
-  for (const create of [greenhouse, lever, ashby, workable, smartrecruiters, recruitee]) {
-    const api = create(async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } }))
-    assert.deepEqual(await api.fetchJobs({ ...board, source: api.source }), {
-      ok: false, error: "HTTP 429", status: 429, retryAfter: "60",
-    })
-  }
-})
-
-test("invalid boards fail before fetching and malformed postings keep their row number", async () => {
-  let requests = 0
-  const api = greenhouse(async () => {
-    requests++
-    return Response.json({ jobs: [
-      { id: 1, title: "Developer", absolute_url: "https://careers.example.com/jobs/1" },
-      { title: "Missing id" },
-    ] })
-  })
-  assert.deepEqual(await api.fetchJobs({ ...board, source: api.source, slug: "../other" }), {
-    ok: false, error: "Invalid board source or slug",
-  })
-  assert.equal(requests, 0)
-  assert.deepEqual(await api.fetchJobs({ ...board, source: api.source }), {
-    ok: false, error: "Posting 2: Error: Invalid id",
-  })
-  assert.equal(requests, 1)
-})
-
-test("network, JSON, shape and unsafe URL errors cannot look like empty boards", async () => {
-  const failures: (typeof fetch)[] = [
-    async () => { throw new Error("offline") },
-    async () => new Response("invalid JSON"),
-    async () => Response.json({ jobs: {} }),
-    async () => Response.json({ jobs: [{ title: "Missing id" }] }),
-    async () => Response.json({ jobs: [{ id: 1, title: "Developer", absolute_url: "javascript:void(0)" }] }),
-  ]
-  for (const request of failures) {
-    const result = await greenhouse(request).fetchJobs({ ...board, source: "greenhouse" })
-    if (result.ok) assert.fail("Expected a connector error")
-    assert.ok(result.error)
-  }
-})
-# Task 9 — Real jobs on the website, no demo data
-Reasoning-Effort: high
-
-Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md.
-Stage: Build. One large task, one big change. The user rejected the
-demo/template feel: the website must show REAL jobs.
-
-1. Worker output as data: extend the worker so a refresh run writes a
-   jobs snapshot JSON (company, title, location, remote, source,
-   official apply URL, skills extracted, posted date if available)
-   that the web app reads. Include the 646-board slug sample approach:
-   use a curated slug list file in the repo (start with verified
-   India-relevant boards from research, at least the six sources),
-   fetch, filter India + junior/non-senior developer, dedupe, count
-   every step. No silent filtering.
-2. Website real listings: replace demo dashboard data with the real
-   snapshot. Job list with company, role, location, source, skills,
-   official apply link. Search by text, filter by role type, city
-   and remote. Sort newest first. Empty state honest.
-3. Skill match, real: user picks/types skills on the page (no login
-   yet), match % computed from job skills vs user skills with matched
-   and missing lists, using packages/core match logic. Save/Skip/
-   Applied tracker stays, stored in browser.
-4. Landing page: show real counts from the snapshot (jobs listed,
-   boards, sources) instead of only research numbers. Remove or
-   clearly retire demo labelling where data is now real; never label
-   real data as demo and never label sample data as real.
-5. Tests for snapshot shape, filtering, search and match. Typecheck,
-   full tests, web build, exact numbers. Update EVIDENCE.md Stage 3
-   with what changed and verification. If live fetching is blocked in
-   your sandbox, generate the snapshot from fixtures ONLY as a
-   fallback and state that plainly in RESULT and EVIDENCE, with the
-   exact command that produces the real snapshot.
-6. Do not change agent behaviour. Do not push; bridge pushes.
-WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
-- To review requests yourself, run this turn from the TUI.
-- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
-- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
-OpenAI Codex v0.175.0
---------
-workdir: /Users/mj/Desktop/jobsmith
-model: gpt-6.3-astra
-provider: openai
-approval: on-request
-sandbox: workspace-write [workdir, /tmp, $TMPDIR]
-reasoning effort: high
-reasoning summaries: none
-session id: 01a29d17-5552-7492-bd8c-0f31a0d71145
---------
-user
-# Task 9 — Real jobs on the website, no demo data
-Reasoning-Effort: high
-
-Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md.
-Stage: Build. One large task, one big change. The user rejected the
-demo/template feel: the website must show REAL jobs.
-
-1. Worker output as data: extend the worker so a refresh run writes a
-   jobs snapshot JSON (company, title, location, remote, source,
-   official apply URL, skills extracted, posted date if available)
-   that the web app reads. Include the 646-board slug sample approach:
-   use a curated slug list file in the repo (start with verified
-   India-relevant boards from research, at least the six sources),
-   fetch, filter India + junior/non-senior developer, dedupe, count
-   every step. No silent filtering.
-2. Website real listings: replace demo dashboard data with the real
-   snapshot. Job list with company, role, location, source, skills,
-   official apply link. Search by text, filter by role type, city
-   and remote. Sort newest first. Empty state honest.
-3. Skill match, real: user picks/types skills on the page (no login
-   yet), match % computed from job skills vs user skills with matched
-   and missing lists, using packages/core match logic. Save/Skip/
-   Applied tracker stays, stored in browser.
-4. Landing page: show real counts from the snapshot (jobs listed,
-node_modules/
-.next/
-dist/
-.env
-.env.*
-!.env.example
-*.log
-.DS_Store
-coverage/
-bridge/.last_task_hash
-playwright-report/
-test-results/
-total 208
-drwxr-xr-x  16 mj  staff    512 Dec 21 19:01 .
-drwx------+ 45 mj  staff   1440 Dec 21 16:51 ..
-drwxr-xr-x  15 mj  staff    480 Dec 22 15:01 .git
-drwxr-xr-x   3 mj  staff     96 Dec 21 17:12 .github
--rw-r--r--   1 mj  staff    135 Dec 20 14:21 .gitignore
--rw-r--r--   1 mj  staff   2673 Dec 20 14:21 AGENTS.md
--rw-r--r--   1 mj  staff  23112 Dec 21 19:02 EVIDENCE.md
--rw-r--r--   1 mj  staff   3458 Dec 21 17:15 README.md
-drwxr-xr-x   5 mj  staff    160 Dec 20 16:07 apps
-drwxr-xr-x   6 mj  staff    192 Dec 22 15:01 bridge
-drwxr-xr-x   4 mj  staff    128 Dec 20 16:57 docs
-drwxr-xr-x  42 mj  staff   1344 Dec 21 11:09 node_modules
--rw-r--r--   1 mj  staff  59872 Dec 21 19:01 package-lock.json
--rw-r--r--   1 mj  staff    529 Dec 20 16:57 package.json
-drwxr-xr-x   6 mj  staff    192 Dec 20 16:07 packages
--rw-r--r--   1 mj  staff    483 Dec 21 11:17 tsconfig.json
-
-exec
-/bin/bash -lc 'cat bridge/start.sh; cat apps/web/package.json packages/core/package.json; npm run worker' in /Users/mj/Desktop/jobsmith
- exited 1 in 1304ms:
-#!/usr/bin/env bash
-# Jobsmith bridge runner.
-# Run this from a plain Terminal (not inside an IDE sandbox terminal):
-#   bash bridge/start.sh
-# It polls the repo for bridge/TASK.md, runs it through Codex CLI,
-# and writes the result to bridge/RESULT.md. It never pushes on its own:
-# pushing always needs the developer's explicit go-ahead.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-
-if ! command -v codex >/dev/null 2>&1; then
-  echo "codex CLI not found on PATH. Install it, run 'codex --version', then retry."
-  exit 1
-fi
-
-echo "Jobsmith bridge running. Watching bridge/TASK.md (Ctrl+C to stop)."
-# Remember the last task across restarts. Without this, restarting the
-# script would run the same TASK.md through Codex again and waste credits.
-last=""
-if [ -f bridge/.last_task_hash ]; then
-  last="$(cat bridge/.last_task_hash)"
-fi
-while true; do
-  # Only pull on a clean tree: after Codex edits files locally, a pull could
-  # clash with uncommitted work. The developer reviews/commits first.
-  if [ -z "$(git status --porcelain)" ]; then
-    git pull --quiet 2>/dev/null || true
-  fi
-  if [ -f bridge/TASK.md ]; then
-    current="$(git hash-object bridge/TASK.md)"
-    if [ "$current" != "$last" ]; then
-      last="$current"
-      # Save before running, so a crash/restart mid-task cannot
-      # silently spend credits on the same task a second time.
-      printf '%s' "$current" > bridge/.last_task_hash
-      echo "New task found. Running Codex..."
-      # Reasoning level comes from the task file so evidence matches reality.
-      effort="$(grep -i '^Reasoning-Effort:' bridge/TASK.md | head -1 | awk '{print $2}' | tr '[:upper:]' '[:lower:]')"
-      case "$effort" in high|medium|low) ;; *) effort="medium" ;; esac
-      echo "Reasoning effort: $effort"
-      codex exec --ignore-user-config --sandbox workspace-write -c model_reasoning_effort="\"$effort\"" "$(cat bridge/TASK.md)" > bridge/RESULT.md 2>&1 || true
-      echo "Done. Result in bridge/RESULT.md."
-      # Developer approved auto-push 20 Dec 2026: commit and push the
-      # result so it can be reviewed remotely. Never force-push.
-      if [ -n "$(git status --porcelain)" ]; then
-        git add -A
-        git commit -m "task result: $(head -1 bridge/TASK.md | sed 's/^# //')" >/dev/null 2>&1 || true
-        git push --quiet 2>/dev/null && echo "Pushed for review." || echo "Push failed - check git credentials."
-      fi
-    fi
-  fi
-  sleep 60
-done
-{"dependencies":{"@jobsmith/core":"*","next":"16.3.0","react":"19.3.1","react-dom":"19.3.1"},"devDependencies":{"@tailwindcss/postcss":"4.3.3","@types/node":"24.13.2","@types/react":"19.3.3","@types/react-dom":"19.3.0","postcss":"8.5.34","tailwindcss":"4.3.3","typescript":"5.9.3"},"name":"@jobsmith/web","private":true,"scripts":{"build":"next build --webpack","dev":"next dev","test":"node --test \"test/*.test.ts\"","typecheck":"tsc --noEmit"},"type":"module"}{
-  "name": "@jobsmith/core",
-  "private": true,
-  "type": "module",
-  "exports": {
-    ".": "./src/index.ts",
-    "./tracker": "./src/tracker.ts"
-  }
-}
-
-> worker
-> node apps/worker/src/cli.ts
-
-greenhouse/razorpaysoftwareprivatelimited failed: fetch failed (getaddrinfo ENOTFOUND boards-api.greenhouse.io)
-lever/meesho failed: fetch failed (getaddrinfo ENOTFOUND api.lever.co)
-ashby/aiprise failed: fetch failed (getaddrinfo ENOTFOUND api.ashbyhq.com)
-workable/fioneer failed: fetch failed (getaddrinfo ENOTFOUND apply.workable.com)
-smartrecruiters/Freshworks failed: fetch failed (getaddrinfo ENOTFOUND api.smartrecruiters.com)
-recruitee/transperfect failed: fetch failed (getaddrinfo ENOTFOUND transperfect.recruitee.com)
-greenhouse fetched: 0, failed boards: 1
-lever fetched: 0, failed boards: 1
-ashby fetched: 0, failed boards: 1
-workable fetched: 0, failed boards: 1
-smartrecruiters fetched: 0, failed boards: 1
-recruitee fetched: 0, failed boards: 1
-Fetched: 0
-After filter: 0
-After dedupe: 0
-
-exec
-/bin/bash -lc 'npm run worker' in /Users/mj/Desktop/jobsmith
-2026-12-22T09:31:57.410403Z ERROR codex_app_server::bespoke_event_handling: client approval request failed
- exited 1:
-2026-12-22T09:31:57.418242Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"approval request failed\")" }
-exec
-/bin/bash -lc 'ls -la docs; git log --oneline -12; cat packages/sources/README.md; cat docs/decisions.md; ls -la /private/tmp | head -80; cat apps/web/.gitignore; cat apps/worker/package.json; date -u' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-total 24
-drwxr-xr-x   4 mj  staff   128 Dec 20 16:57 .
-drwxr-xr-x  16 mj  staff   512 Dec 21 19:01 ..
--rw-r--r--   1 mj  staff  7966 Dec 20 16:13 PLAN.md
--rw-r--r--   1 mj  staff  1030 Dec 21 11:09 decisions.md
-2a3d749 web: real job listings with search, filters and skill match
-0518e5d task result: Task 8 — Fix hosted CI, one big change
-0fee443 ci: fix hosted workflow, one big change
-e2421f1 task result: Task 7 — Evidence pack final and README live link
-89b6caf docs: evidence pack final and live demo link
-f06edfa task result: Task 6 — Debug, refactor, CI and evidence completion
-557f0ea web: add typescript and node types for Vercel build
-ddf0294 quality: debug, refactor, CI and evidence
-914feb5 task result: Task 5 — Apply agent with pause-on-unknown
-ba6654b agent: auto-apply engine with pause-on-unknown
-a5ed457 task result: Task 4 — Website basic UI with demo mode
-e02921e web: basic UI with demo dashboard
-# Jobsmith sources
-
-Provide one TypeScript SourceConnector per permitted source. Planned
-sources include Greenhouse, Lever, Ashby, Workable, SmartRecruiters,
-Recruitee, Headcount Labs and approved remote feeds. Normalize listings
-and preserve source IDs and official apply links.
-# Web dependencies
-
-2026-12-20 — Use Next.js with React for the requested App Router website
-and Tailwind with PostCSS for styling. Both routes can be prerendered.
-Only the demo needs client state. The existing Node test runner covers
-the demo data and tracker without a browser testing dependency.
-
-# Apply agent
-
-2026-12-21 — Add Playwright 1.57.0 only to apps/agent. Its isolated
-contexts, DOM controls, file upload and request interception support
-real form behavior and offline fixtures. After npm install, run
-`npx playwright install chromium` once on a machine with download access
-unless the matching Chromium is already cached. Tests serve fixture HTML
-through offline browser routes and never require live board access.
-
-Use Node's built-in SQLite for the local tracker. All workers must use the
-same private database file. A partial unique index reserves each user and
-canonical job before browser launch and retains the reservation on uncertain
-outcomes or a crash. Review those records manually before any retry.
-ls: codex-daemon-501: Operation not permitted
-ls: fts_read: Operation not permitted
-total 0
-drwxrwxrwt  33 root    wheel  1056 Dec 22 09:56 .
-drwxr-xr-x   6 root    wheel   192 Nov  4 19:59 ..
-drwx------   3 mj      wheel    96 Nov  4 19:59 com.apple.launchd.kLH4CfvH7c
-drwx------   8 mj      wheel   256 Dec 21 11:17 jobsmith-agent.RlsgikjN
-drwx------   6 mj      wheel   192 Dec 20 16:15 jobsmith-npm.SVmKJ85T
-drwx------   5 mj      wheel   160 Dec 20 16:58 jobsmith.LJAHVV
-srwxrwxrwx   1 _mysql  wheel     0 Nov  4 19:59 mysql.sock
-srwxrwxrwx   1 _mysql  wheel     0 Nov  4 19:59 mysqlx.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:58 sandbox-proxy-http-1092.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:57 sandbox-proxy-http-762.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:37 sandbox-proxy-http-82980.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:39 sandbox-proxy-http-83962.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:39 sandbox-proxy-http-83963.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:51 sandbox-proxy-http-97550.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:53 sandbox-proxy-http-98527.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-http-99375.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-http-99408.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-http-99459.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-http-99489.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-http-99490.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:58 sandbox-proxy-socks-1092.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:57 sandbox-proxy-socks-762.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:37 sandbox-proxy-socks-82980.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:39 sandbox-proxy-socks-83962.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 12:39 sandbox-proxy-socks-83963.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:51 sandbox-proxy-socks-97550.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:53 sandbox-proxy-socks-98527.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-socks-99375.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-socks-99408.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-socks-99459.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-socks-99489.sock
-srwxr-xr-x   1 mj      wheel     0 Dec  4 13:55 sandbox-proxy-socks-99490.sock
-next-env.d.ts
-{
-  "name": "@jobsmith/worker",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "@jobsmith/core": "*",
-    "@jobsmith/sources": "*"
-  }
-}
-Tue Dec 22 09:32:02 UTC 2026
-
-codex
-All six board lookups failed with DNS errors, and the network-access request was rejected. I’ll use the fixture fallback you specified, label it clearly, and keep it out of public job counts. The repo contains six starter boards and the research totals, but no 646-slug file.
-web search: 
-web search: site:developers.greenhouse.io job board API first_published updated_at jobs ...
-web search: 
-web search: site:developers.greenhouse.io job board API first_published jobs ...
-web search: 
-web search: site:job-boards.greenhouse.io software engineer Bangalore India developer I Postman PhonePe Razorpay ...
-web search: 
-web search: 
-web search: 
-web search: 
-web search: 
-web search: site:recruitee.com/o India software engineer developer Bengaluru
-web search: site:jobs.lever.co Bangalore India software engineer I
-web search: site:job-boards.greenhouse.io India software engineer I Bangalore Pune India
-web search: site:apply.workable.com India developer software engineer India
-web search: site:jobs.smartrecruiters.com India software developer engineer Bangalore junior
-web search: 
-web search: https://job-boards.greenhouse.io/doordashindia
-web search: 
-web search: site:jobs.smartrecruiters.com/blueoptima/ India Bengaluru Bangalore India Full stack Developer ...
-exec
-/bin/bash -lc 'cat apps/web/package.json; cat .github/workflows/ci.yml; ls -la /private/tmp/jobsmith.LJAHVV; ls -la /private/tmp/jobsmith-agent.RlsgikjN; cat packages/sources/package.json; git status --short' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-{"dependencies":{"@jobsmith/core":"*","next":"16.3.0","react":"19.3.1","react-dom":"19.3.1"},"devDependencies":{"@tailwindcss/postcss":"4.3.3","@types/node":"24.13.2","@types/react":"19.3.3","@types/react-dom":"19.3.0","postcss":"8.5.34","tailwindcss":"4.3.3","typescript":"5.9.3"},"name":"@jobsmith/web","private":true,"scripts":{"build":"next build --webpack","dev":"next dev","test":"node --test \"test/*.test.ts\"","typecheck":"tsc --noEmit"},"type":"module"}name: CI
-
-on: [push]
-
-permissions:
-  contents: read
-
-jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24.11.0'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - name: Install Chromium headless shell for the offline agent tests
-        run: npx --no playwright install --with-deps --only-shell chromium
-      - run: npm test
-      - run: npm run build
-total 168
-drwx------   5 mj    wheel    160 Dec 20 16:58 .
-drwxrwxrwt  33 root  wheel   1056 Dec 22 09:56 ..
-drwxr-xr-x  87 mj    wheel   2784 Dec 20 16:58 node_modules
--rw-r--r--   1 mj    wheel  80744 Dec 20 16:57 package-lock.json
--rw-r--r--   1 mj    wheel    285 Dec 20 16:57 package.json
-total 40
-drwx------   8 mj    wheel   256 Dec 21 11:17 .
-drwxrwxrwt  33 root  wheel  1056 Dec 22 09:56 ..
-drwxr-xr-x   3 mj    wheel    96 Dec 21 11:17 browsers
--rw-r--r--   1 mj    wheel  2371 Dec 21 11:16 dom.ts
-drwxr-xr-x   3 mj    wheel    96 Dec 21 11:15 extra
-lrwxr-xr-x   1 mj    wheel    39 Dec 21 11:15 node_modules -> /Users/mj/Desktop/jobsmith/node_modules
--rw-r--r--   1 mj    wheel   254 Dec 21 11:15 run.sh
--rw-r--r--   1 mj    wheel  9064 Dec 21 11:18 simulation.test.ts
-{
-  "name": "@jobsmith/sources",
-  "private": true,
-  "type": "module",
-  "exports": "./src/index.ts",
-  "dependencies": {
-    "@jobsmith/core": "*",
-    "entities": "6.0.1"
-  }
-}
- M bridge/RESULT.md
-
-codex
-I found additional India listings on official company boards, so I’ll expand the starter list and keep the research total separate. I’ll also preserve posting dates and remote status where the boards supply them, including the distinction between hybrid and fully remote work.
-exec
-/bin/bash -lc "cat > apps/worker/src/boards.ts <<'EOF'
-import type { CompanySlug } from \"@jobsmith/core\"
+import type { CompanySlug } from "@jobsmith/core"
 
 // Curated subset using the 646-board research method. Add an entry only
 // after finding an India opening on the company's public board.
 export const boards: readonly CompanySlug[] = [
-  { source: \"greenhouse\", slug: \"razorpaysoftwareprivatelimited\", company: \"Razorpay\" },
-  { source: \"lever\", slug: \"meesho\", company: \"Meesho\" },
-  { source: \"ashby\", slug: \"aiprise\", company: \"AiPrise\" },
-  { source: \"workable\", slug: \"fioneer\", company: \"SAP Fioneer\" },
-  { source: \"smartrecruiters\", slug: \"Freshworks\", company: \"Freshworks\" },
-  { source: \"recruitee\", slug: \"transperfect\", company: \"TransPerfect\" },
-  { source: \"greenhouse\", slug: \"doordashindia\", company: \"DoorDash India\" },
-  { source: \"greenhouse\", slug: \"nice\", company: \"NICE\" },
-  { source: \"lever\", slug: \"hevodata\", company: \"Hevo Data\" },
-  { source: \"lever\", slug: \"zimperium\", company: \"Zimperium\" },
-  { source: \"smartrecruiters\", slug: \"blueoptima\", company: \"BlueOptima\" },
+  { source: "greenhouse", slug: "razorpaysoftwareprivatelimited", company: "Razorpay" },
+  { source: "lever", slug: "meesho", company: "Meesho" },
+  { source: "ashby", slug: "aiprise", company: "AiPrise" },
+  { source: "workable", slug: "fioneer", company: "SAP Fioneer" },
+  { source: "smartrecruiters", slug: "Freshworks", company: "Freshworks" },
+  { source: "recruitee", slug: "transperfect", company: "TransPerfect" },
+  { source: "greenhouse", slug: "doordashindia", company: "DoorDash India" },
+  { source: "greenhouse", slug: "nice", company: "NICE" },
+  { source: "lever", slug: "hevodata", company: "Hevo Data" },
+  { source: "lever", slug: "zimperium", company: "Zimperium" },
+  { source: "smartrecruiters", slug: "blueoptima", company: "BlueOptima" },
 ]
-EOF
-node --input-type=module <<'EOF'
-import {readFileSync, writeFileSync} from 'node:fs'
-function edit(file, fn) {writeFileSync(file,fn(readFileSync(file,'utf8')))}
-edit('packages/core/src/index.ts',s=>s.replace('  description: string','  remote?: boolean\\n  postedAt?: string\\n  description: string').replace('export interface JobList',"'`export interface Listing extends Omit<Job, "description" | "countries"> {
-  remote: boolean
-  id: string
+import { runPipeline } from "./pipeline.ts"
+import { publish, snapshot } from "./snapshot.ts"
+
+// Local builds and CI read the checked-in file without contacting any boards.
+const prebuild = process.argv.includes("--prebuild")
+if (!prebuild || process.env.VERCEL === "1") {
+  const result = await runPipeline()
+  const written = await publish(snapshot(result, "live"))
+  console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
+  if (result.errors.length && !prebuild) process.exitCode = 1
+}
+import type { Job, JobList } from "@jobsmith/core"
+
+const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
+const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
+const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
+const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
+const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
+const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
+
+function inIndia({ location, countries }: Job) {
+  // A suffix like Indianapolis, IN is ambiguous.
+  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
+    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
 }
 
-export interface JobsSnapshot {
-  origin: "live" | "fixture"
-  generatedAt: string
-  counts: {
-    boardsAttempted: number
-    boardsFetched: number
-    sourcesFetched: number
-    returned: number
-    fetched: number
-    india: number
-    developers: number
-    afterFilter: number
-    afterDedupe: number
+function normalizeTitle(title: string) {
+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
+}
+
+function isDeveloper(title: string) {
+  const role = normalizeTitle(title)
+  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
+}
+
+function nonSenior({ title, description }: Job) {
+  const role = normalizeTitle(title)
+  if (senior.test(role) || higherLevel.test(role)) return false
+  const years = role.match(/\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
+  if (years && Number(years[1]) >= 3) return false
+  // Require an experience context to avoid company ages and graduation dates.
+  const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
+  for (const requirement of description.matchAll(experience)) {
+    if (Number(requirement[1]) >= 3) return false
   }
-  failedBoards: string[]
-  jobs: Listing[]
+  return true
 }
 
-export interface JobList`))
-edit('"'packages/sources/src/connector.ts',s=>s.replace('// Match whole',"'`// Use publication timestamps only. An edit or refresh is not a new posting.
-export function postingInfo(date: unknown, mode: unknown) {
-  const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
-  const posted = new Date(time)
-  const workplace = typeof mode === "string" ? mode.toLowerCase() : mode
-  return {
-    ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
-    ...(typeof workplace === "boolean" ? { remote: workplace }
-      : workplace === "remote" ? { remote: true }
-      : ["hybrid", "onsite", "on-site"].includes(String(workplace)) ? { remote: false } : {}),
+export function filterStages(input: readonly Job[]) {
+  const local = input.filter(inIndia)
+  const developers = local.filter(job => isDeveloper(job.title))
+  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
+}
+
+export function filterJobs(input: readonly Job[]): JobList {
+  const { jobs } = filterStages(input)
+  return { jobs, before: input.length, after: jobs.length }
+}
+
+function canonical(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+// Group for display only. Distinct postings can share a title and location.
+export function dedupeJobs(input: readonly Job[]) {
+  const groups = new Map<string, Job & { alternatives: Job[] }>()
+  for (const job of input) {
+    const key = JSON.stringify([job.company, job.title, job.location].map(canonical))
+    const group = groups.get(key)
+    if (group) group.alternatives.push(job)
+    else groups.set(key, { ...job, alternatives: [] })
   }
+  return { jobs: [...groups.values()], before: input.length, after: groups.size }
 }
-
-// Match whole`))
-for (const [name,fields] of Object.entries({
- greenhouse:'"'row.first_published, row.workplace_type',
- lever:'row.createdAt, row.workplaceType',
- ashby:'row.publishedAt, row.workplaceType ?? row.isRemote',
- workable:'row.published_on ?? row.published_at ?? row.created_at, row.workplace_type ?? row.remote ?? place.remote',
- smartrecruiters:'row.releasedDate, place.type ?? place.remote',
- recruitee:'row.published_at ?? row.published_on, row.workplace_type ?? row.remote',
-})) edit('packages/sources/src/'+name+'.ts',s=>s.replace('import { connector,','import { connector, postingInfo,').replace('        externalId:', '        ...postingInfo('+fields+'),\\n        externalId:'))
-EOF
-cat > apps/worker/src/pipeline.ts <<'EOF'
-import type { CompanySlug, Job, JobsSnapshot, Source, SourceConnector } from \"@jobsmith/core\"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from \"@jobsmith/sources\"
-import { boards as curatedBoards } from \"./boards.ts\"
-import { dedupeJobs, filterStages } from \"./jobs.ts\"
+import type { CompanySlug, Job, JobsSnapshot, Source, SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { boards as curatedBoards } from "./boards.ts"
+import { dedupeJobs, filterStages } from "./jobs.ts"
 
 export async function runPipeline(
   boards: readonly CompanySlug[] = curatedBoards,
@@ -2410,9 +1204,9 @@ export async function runPipeline(
   for (const board of boards) {
     const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
     sources.set(board.source, source)
-    const label = board.source + \"/\" + board.slug
+    const label = board.source + "/" + board.slug
     const result = await connectors[board.source].fetchJobs(board)
-    if ("'!result.ok) {
+    if (!result.ok) {
       source.failed++
       failedBoards.push(label)
       const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
@@ -2447,293 +1241,107 @@ export async function runPipeline(
   log("After dedupe: " + counts.afterDedupe)
   return { jobs: unique.jobs, counts, failedBoards, errors }
 }
-EOF
-node --input-type=module <<'"'EOF'
-import {readFileSync,writeFileSync} from 'node:fs'
-const file='apps/worker/src/jobs.ts'
-let s=readFileSync(file,'utf8')
-s=s.replace('function juniorDeveloper(title: string)', 'function isDeveloper(title: string)').replace('  if ("'!developer.test(role) && !specialty.test(role)) return false'"\\n  if (unrelated.test(role) || senior.test(role)', "'`  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
-}
-
-function nonSenior({ title, description }: Job) {
-  const role = title.replace(/'"\\\\b(sde|swe)([1-9])\\\\b/gi, \""'$1 $2").replace(/'"\\\\s+/g, \" \")
-  if (senior.test(role)"'`)
-s=s.replace('"'  return "'!years || Number(years[1]) < 3'"',String.raw"'`  if (years && Number(years[1]) >= 3) return false
-  // Require an experience context to avoid company ages and graduation dates.
-  const experience = /'"\\b(\\d+)(?:\\s*(?:[-–—]|to)\\s*\\d+)?\\s*\\+?\\s*(?:years?|yrs?)\\b['’]?\\s+(?:of\\s+)?(?:[\\w-]+\\s+){0,4}experience\\b/gi
-  for (const requirement of description.matchAll(experience)) {
-    if (Number(requirement[1]) >= 3) return false
-  }
-  return true
-}
-
-export function filterStages(input: readonly Job[]) {
-  const local = input.filter(inIndia)
-  const developers = local.filter(job => isDeveloper(job.title))
-  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }"'`)
-s=s.replace('"'  const jobs = input.filter(job => inIndia(job) && juniorDeveloper(job.title))','  const { jobs } = filterStages(input)')
-writeFileSync(file,s)
-EOF
-cat apps/worker/src/jobs.ts
-npm run typecheck; npm test | tail -60" in /Users/mj/Desktop/jobsmith
- succeeded in 16174ms:
-import type { Job, JobList } from "@jobsmith/core"
-
-const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
-const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
-const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
-const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
-const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
-const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
-
-function inIndia({ location, countries }: Job) {
-  // A suffix like Indianapolis, IN is ambiguous.
-  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
-    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
-}
-
-function isDeveloper(title: string) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
-}
-
-function nonSenior({ title, description }: Job) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  if (senior.test(role) || higherLevel.test(role)) return false
-  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-  if (years && Number(years[1]) >= 3) return false
-  // Require an experience context to avoid company ages and graduation dates.
-  const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
-  for (const requirement of description.matchAll(experience)) {
-    if (Number(requirement[1]) >= 3) return false
-  }
-  return true
-}
-
-export function filterStages(input: readonly Job[]) {
-  const local = input.filter(inIndia)
-  const developers = local.filter(job => isDeveloper(job.title))
-  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
-}
-
-export function filterJobs(input: readonly Job[]): JobList {
-  const { jobs } = filterStages(input)
-  return { jobs, before: input.length, after: jobs.length }
-}
-
-function canonical(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, " ")
-}
-
-// Group for display only. Distinct postings can share a title and location.
-export function dedupeJobs(input: readonly Job[]) {
-  const groups = new Map<string, Job & { alternatives: Job[] }>()
-  for (const job of input) {
-    const key = JSON.stringify([job.company, job.title, job.location].map(canonical))
-    const group = groups.get(key)
-    if (group) group.alternatives.push(job)
-    else groups.set(key, { ...job, alternatives: [] })
-  }
-  return { jobs: [...groups.values()], before: input.length, after: groups.size }
-}
-
-> typecheck
-> tsc --noEmit && npm run typecheck -w @jobsmith/web
-
-
-> typecheck
-> tsc --noEmit
-
-✖ failing tests:
-
-test at apps/worker/test/worker.test.ts:66:1
-✖ the pipeline prints every count and returns usable jobs across a partial outage (137.127411ms)
-  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
-  + actual - expected
-  
-    {
-      afterDedupe: 1,
-      afterFilter: 2,
-  +   boardsAttempted: 3,
-  +   boardsFetched: 2,
-  +   developers: 3,
-      fetched: 3,
-  +   india: 3,
-  +   returned: 3,
-  +   sourcesFetched: 2
-    }
-  
-      at TestContext.<anonymous> (file:///Users/mj/Desktop/jobsmith/apps/worker/test/worker.test.ts:80:10)
-      at async Test.run (node:internal/test_runner/test:1113:7)
-      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
-    generatedMessage: true,
-    code: 'ERR_ASSERTION',
-    actual: { boardsAttempted: 3, boardsFetched: 2, sourcesFetched: 2, returned: 3, fetched: 3, india: 3, developers: 3, afterFilter: 2, afterDedupe: 1 },
-    expected: { fetched: 3, afterFilter: 2, afterDedupe: 1 },
-    operator: 'deepStrictEqual',
-    diff: 'simple'
-  }
-
-test at apps/worker/test/worker.test.ts:100:1
-✖ all six built-in boards run with injected offline responses (20.454989ms)
-  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
-  + actual - expected
-  
-    {
-  +   afterDedupe: 11,
-  +   afterFilter: 11,
-  +   boardsAttempted: 11,
-  +   boardsFetched: 11,
-  +   developers: 11,
-  +   fetched: 11,
-  +   india: 11,
-  +   returned: 12,
-  +   sourcesFetched: 6
-  -   afterDedupe: 6,
-  -   afterFilter: 6,
-  -   fetched: 6
-    }
-  
-      at TestContext.<anonymous> (file:///Users/mj/Desktop/jobsmith/apps/worker/test/worker.test.ts:127:10)
-      at async Test.run (node:internal/test_runner/test:1113:7)
-      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
-    generatedMessage: true,
-    code: 'ERR_ASSERTION',
-    actual: { boardsAttempted: 11, boardsFetched: 11, sourcesFetched: 6, returned: 12, fetched: 11, india: 11, developers: 11, afterFilter: 11, afterDedupe: 11 },
-    expected: { fetched: 6, afterFilter: 6, afterDedupe: 6 },
-    operator: 'deepStrictEqual',
-    diff: 'simple'
-  }
-
-codex
-The worker now counts each filtering step and keeps the newest posting in each duplicate group. Two tests still expect the old three-count output and six-board list. I’ll update them to verify the expanded counts, partial outages, and snapshot contents.
-exec
-/bin/bash -lc "mkdir -p apps/web/data
-cat > apps/worker/src/snapshot.ts <<'EOF'
-import { rename, writeFile } from \"node:fs/promises\"
-import type { JobsSnapshot } from \"@jobsmith/core\"
-import type { runPipeline } from \"./pipeline.ts\"
+import { rename, writeFile } from "node:fs/promises"
+import type { JobsSnapshot } from "@jobsmith/core"
+import type { runPipeline } from "./pipeline.ts"
 
 type Results = Awaited<ReturnType<typeof runPipeline>>
 
-export function snapshot(result: Results, origin: JobsSnapshot[\"origin\"]): JobsSnapshot {
+export function snapshot(result: Results, origin: JobsSnapshot["origin"]): JobsSnapshot {
   const { counts, failedBoards } = result
   return {
     origin, generatedAt: new Date().toISOString(), counts, failedBoards,
     jobs: result.jobs.map(job => ({
-      id: [job.source, job.slug, encodeURIComponent(job.externalId)].join(\"/\"),
-      company: job.company, title: job.title, location: job.location,
-      remote: job.remote ?? /\\bremote\\b/i.test(job.location),
+      id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
+      company: job.company, title: job.title, location: /^in$/i.test(job.location) ? "India" : job.location,
+      remote: job.remote ?? /\bremote\b/i.test(job.location + " " + job.title),
       source: job.source, slug: job.slug, externalId: job.externalId,
       applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
     })),
   }
 }
 
-export const destination = new URL(\"../../web/data/jobs.json\", import.meta.url)
+export const destination = new URL("../../web/data/jobs.json", import.meta.url)
 
 export async function publish(data: JobsSnapshot, target = destination) {
   // Do not replace a good snapshot on total failure, or a partial outage
   // that yields no usable listings. A complete, empty refresh is meaningful.
-  if ("'!data.counts.boardsFetched || (data.failedBoards.length && !data.jobs.length)) return false
+  if (!data.counts.boardsFetched || (data.failedBoards.length && !data.jobs.length)) return false
   const temporary = new URL(target.href + "." + process.pid + ".tmp")
-  await writeFile(temporary, JSON.stringify(data, null, 2) + "'"\\n\")
+  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n")
   await rename(temporary, target)
   return true
 }
-EOF
-cat > apps/worker/src/cli.ts <<'EOF'
-import { runPipeline } from \"./pipeline.ts\"
-import { publish, snapshot } from \"./snapshot.ts\"
 
-// Local builds and CI read the checked-in file without contacting any boards.
-const prebuild = process.argv.includes(\"--prebuild\")
-if ("'!prebuild || process.env.VERCEL === "1") {
-  const result = await runPipeline()
-  const written = await publish(snapshot(result, "live"))
-  console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
-  if (result.errors.length && !prebuild) process.exitCode = 1
-}
-EOF
-cat > apps/worker/test/fixtures.ts <<'"'EOF'
-import type { CompanySlug, Source, SourceConnector } from \"@jobsmith/core\"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from \"@jobsmith/sources\"
-import { runPipeline } from \"../src/pipeline.ts\"
-import { publish, snapshot } from \"../src/snapshot.ts\"
+exec
+/bin/bash -lc "cat apps/worker/test/*.ts packages/{core,sources}/package.json apps/worker/package.json; rg -n 'Source\\b|\\.source\\b|sourcesFetched|\\.counts\\b' apps/{agent,web} --glob '"'!*.json'"'; cat packages/sources/src/{workable,smartrecruiters,lever,ashby,greenhouse,recruitee}.ts; ls docs; npm cache ls | grep -E 'neon|/pg-|postgres' | head -60" in /Users/mj/Desktop/jobsmith
+ succeeded in 6159ms:
+import type { CompanySlug, Source, SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { runPipeline } from "../src/pipeline.ts"
+import { publish, snapshot } from "../src/snapshot.ts"
 
 const responses: Record<Source, SourceConnector> = {
   greenhouse: greenhouse(async () => Response.json({ jobs: [
-    { id: 1, title: \"Frontend Developer\", location: { name: \"Bengaluru, India\" }, content: \"React, TypeScript\",
-      first_published: \"2026-01-02\", absolute_url: \"https://example.invalid/jobs/1\" },
-    { id: 2, title: \"Frontend Developer\", location: { name: \"Bengaluru, India\" },
-      first_published: \"2025-12-10\", absolute_url: \"https://example.invalid/jobs/2\" },
-    { id: 3, title: \"Developer\", location: { name: \"London\" }, absolute_url: \"https://example.invalid/jobs/3\" },
-    { id: 4, title: \"Analyst\", location: { name: \"India\" }, absolute_url: \"https://example.invalid/jobs/4\" },
-    { id: 5, title: \"Developer\", location: { name: \"India\" }, content: \"5+ years of experience\",
-      absolute_url: \"https://example.invalid/jobs/5\" },
+    { id: 1, title: "Frontend Developer", location: { name: "Bengaluru, India" }, content: "React, TypeScript",
+      first_published: "2026-01-02", absolute_url: "https://example.invalid/jobs/1" },
+    { id: 2, title: "Frontend Developer", location: { name: "Bengaluru, India" },
+      first_published: "2025-12-10", absolute_url: "https://example.invalid/jobs/2" },
+    { id: 3, title: "Developer", location: { name: "London" }, absolute_url: "https://example.invalid/jobs/3" },
+    { id: 4, title: "Analyst", location: { name: "India" }, absolute_url: "https://example.invalid/jobs/4" },
+    { id: 5, title: "Developer", location: { name: "India" }, content: "5+ years of experience",
+      absolute_url: "https://example.invalid/jobs/5" },
   ] })),
   lever: lever(async () => Response.json([{
-    id: \"1\", text: \"SDE\", categories: { location: \"Remote\" }, country: \"IN\", workplaceType: \"remote\",
-    createdAt: Date.UTC(2026, 0, 4), descriptionPlain: \"Java and SQL\", applyUrl: \"https://example.invalid/lever\",
+    id: "1", text: "SDE", categories: { location: "Remote" }, country: "IN", workplaceType: "remote",
+    createdAt: Date.UTC(2026, 0, 4), descriptionPlain: "Java and SQL", applyUrl: "https://example.invalid/lever",
   }])),
   ashby: ashby(async () => Response.json({ jobs: [{ isListed: false }, {
-    id: \"1\", title: \"Backend Engineer\", location: \"Pune\", workplaceType: \"Hybrid\", isRemote: true,
-    publishedAt: \"2026-01-01\", descriptionPlain: \"Python and Django\", applyUrl: \"https://example.invalid/ashby\",
+    id: "1", title: "Backend Engineer", location: "Pune", workplaceType: "Hybrid", isRemote: true,
+    publishedAt: "2026-01-01", descriptionPlain: "Python and Django", applyUrl: "https://example.invalid/ashby",
   }] })),
   workable: workable(async () => Response.json({ jobs: [{
-    shortcode: \"1\", title: \"Full Stack Developer\", location: { city: \"Chennai\" }, requirements: \"Node.js, React\",
-    published_on: \"2026-01-03\", url: \"https://example.invalid/workable\",
+    shortcode: "1", title: "Full Stack Developer", location: { city: "Chennai" }, requirements: "Node.js, React",
+    published_on: "2026-01-03", url: "https://example.invalid/workable",
   }] })),
   smartrecruiters: smartrecruiters(async () => Response.json({
-    totalFound: 1, content: [{ id: \"1\", name: \"Android Developer Intern\", location: { country: \"in\", remote: true },
-      description: \"Kotlin\", releasedDate: \"2026-01-05\", postingUrl: \"https://example.invalid/smartrecruiters\" }],
+    totalFound: 1, content: [{ id: "1", name: "Android Developer Intern", location: { country: "in", remote: true },
+      description: "Kotlin", releasedDate: "2026-01-05", postingUrl: "https://example.invalid/smartrecruiters" }],
   })),
   recruitee: recruitee(async () => Response.json({ offers: [{
-    id: 1, title: \"Software Engineer I\", city: \"Pune\", country: \"India\", published_at: \"invalid\",
-    careers_url: \"https://example.invalid/recruitee\",
+    id: 1, title: "Software Engineer I", city: "Pune", country: "India", published_at: "invalid",
+    careers_url: "https://example.invalid/recruitee",
   }] })),
 }
 
 export function fixtureRun(log: (line: string) => void) {
   const boards: CompanySlug[] = Object.values(responses).map(({ source }) =>
-    ({ source, slug: \"fixture\", company: \"Test \" + source }))
+    ({ source, slug: "fixture", company: "Test " + source }))
   return runPipeline(boards, responses, log)
 }
 
 if (import.meta.main) {
   const result = await fixtureRun(console.log)
-  if (result.errors.length) throw new Error(result.errors.join(\"\\n\"))
-  await publish(snapshot(result, \"fixture\"))
-  console.log(\"Wrote fixture data only. Run npm run worker for real jobs.\")
+  if (result.errors.length) throw new Error(result.errors.join("\n"))
+  await publish(snapshot(result, "fixture"))
+  console.log("Wrote fixture data only. Run npm run worker for real jobs.")
 }
-EOF
-node --input-type=module <<'EOF'
-import {readFileSync,writeFileSync} from 'node:fs'
-let file='apps/worker/test/worker.test.ts'
-let s=readFileSync(file,'utf8').split('test(\"all six built-in')[0].trimEnd()
-s=s.replace('{ fetched: 3, afterFilter: 2, afterDedupe: 1 }','{\\n    boardsAttempted: 3, boardsFetched: 2, sourcesFetched: 2, returned: 3, fetched: 3,\\n    india: 3, developers: 3, afterFilter: 2, afterDedupe: 1,\\n  }').replace('\"Fetched: 3\",','\\n    \"Boards fetched: 2/3, sources: 2/3\", \"Returned: 3, listed: 3, India: 3, developer: 3\",').replace(/ +\\n/g,'\\n')
-writeFileSync(file,s+'\\n')
-file='apps/web/package.json'
-s=readFileSync(file,'utf8').replace('\"scripts\":{','\"scripts\":{\"prebuild\":\"node ../worker/src/cli.ts --prebuild\",')
-writeFileSync(file,s)
-EOF
-cat > apps/worker/test/snapshot.test.ts <<'EOF'
-import assert from \"node:assert/strict\"
-import { mkdtemp, readFile, rm } from \"node:fs/promises\"
-import { tmpdir } from \"node:os\"
-import { join } from \"node:path\"
-import test from \"node:test\"
-import { pathToFileURL } from \"node:url\"
-import { boards } from \"../src/boards.ts\"
-import { publish, snapshot } from \"../src/snapshot.ts\"
-import { fixtureRun } from \"./fixtures.ts\"
+import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { pathToFileURL } from "node:url"
+import { boards } from "../src/boards.ts"
+import { publish, snapshot } from "../src/snapshot.ts"
+import { fixtureRun } from "./fixtures.ts"
 
-test(\"the curated list covers all sources with unique board keys\", () => {
+test("the curated list covers all sources with unique board keys", () => {
   assert.equal(new Set(boards.map(b => b.source)).size, 6)
-  assert.equal(new Set(boards.map(b => b.source + \"/\" + b.slug.toLowerCase())).size, boards.length)
+  assert.equal(new Set(boards.map(b => b.source + "/" + b.slug.toLowerCase())).size, boards.length)
 })
 
-test(\"all six fixture boards count every stage and produce compact, newest-first listings\", async () => {
+test("all six fixture boards count every stage and produce compact, newest-first listings", async () => {
   const lines: string[] = []
   const result = await fixtureRun(line => lines.push(line))
   assert.deepEqual(result.errors, [])
@@ -2741,19 +1349,19 @@ test(\"all six fixture boards count every stage and produce compact, newest-firs
     boardsAttempted: 6, boardsFetched: 6, sourcesFetched: 6, returned: 11,
     fetched: 10, india: 9, developers: 8, afterFilter: 7, afterDedupe: 6,
   })
-  const data = snapshot(result, \"fixture\")
-  assert.equal(data.origin, \"fixture\")
+  const data = snapshot(result, "fixture")
+  assert.equal(data.origin, "fixture")
   assert.ok(Date.parse(data.generatedAt))
   assert.equal(new Set(data.jobs.map(job => job.id)).size, 6)
   assert.deepEqual(data.jobs.map(job => job.source),
-    [\"smartrecruiters\", \"lever\", \"workable\", \"greenhouse\", \"ashby\", \"recruitee\"])
+    ["smartrecruiters", "lever", "workable", "greenhouse", "ashby", "recruitee"])
   assert.deepEqual(data.jobs.map(job => job.remote), [true, true, false, false, false, false])
   assert.equal(data.jobs.at(-1)?.postedAt, undefined)
   for (const job of data.jobs) {
-    assert.ok(lines.includes(job.source + \" fetched: \" + (job.source === \"greenhouse\" ? 5 : 1) + \", failed boards: 0\"))
+    assert.ok(lines.includes(job.source + " fetched: " + (job.source === "greenhouse" ? 5 : 1) + ", failed boards: 0"))
     assert.ok(job.company && job.location && job.title && Array.isArray(job.skills))
-    assert.equal(new URL(job.applyUrl).protocol, \"https:\")
-    assert.ok("'!("description" in job) && !("alternatives" in job))
+    assert.equal(new URL(job.applyUrl).protocol, "https:")
+    assert.ok(!("description" in job) && !("alternatives" in job))
   }
   assert.deepEqual(data.jobs[3], {
     id: "greenhouse/fixture/1", source: "greenhouse", externalId: "1", slug: "fixture",
@@ -2780,1041 +1388,396 @@ test("failed refreshes preserve the last file and a complete empty result clears
   assert.equal(await publish(data, target), true)
   assert.deepEqual(JSON.parse(await readFile(target, "utf8")).jobs, [])
 })
-EOF
-node apps/worker/test/fixtures.ts; npm run typecheck; npm test > /private/tmp/jobsmith-task9-tests.log; tail -45 /private/tmp/jobsmith-task9-tests.log' in /Users/mj/Desktop/jobsmith
-exec
-/bin/bash -lc 'npm run worker' in /Users/mj/Desktop/jobsmith
- exited 1 in 1486ms:
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { CompanySlug, Job } from "@jobsmith/core"
+import { match } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { dedupeJobs, filterJobs } from "../src/jobs.ts"
+import { runPipeline } from "../src/pipeline.ts"
 
-> worker
-> node apps/worker/src/cli.ts
+const job: Job = {
+  company: "Example", source: "greenhouse", slug: "example", externalId: "1",
+  title: "Software Engineer", location: "Pune", description: "", skills: [],
+  applyUrl: "https://boards.greenhouse.io/example/jobs/1",
+}
 
-greenhouse/razorpaysoftwareprivatelimited failed: fetch failed (getaddrinfo ENOTFOUND boards-api.greenhouse.io)
-lever/meesho failed: fetch failed (getaddrinfo ENOTFOUND api.lever.co)
-ashby/aiprise failed: fetch failed (getaddrinfo ENOTFOUND api.ashbyhq.com)
-workable/fioneer failed: fetch failed (getaddrinfo ENOTFOUND apply.workable.com)
-smartrecruiters/Freshworks failed: fetch failed (getaddrinfo ENOTFOUND api.smartrecruiters.com)
-recruitee/transperfect failed: fetch failed (getaddrinfo ENOTFOUND transperfect.recruitee.com)
-greenhouse/doordashindia failed: fetch failed (getaddrinfo ENOTFOUND boards-api.greenhouse.io)
-greenhouse/nice failed: fetch failed (getaddrinfo ENOTFOUND boards-api.greenhouse.io)
-lever/hevodata failed: fetch failed (getaddrinfo ENOTFOUND api.lever.co)
-lever/zimperium failed: fetch failed (getaddrinfo ENOTFOUND api.lever.co)
-smartrecruiters/blueoptima failed: fetch failed (getaddrinfo ENOTFOUND api.smartrecruiters.com)
-greenhouse fetched: 0, failed boards: 3
-lever fetched: 0, failed boards: 3
-ashby fetched: 0, failed boards: 1
-workable fetched: 0, failed boards: 1
-smartrecruiters fetched: 0, failed boards: 2
-recruitee fetched: 0, failed boards: 1
-Boards fetched: 0/11, sources: 0/6
-Returned: 0, listed: 0, India: 0, developer: 0
-After filter: 0
-After dedupe: 0
-Refresh unavailable. Kept the previous snapshot.
-
- succeeded in 16684ms:
-greenhouse/fixture returned 5, listed 5
-lever/fixture returned 1, listed 1
-ashby/fixture returned 2, listed 1
-workable/fixture returned 1, listed 1
-smartrecruiters/fixture returned 1, listed 1
-recruitee/fixture returned 1, listed 1
-greenhouse fetched: 5, failed boards: 0
-lever fetched: 1, failed boards: 0
-ashby fetched: 1, failed boards: 0
-workable fetched: 1, failed boards: 0
-smartrecruiters fetched: 1, failed boards: 0
-recruitee fetched: 1, failed boards: 0
-Boards fetched: 6/6, sources: 6/6
-Returned: 11, listed: 10, India: 9, developer: 8
-After filter: 7
-After dedupe: 6
-Wrote fixture data only. Run npm run worker for real jobs.
-
-> typecheck
-> tsc --noEmit && npm run typecheck -w @jobsmith/web
-
-
-> typecheck
-> tsc --noEmit
-
-﹣ offline form pauses before submit for a CAPTCHA revealed during fill (0.245546ms) # Chromium is missing. Run npx playwright install chromium.
-﹣ ambiguous response locks out a second submission (0.453836ms) # Chromium is missing. Run npx playwright install chromium.
-﹣ pre-existing confirmation cannot become proof (0.29336ms) # Chromium is missing. Run npx playwright install chromium.
-﹣ a new question between fields stops filling before the next control (0.260821ms) # Chromium is missing. Run npx playwright install chromium.
-✔ demo jobs have distinct IDs and explain partial and complete matches (8.281539ms)
-✔ statuses can be replaced and undone without changing other jobs (0.830952ms)
-✔ the curated list covers all sources with unique board keys (4.029765ms)
-✔ all six fixture boards count every stage and produce compact, newest-first listings (112.06512ms)
-✔ failed refreshes preserve the last file and a complete empty result clears it (52.704054ms)
-✔ filter counts junior and unlevelled developer roles with positive India signals (13.529604ms)
-✔ dedupe uses all three normalized fields and retains original source links (1.462549ms)
-✔ empty input reports zero counts (0.57862ms)
-✔ the pipeline prints every count and returns usable jobs across a partial outage (135.788664ms)
-✔ only exact, unambiguous profile and saved answers have a source (14.055536ms)
-✔ unknown, other-user, conflicting, unsupported and sensitive answers request input (2.864747ms)
-✔ match explains a rounded percentage without double-counting skills (2.287467ms)
-✔ unknown requirements give no evidence for a match (0.669005ms)
-✔ only paid plans allow auto-apply and only Advance allows tailoring (0.882678ms)
-✔ unknown and inactive entitlements grant no capabilities (0.650224ms)
-(node:2661) ExperimentalWarning: SQLite is an experimental feature and might change at any time
-(Use `node --trace-warnings ...` to show where the warning was created)
-✔ claims exclude other workers and retain confirmation across restart (58.757006ms)
-✔ only paused and pre-submit failures allow retry (1.363701ms)
-✔ Basic returns only the authenticated user's usable upload (3.617953ms)
-✔ Greenhouse keeps the post ID, official company URL and decoded description (39.959091ms)
-✔ Lever uses the application form, extra locations and requirements list (2.027729ms)
-✔ Ashby counts unlisted exclusions and preserves India eligibility and official form (2.132572ms)
-✔ Workable uses the shortcode, details and direct application URL (0.986585ms)
-✔ Workable fetches Fioneer directly from the widget API with redirects blocked (0.895664ms)
-✔ SmartRecruiters advances by returned rows and links to public postings (1.563518ms)
-✔ an incomplete SmartRecruiters board fails instead of returning partial results (1.083774ms)
-✔ Recruitee retains secondary locations, requirements and the form link (1.943957ms)
-✔ a valid empty board is a successful fetch (1.488763ms)
-✔ a nested transport error identifies the failed lookup (0.836439ms)
-✔ all connectors surface HTTP errors and Retry-After (3.549345ms)
-✔ invalid boards fail before fetching and malformed postings keep their row number (0.824286ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (2.02566ms)
-ℹ tests 46
-ℹ suites 0
-ℹ pass 35
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 11
-ℹ todo 0
-ℹ duration_ms 1964.334406
-
-exec
-/bin/bash -lc 'npm run worker' in /Users/mj/Desktop/jobsmith
-2026-12-22T09:35:20.801890Z ERROR codex_app_server::bespoke_event_handling: client approval request failed
- exited 1:
-2026-12-22T09:35:20.808441Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"approval request failed\")" }
-exec
-/bin/bash -lc 'cat apps/web/data/jobs.json; git diff --stat; ls /private/tmp/jobsmith.LJAHVV/node_modules/jsdom' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-{
-  "origin": "fixture",
-  "generatedAt": "2026-12-22T09:35:04.004Z",
-  "counts": {
-    "boardsAttempted": 6,
-    "boardsFetched": 6,
-    "sourcesFetched": 6,
-    "returned": 11,
-    "fetched": 10,
-    "india": 9,
-    "developers": 8,
-    "afterFilter": 7,
-    "afterDedupe": 6
-  },
-  "failedBoards": [],
-  "jobs": [
-    {
-      "id": "smartrecruiters/fixture/1",
-      "company": "Test smartrecruiters",
-      "title": "Android Developer Intern",
-      "location": "in",
-      "remote": true,
-      "source": "smartrecruiters",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/smartrecruiters",
-      "skills": [
-        "Kotlin"
-      ],
-      "postedAt": "2026-01-05T00:00:00.000Z"
-    },
-    {
-      "id": "lever/fixture/1",
-      "company": "Test lever",
-      "title": "SDE",
-      "location": "Remote",
-      "remote": true,
-      "source": "lever",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/lever",
-      "skills": [
-        "Java",
-        "SQL"
-      ],
-      "postedAt": "2026-01-04T00:00:00.000Z"
-    },
-    {
-      "id": "workable/fixture/1",
-      "company": "Test workable",
-      "title": "Full Stack Developer",
-      "location": "Chennai",
-      "remote": false,
-      "source": "workable",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/workable",
-      "skills": [
-        "Node.js",
-        "React"
-      ],
-      "postedAt": "2026-01-03T00:00:00.000Z"
-    },
-    {
-      "id": "greenhouse/fixture/1",
-      "company": "Test greenhouse",
-      "title": "Frontend Developer",
-      "location": "Bengaluru, India",
-      "remote": false,
-      "source": "greenhouse",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/jobs/1",
-      "skills": [
-        "React",
-        "TypeScript"
-      ],
-      "postedAt": "2026-01-02T00:00:00.000Z"
-    },
-    {
-      "id": "ashby/fixture/1",
-      "company": "Test ashby",
-      "title": "Backend Engineer",
-      "location": "Pune",
-      "remote": false,
-      "source": "ashby",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/ashby",
-      "skills": [
-        "Python",
-        "Django"
-      ],
-      "postedAt": "2026-01-01T00:00:00.000Z"
-    },
-    {
-      "id": "recruitee/fixture/1",
-      "company": "Test recruitee",
-      "title": "Software Engineer I",
-      "location": "Pune",
-      "remote": false,
-      "source": "recruitee",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/recruitee",
-      "skills": []
-    }
+test("filter counts junior and unlevelled developer roles with positive India signals", () => {
+  const eligible = [
+    job,
+    { ...job, title: "SDE-1", location: "Remote - India" },
+    { ...job, title: "Junior Frontend Engineer", location: "Bengaluru" },
+    { ...job, title: "Software Development Engineer I", location: "Hyderabad" },
+    { ...job, title: "Full Stack Developer Intern", location: "Gurgaon" },
+    { ...job, title: "SDE1", location: "IN" },
+    { ...job, title: "Associate Backend Engineer", location: "London / Mumbai" },
+    { ...job, title: "Software Engineering Intern", location: "Remote", countries: ["IN"] },
+    { ...job, title: "Java Engineer (1-3 years)" },
   ]
-}
- apps/web/package.json                   |    2 +-
- apps/worker/src/cli.ts                  |   11 +-
- apps/worker/src/jobs.ts                 |   26 +-
- apps/worker/src/pipeline.ts             |   38 +-
- apps/worker/test/worker.test.ts         |   42 +-
- bridge/RESULT.md                        | 5037 ++++++++++++++-----------------
- packages/core/src/index.ts              |   25 +
- packages/sources/src/ashby.ts           |    3 +-
- packages/sources/src/connector.ts       |   13 +
- packages/sources/src/greenhouse.ts      |    3 +-
- packages/sources/src/lever.ts           |    3 +-
- packages/sources/src/recruitee.ts       |    3 +-
- packages/sources/src/smartrecruiters.ts |    3 +-
- packages/sources/src/workable.ts        |    3 +-
- 14 files changed, 2353 insertions(+), 2859 deletions(-)
-LICENSE.txt
-README.md
-lib
-package.json
+  const rejected = [
+    ...["Remote", "Indianapolis, IN", "Indiana", "Singapore", ""].map(location => ({ ...job, location })),
+    ...[
+      "Senior Software Engineer", "Sr. Developer", "Engineering Manager", "Staff SWE",
+      "Tech Lead - Java Developer", "Principal Programmer", "SDE III", "Software Engineer 3",
+      "Software Architect", "Sales Engineer", "Business Developer", "Developer Advocate", "Recruiter",
+      "Software Engineer (5+ years)", "Web Developer - 3–5 yrs",
+    ].map(title => ({ ...job, title })),
+  ]
+  const all = [...eligible, ...rejected]
+  assert.deepEqual(filterJobs(all), { before: all.length, after: eligible.length, jobs: eligible })
+})
 
-codex
-The expanded refresh reached 0 of 11 boards. The offline run returned 11 fixture rows and kept 6 after filtering and deduplication. I’ll keep those rows out of the public pages and have Vercel builds try a live refresh so a network-enabled build can publish real listings.
-exec
-/bin/bash -lc "mkdir -p apps/web/app/jobs
-cat > apps/web/app/jobs/data.ts <<'EOF'
-import { match, type JobsSnapshot, type Listing } from \"@jobsmith/core\"
+test("experience ranges use the lower bound, without treating company age as a requirement", () => {
+  const eligible = ["1 to 4 years of professional experience", "Founded 12 years ago", "2+ years' experience"]
+  const rejected = ["3–5 years of relevant experience", "5+ years of software development experience", "4 years’ experience"]
+  const input = [...eligible, ...rejected].map(description => ({ ...job, description }))
+  assert.deepEqual(filterJobs(input).jobs.map(row => row.description), eligible)
+})
 
-export const sourceNames = {
-  greenhouse: \"Greenhouse\", lever: \"Lever\", ashby: \"Ashby\", smartrecruiters: \"SmartRecruiters\",
-  workable: \"Workable\", recruitee: \"Recruitee\",
-}
+test("dedupe uses all three normalized fields and retains original source links", () => {
+  const alternate = {
+    ...job, company: " EXAMPLE ", title: "software  engineer", location: "pune ",
+    externalId: "2", applyUrl: "https://boards.greenhouse.io/example/jobs/2",
+  }
+  const result = dedupeJobs([
+    job, alternate, { ...job, company: "Other" }, { ...job, location: "Delhi" },
+    { ...job, title: "Backend Engineer" },
+  ])
+  assert.equal(result.before, 5)
+  assert.equal(result.after, 4)
+  assert.deepEqual(result.jobs[0], { ...job, alternatives: [alternate] })
+  assert.equal(result.jobs.length, 4)
+})
 
-export function publicSnapshot(data: JobsSnapshot) {
-  return data.origin === \"live\" ? data : null
-}
+test("empty input reports zero counts", () => {
+  assert.deepEqual(filterJobs([]), { before: 0, after: 0, jobs: [] })
+  assert.deepEqual(dedupeJobs([]), { before: 0, after: 0, jobs: [] })
+})
 
-export function dateLabel(date: string) {
-  return new Date(date).toLocaleDateString(\"en-IN\", {
-    day: \"numeric\", month: \"short\", year: \"numeric\", timeZone: \"Asia/Kolkata\",
+const boards: CompanySlug[] = [
+  { source: "greenhouse", slug: "example", company: "Example" },
+  { source: "lever", slug: "example-inc", company: "Example" },
+  { source: "ashby", slug: "other", company: "Other" },
+]
+
+test("the pipeline prints every count and returns usable jobs across a partial outage", async () => {
+  const lines: string[] = []
+  const result = await runPipeline(boards, {
+    greenhouse: greenhouse(async () => Response.json({ jobs: [
+      { id: 1, title: job.title, location: { name: "Pune" }, absolute_url: job.applyUrl, content: "Java and SQL" },
+      { id: 2, title: "Senior Developer", location: { name: "Delhi" }, absolute_url: job.applyUrl },
+    ] })),
+    lever: lever(async () => Response.json([{
+      id: "b", text: job.title, categories: { location: "Pune" }, country: "IN",
+      applyUrl: "https://jobs.lever.co/example-inc/b/apply",
+    }])),
+    ashby: ashby(async () => new Response(null, { status: 503 })),
+    workable: workable(unused), smartrecruiters: smartrecruiters(unused), recruitee: recruitee(unused),
+  }, line => lines.push(line))
+  assert.deepEqual(result.counts, {
+    boardsAttempted: 3, boardsFetched: 2, sourcesFetched: 2, returned: 3, fetched: 3,
+    india: 3, developers: 3, afterFilter: 2, afterDedupe: 1,
   })
+  assert.deepEqual(result.errors, ["ashby/other failed: HTTP 503"])
+  assert.deepEqual(lines, [
+    "greenhouse/example returned 2, listed 2", "lever/example-inc returned 1, listed 1",
+    "ashby/other failed: HTTP 503",
+    "greenhouse fetched: 2, failed boards: 0", "lever fetched: 1, failed boards: 0",
+    "ashby fetched: 0, failed boards: 1",
+    "Boards fetched: 2/3, sources: 2/3", "Returned: 3, listed: 3, India: 3, developer: 3", "After filter: 2", "After dedupe: 1",
+  ])
+  const [first] = result.jobs
+  assert.ok(first)
+  assert.equal(first.alternatives[0]?.source, "lever")
+  assert.deepEqual(match({ userId: "test", skills: ["java"] }, first), {
+    matchedSkills: ["Java"], missingSkills: ["SQL"], score: 50,
+  })
+})
+
+async function unused(): Promise<Response> {
+  assert.fail("Unexpected board request")
+}
+{
+  "name": "@jobsmith/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tracker": "./src/tracker.ts"
+  }
+}
+{
+  "name": "@jobsmith/sources",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@jobsmith/core": "*",
+    "entities": "6.0.1"
+  }
+}
+{
+  "name": "@jobsmith/worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jobsmith/core": "*",
+    "@jobsmith/sources": "*"
+  }
+}
+apps/agent/src/index.ts:38:  return Object.hasOwn(hosts, job.source) && hosts[job.source].includes(url.hostname) &&
+apps/agent/src/index.ts:39:    (job.source === "recruitee" || url.pathname.startsWith("/" + job.slug + "/")) ? url : null
+apps/web/app/page.tsx:50:              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
+apps/web/app/page.tsx:51:                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
+apps/web/app/page.tsx:57:            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
+apps/web/test/jobs.test.ts:23:  assert.equal(snapshot.jobs.length, snapshot.counts.afterDedupe)
+apps/web/test/jobs.test.ts:24:  assert.equal(snapshot.failedBoards.length + snapshot.counts.boardsFetched, snapshot.counts.boardsAttempted)
+apps/web/test/jobs.test.ts:27:    assert.ok(job.company && job.title && job.location && job.source && job.id)
+apps/web/app/jobs/page.tsx:8:  const counts = snapshot?.counts
+apps/web/app/jobs/page.tsx:17:            {" · "}{counts.sourcesFetched} sources · How we filtered
+apps/web/app/jobs/board.tsx:118:                  <span>{sourceNames[job.source]} · {job.postedAt ? dateLabel(job.postedAt) : "Date unavailable"}</span>
+apps/web/app/jobs/data.ts:83:    const text = normalize([job.title, job.company, job.location, job.source, ...job.skills].join(" "))
+import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
+
+export function workable(request: typeof fetch = fetch) {
+  return connector({
+    source: "workable",
+    // The www accounts route redirects here. Keep automatic redirects disabled.
+    url: slug => "https://apply.workable.com/api/v1/widget/accounts/" + slug + "?details=true",
+    rows: body => record(body).jobs,
+    normalize(row) {
+      const place = typeof row.location === "string" ? { city: row.location } : record(row.location ?? {})
+      const other = row.locations ?? []
+      if (!Array.isArray(other)) throw new Error("Invalid job locations")
+      const places = [place, row, ...other.map(record)]
+      return {
+        ...postingInfo(row.published_on ?? row.published_at,
+          row.workplace_type ?? row.telecommuting ?? row.remote ?? place.remote),
+        externalId: required(row.shortcode, "shortcode"),
+        title: required(row.title, "title"),
+        ...locations(places.flatMap(p => [p.city, p.region ?? p.state]),
+          places.flatMap(p => [p.countryCode ?? p.country_code, p.country])),
+        description: [row.description, row.requirements, row.benefits].map(plainText).filter(Boolean).join("\n"),
+        applyUrl: required(row.application_url ?? row.url ?? row.shortlink, "application URL"),
+      }
+    },
+  }, request)
+}
+import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
+
+export function smartrecruiters(request: typeof fetch = fetch) {
+  return connector({
+    source: "smartrecruiters",
+    url: (slug, offset) =>
+      "https://api.smartrecruiters.com/v1/companies/" + slug + "/postings?limit=100&offset=" + offset,
+    rows: body => record(body).content,
+    total(body, offset) {
+      const page = record(body)
+      const total = page.totalFound
+      if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0 ||
+          (page.offset !== undefined && page.offset !== offset)) {
+        throw new Error("Invalid SmartRecruiters pagination")
+      }
+      return total
+    },
+    normalize(row, slug) {
+      const id = required(row.id, "id")
+      const place = record(row.location ?? {})
+      // The list API's ref points to JSON, not the public posting.
+      const posting = "https://jobs.smartrecruiters.com/" + slug + "/" + encodeURIComponent(id)
+      return {
+        ...postingInfo(row.releasedDate, place.type ?? place.remote),
+        externalId: id,
+        title: required(row.name, "name"),
+        ...locations([place.city ?? place.fullLocation], [place.country]),
+        description: plainText(row.description),
+        applyUrl: required(row.applyUrl ?? row.postingUrl ?? posting, "posting URL"),
+      }
+    },
+  }, request)
+}
+import { connector, postingInfo, locations, optionalText, plainText, record, required } from "./connector.ts"
+
+export function lever(request: typeof fetch = fetch) {
+  return connector({
+    source: "lever",
+    url: slug => "https://api.lever.co/v0/postings/" + slug + "?mode=json",
+    rows: body => body,
+    normalize(row) {
+      const categories = record(row.categories ?? {})
+      const others = categories.allLocations ?? []
+      const lists = row.lists ?? []
+      if (!Array.isArray(others) || !Array.isArray(lists)) {
+        throw new Error("Invalid allLocations or lists")
+      }
+      const sections = [
+        optionalText(row.descriptionPlain) || plainText(row.description),
+        ...lists.map(list => plainText(record(list).content)),
+        optionalText(row.additionalPlain),
+      ]
+      return {
+        ...postingInfo(row.createdAt, row.workplaceType),
+        externalId: required(row.id, "id"),
+        title: required(row.text, "text"),
+        ...locations([categories.location, ...others], [row.country]),
+        description: sections.join("\n").trim(),
+        applyUrl: required(row.applyUrl, "applyUrl"),
+      }
+    },
+  }, request)
+}
+import { connector, postingInfo, locations, optionalText, plainText, record, required } from "./connector.ts"
+
+function countryOf(address: unknown) {
+  const value = record(address ?? {})
+  return record(value.postalAddress ?? value).addressCountry
 }
 
-export const roles = {
-  Frontend: /\\bfront[ -]?end\\b/i,
-  Backend: /\\bback[ -]?end\\b/i,
-  \"Full stack\": /\\bfull[ -]?stack\\b/i,
-  Mobile: /\\b(?:android|ios|mobile)\\b/i,
-  Internship: /\\bintern(?:ship)?\\b/i,
-  \"Software engineering\": /\\b(?:software|swe|sde)\\b/i,
+export function ashby(request: typeof fetch = fetch) {
+  return connector({
+    source: "ashby",
+    url: slug => "https://api.ashbyhq.com/posting-api/job-board/" + slug,
+    rows: body => record(body).jobs,
+    normalize(row) {
+      // Direct-link-only postings must not appear in public results.
+      if (row.isListed === false) return null
+      const secondary = row.secondaryLocations ?? []
+      if (!Array.isArray(secondary)) throw new Error("Invalid secondaryLocations")
+      const places = [row, ...secondary.map(record)]
+      const names = places.map(place => place.location)
+      const countries = places.map(place => countryOf(place.address))
+      return {
+        ...postingInfo(row.publishedAt, row.workplaceType ?? row.isRemote),
+        externalId: required(row.id ?? row.jobUrl, "id or jobUrl"),
+        title: required(row.title, "title"),
+        ...locations(names, countries),
+        description: optionalText(row.descriptionPlain) || plainText(row.descriptionHtml),
+        applyUrl: required(row.applyUrl, "applyUrl"),
+      }
+    },
+  }, request)
 }
+import { connector, postingInfo, optionalText, plainText, record, required } from "./connector.ts"
 
-export const actions = { Saved: \"Save\", Skipped: \"Skip\", Applied: \"Applied\" } as const
-export type Status = keyof typeof actions
-export type Tracker = Partial<Record<string, Status>>
-export const statuses = Object.keys(actions) as Status[]
-
-export function track(current: Tracker, id: string, status: Status): Tracker {
-  const next = { ...current }
-  if (next[id] === status) delete next[id]
-  else next[id] = status
-  return next
+export function greenhouse(request: typeof fetch = fetch) {
+  return connector({
+    source: "greenhouse",
+    url: slug => "https://boards-api.greenhouse.io/v1/boards/" + slug + "/jobs?content=true",
+    rows: body => record(body).jobs,
+    normalize(row) {
+      return {
+        ...postingInfo(row.first_published, row.workplace_type),
+        externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
+        title: required(row.title, "title"),
+        location: optionalText(record(row.location ?? {}).name),
+        description: plainText(row.content),
+        applyUrl: required(row.absolute_url, "absolute_url"),
+      }
+    },
+  }, request)
 }
+import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
 
-export function readTracker(raw: string | null): Tracker {
-  if ("'!raw) return {}
-  try {
-    const value = JSON.parse(raw)
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return Object.fromEntries(Object.entries(value).filter(([, status]) => statuses.includes(status as Status)))
-    }
-  } catch { /* A damaged local record must not prevent browsing. */ }
-  return {}
+export function recruitee(request: typeof fetch = fetch) {
+  return connector({
+    source: "recruitee",
+    url(slug) {
+      if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error("Invalid Recruitee subdomain")
+      return "https://" + slug + ".recruitee.com/api/offers"
+    },
+    rows: body => record(body).offers,
+    normalize(row) {
+      const other = row.locations ?? []
+      if (!Array.isArray(other)) throw new Error("Invalid offer locations")
+      const places = [row, ...other.map(record)]
+      return {
+        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? (row.hybrid ? "hybrid" : row.remote)),
+        externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
+        title: required(row.title, "title"),
+        ...locations(places.map(place => place.city ?? place.location),
+          places.map(place => place.country_code ?? place.country)),
+        description: [row.description, row.requirements].map(plainText).filter(Boolean).join("\n"),
+        applyUrl: required(row.careers_apply_url ?? row.careers_url, "careers URL"),
+      }
+    },
+  }, request)
 }
+PLAN.md
+decisions.md
+make-fetch-happen:request-cache:https://registry.npmjs.org/@types/pg-pool/-/pg-pool-2.0.7.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/@types/pg/-/pg-8.15.6.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/@types/pg/-/pg-8.16.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/@types/pg/-/pg-8.21.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-cloudflare
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.3.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.4.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-connection-string
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.10.1.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.14.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-int8
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-int8/-/pg-int8-1.0.1.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-native
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-pool
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-pool/-/pg-pool-3.11.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-pool/-/pg-pool-3.14.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-protocol
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.11.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.16.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-types
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg-types/-/pg-types-2.2.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg/-/pg-8.17.2.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/pg/-/pg-8.23.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-array
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-array/-/postgres-array-2.0.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-array/-/postgres-array-3.0.4.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-bytea
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-bytea/-/postgres-bytea-1.0.1.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-date
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-date/-/postgres-date-1.0.7.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-interval
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres-interval/-/postgres-interval-1.2.0.tgz
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres/-/postgres-3.4.7.tgz
 
-export function parseSkills(text: string) {
-  return [...new Set(text.toLowerCase().split(/[,;'"\\n]/).map(skill => skill.trim()).filter(Boolean))]
-}
+web search: 
+web search: 
+web search: 
+web search: 
+web search: 
+web search: https://headcountlabs.com/docs/rate-limits/
+web search: https://headcountlabs.com/docs/usage-and-limits/
+exec
+/bin/bash -lc 'cat apps/web/app/jobs/{page.tsx,data.ts}; head -65 apps/agent/src/index.ts; cat docs/decisions.md; cat apps/web/package.json; cat packages/sources/test/connectors.test.ts | head -80; head -85 package-lock.json; ls -l node_modules/playwright*; cat apps/web/app/jobs/board.tsx | head -140' in /Users/mj/Desktop/jobsmith
+ succeeded in 102ms:
+import { snapshot } from "../snapshot"
+import { dateLabel } from "./data"
+import { JobBoard } from "./board"
 
-export function explain(job: Listing, skills: string[]) {
-  if ("'!job.skills.length || !skills.length) return null
-  return match({ userId: "local", skills }, job)
-}
-
-export interface Filters {
-  query: string
-  role: keyof typeof roles | ""
-  city: string
-  remote: boolean
-  status: Status | ""
-}
-
-export const defaults: Filters = { query: "", role: "", city: "", remote: false, status: "" }
-
-function normalize(value: string) {
-  return value.toLowerCase().trim().replace(/'"\\bbangalore\\b/g, \"bengaluru\").replace(/\\bgurgaon\\b/g, \"gurugram\")
-}
-
-export function findJobs(jobs: readonly Listing[], filters: Filters, tracker: Tracker) {
-  const terms = normalize(filters.query).split(/\\s+/)
-  const city = normalize(filters.city)
-  return jobs.filter(job => {
-    if (filters.status && tracker[job.id] "'!== filters.status) return false
-    if (filters.remote && !job.remote) return false
-    if (filters.role && !roles[filters.role].test(job.title)) return false
-    if (city && !normalize(job.location).includes(city)) return false
-    const text = normalize([job.title, job.company, job.location, job.source, ...job.skills].join(" "))
-    return terms.every(term => text.includes(term))
-  }).sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
-}
-EOF
-cat > apps/web/app/snapshot.ts <<'"'EOF'
-import type { JobsSnapshot } from \"@jobsmith/core\"
-import data from \"../data/jobs.json\"
-import { publicSnapshot } from \"./jobs/data\"
-
-// Import on the server so fixtures never enter the browser's job list.
-export const snapshot = publicSnapshot(data as JobsSnapshot)
-EOF
-cat > apps/web/app/jobs/page.tsx <<'EOF'
-import { snapshot } from \"../snapshot\"
-import { dateLabel } from \"./data\"
-import { JobBoard } from \"./board\"
-
-export const metadata = { title: \"Developer jobs in India · Jobsmith\" }
+export const metadata = { title: "Developer jobs in India · Jobsmith" }
 
 export default function Jobs() {
   const counts = snapshot?.counts
   return (
-    <main className=\"wrap py-10\">
-      <p className=\"label\">Fresher &amp; junior · India</p>
-      <h1 className=\"mt-3 text-4xl font-semibold tracking-tight\">Developer jobs</h1>
+    <main className="wrap py-10">
+      <p className="label">Fresher &amp; junior · India</p>
+      <h1 className="mt-3 text-4xl font-semibold tracking-tight">Developer jobs</h1>
       {snapshot && counts && (
-        <details className=\"mt-3 max-w-3xl text-sm leading-6 text-neutral-400\">
-          <summary className=\"cursor-pointer hover:text-white\">
+        <details className="mt-3 max-w-3xl text-sm leading-6 text-neutral-400">
+          <summary className="cursor-pointer hover:text-white">
             Refreshed {dateLabel(snapshot.generatedAt)} · {counts.boardsFetched} of {counts.boardsAttempted} boards
-            {\" · \"}{counts.sourcesFetched} sources · How we filtered
+            {" · "}{counts.sourcesFetched} sources · How we filtered
           </summary>
-          <p className=\"mt-2\">
+          <p className="mt-2">
             {counts.returned} returned → {counts.fetched} public → {counts.india} in India → {counts.developers} developer roles
-            {\" → \"}{counts.afterFilter} without senior requirements we could identify → {counts.afterDedupe} distinct listings.
+            {" → "}{counts.afterFilter} without senior requirements we could identify → {counts.afterDedupe} distinct listings.
             Some boards omit experience or skills. Check the posting before applying.
           </p>
-          {snapshot.failedBoards.length > 0 && <p>Unavailable boards — {snapshot.failedBoards.join(\", \")}</p>}
+          {snapshot.failedBoards.length > 0 && <p>Unavailable boards — {snapshot.failedBoards.join(", ")}</p>}
         </details>
       )}
       <JobBoard jobs={snapshot?.jobs ?? []} available={Boolean(snapshot)} />
     </main>
   )
-}
-EOF
-cat > apps/web/app/jobs/board.tsx <<'EOF'
-\"use client\"
-
-import { useEffect, useState } from \"react\"
-import type { Listing } from \"@jobsmith/core\"
-import {
-  actions, dateLabel, defaults, explain, findJobs, parseSkills, readTracker, roles,
-  sourceNames, statuses, track, type Filters, type Status, type Tracker,
-} from \"./data.ts\"
-
-const storageKey = \"jobsmith.tracker.v1\"
-
-export function JobBoard({ jobs, available }: { jobs: Listing[], available: boolean }) {
-  const [filters, setFilters] = useState(defaults)
-  const [input, setInput] = useState(\"\")
-  const [tracker, setTracker] = useState<Tracker>({})
-  const [storageError, setStorageError] = useState(false)
-
-  useEffect(() => {
-    try { setTracker(readTracker(localStorage.getItem(storageKey))) }
-    catch { setStorageError(true) }
-  }, [])
-
-  function mark(id: string, status: Status) {
-    const next = track(tracker, id, status)
-    setTracker(next)
-    try { localStorage.setItem(storageKey, JSON.stringify(next)) }
-    catch { setStorageError(true) }
-  }
-
-  function filter(change: Partial<Filters>) {
-    setFilters(current => ({ ...current, ...change }))
-  }
-
-  const skills = parseSkills(input)
-  const visible = findJobs(jobs, filters, tracker)
-  const suggestions = [...new Set(jobs.flatMap(job => job.skills))].sort()
-  return (
-    <>
-      <div className=\"mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]\">
-        <label>Search
-          <input className=\"field\" type=\"search\" value={filters.query} placeholder=\"Role, company, skill or source\"
-            onChange={event => filter({ query: event.target.value })}/>
-        </label>
-        <label>Role type
-          <select className=\"field\" value={filters.role}
-            onChange={event => filter({ role: event.target.value as Filters[\"role\"] })}>
-            <option value=\"\">All roles</option>
-            {Object.keys(roles).map(role => <option key={role}>{role}</option>)}
-          </select>
-        </label>
-        <label>City
-          <input className=\"field\" type=\"search\" value={filters.city} placeholder=\"Any city\"
-            onChange={event => filter({ city: event.target.value })}/>
-        </label>
-        <label className=\"flex items-center gap-2 py-2 lg:mt-6 lg:pl-3\">
-          <input className=\"size-4 accent-white\" type=\"checkbox\" checked={filters.remote}
-            onChange={event => filter({ remote: event.target.checked })}/> Remote only
-        </label>
-      </div>
-      <div className=\"mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]\">
-        <aside className=\"grid gap-4 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1\">
-          <section className=\"panel p-5\">
-            <label className=\"font-medium\">Your skills
-              <input className=\"field text-sm\" value={input} placeholder=\"React, Java, SQL\"
-                onChange={event => setInput(event.target.value)}/>
-            </label>
-            <p className=\"mt-2 text-sm text-neutral-400\">Separate skills with commas to see your match for each job.</p>
-            <div className=\"mt-3 flex flex-wrap gap-1.5\">
-              {suggestions.map(skill => {
-                const selected = skills.includes(skill.toLowerCase())
-                return (
-                  <button key={skill} aria-pressed={selected} className=\"secondary px-2 py-1 text-xs\"
-                    onClick={() => {
-                      const current = input.split(/[,;\\n]/).map(value => value.trim()).filter(Boolean)
-                      setInput((selected ? current.filter(value => value.toLowerCase() "'!== skill.toLowerCase())
-                        : [...current, skill]).join(", "))
-                    }}>{skill}</button>
-                )
-              })}
-            </div>
-          </section>
-          <section className="panel p-5">
-            <h2 className="font-medium">Tracker</h2>
-            <div className="my-3 flex gap-2">
-              {statuses.map(status => (
-                <button className="secondary flex-1 flex-col gap-1 px-1 text-xs" key={status}
-                  aria-pressed={filters.status === status}
-                  onClick={() => filter({ status: filters.status === status ? "" : status })}>
-                  <span className="text-xl">{jobs.filter(job => tracker[job.id] === status).length}</span>{status}
-                </button>
-              ))}
-            </div>
-            <p className="text-sm text-neutral-400">
-              {storageError ? "Storage unavailable. Changes last until you reload." : "Saved in this browser for listed jobs."}
-              {" "}Marking a job as applied never submits a form.
-            </p>
-          </section>
-        </aside>
-        <section className="grid gap-4" aria-label="Job listings">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <p aria-live="polite">Showing {visible.length} of {jobs.length} jobs <span className="text-neutral-400">· Newest first</span></p>
-            <button className="text-neutral-300 underline underline-offset-4" onClick={() => setFilters(defaults)}>Clear filters</button>
-          </div>
-          {!visible.length && (
-            <p className="panel p-6 leading-7 text-neutral-300" role="status">
-              {!available ? "We couldn’t load verified listings from company boards. Please check back after the next refresh."
-                : !jobs.length ? "No India developer openings met the junior criteria in the latest refresh."
-                : "No jobs match these filters. Try a different city or clear the filters."}
-            </p>
-          )}
-          {visible.map(job => {
-            const result = explain(job, skills)
-            return (
-              <article key={job.id} className="panel p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-400">
-                  <span className="font-medium text-white">{job.company}</span>
-                  <span>{sourceNames[job.source]} · {job.postedAt ? dateLabel(job.postedAt) : "Date unavailable"}</span>
-                </div>
-                <h2 className="mt-3 text-xl font-semibold tracking-tight">{job.title}</h2>
-                <p className="mt-1 text-sm text-neutral-400">
-                  {/''^in$/i.test(job.location) ? "India" : job.location}
-                  {job.remote && !/'"\\bremote\\b/i.test(job.location) && \" · Remote\"}
-                </p>
-                <div className=\"my-5 text-sm leading-6\">
-                  {result ? (
-                    <>
-                      <p className=\"mb-1 font-semibold text-emerald-300\">{result.score}% skill match</p>
-                      <dl className=\"grid grid-cols-[auto_1fr] gap-x-4\">
-                        <dt className=\"text-neutral-400\">Matched</dt><dd>{result.matchedSkills.join(\", \") || \"None\"}</dd>
-                        <dt className=\"text-neutral-400\">Missing</dt><dd>{result.missingSkills.join(\", \") || \"None\"}</dd>
-                      </dl>
-                    </>
-                  ) : job.skills.length ? <p>{job.skills.join(\" · \")}</p>
-                    : <p className=\"text-neutral-400\">No skills detected. Check the company posting for requirements.</p>}
-                </div>
-                <div className=\"flex flex-wrap items-center gap-2 border-t border-neutral-800 pt-4\">
-                  {statuses.map(status => (
-                    <button key={status} className=\"secondary px-3 py-2\"
-                      aria-pressed={tracker[job.id] === status} onClick={() => mark(job.id, status)}>
-                      {actions[status]}
-                    </button>
-                  ))}
-                  <a className=\"primary w-full sm:ml-auto sm:w-auto\" href={job.applyUrl} target=\"_blank\" rel=\"noopener noreferrer\">
-                    Apply on company site <span aria-hidden=\"true\">↗</span>
-                  </a>
-                </div>
-              </article>
-            )
-          })}
-        </section>
-      </div>
-    </>
-  )
-}
-EOF
-cat > apps/web/app/demo/page.tsx <<'EOF'
-import { permanentRedirect } from \"next/navigation\"
-
-export default function LegacyDashboard() {
-  permanentRedirect(\"/jobs\")
-}
-EOF
-cat >> apps/web/app/globals.css <<'EOF'
-
-@layer components {
-  .field { @apply mt-1.5 block h-11 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 font-normal text-white placeholder:text-neutral-500; }
-}
-EOF
-node --input-type=module <<'EOF'
-import {readFileSync,writeFileSync} from 'node:fs'
-const file='apps/web/app/layout.tsx'
-writeFileSync(file,readFileSync(file,'utf8').replace('Explore resume matches','Explore skill matches').replace('/demo','/jobs').replace('>Demo ', '>Jobs '))
-EOF
-npm run typecheck; npm test > /private/tmp/jobsmith-task9-tests.log; tail -10 /private/tmp/jobsmith-task9-tests.log" in /Users/mj/Desktop/jobsmith
-codex
-The jobs page now has search, role and city filters, a remote-only option, and a browser-local tracker. It uses the shared matcher and explains missing skills. When a posting has no detected skills, the page says so and leaves the score blank.
- succeeded in 21302ms:
-
-> typecheck
-> tsc --noEmit && npm run typecheck -w @jobsmith/web
-
-
-> typecheck
-> tsc --noEmit
-
-app/jobs/data.ts(44,7): error TS2322: Type '{ [k: string]: unknown; }' is not assignable to type 'Partial<Record<string, "Applied" | "Saved" | "Skipped">>'.
-  'string' index signatures are incompatible.
-    Type 'unknown' is not assignable to type '"Applied" | "Saved" | "Skipped" | undefined'.
-npm error Lifecycle script `typecheck` failed with error:
-npm error code 2
-npm error path /Users/mj/Desktop/jobsmith/apps/web
-npm error workspace @jobsmith/web
-npm error location /Users/mj/Desktop/jobsmith/apps/web
-npm error command failed
-npm error command sh -c tsc --noEmit
-✔ invalid boards fail before fetching and malformed postings keep their row number (1.395385ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (4.519086ms)
-ℹ tests 46
-ℹ suites 0
-ℹ pass 35
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 11
-ℹ todo 0
-ℹ duration_ms 2335.676479
-
-apply patch
-patch: completed
-/Users/mj/Desktop/jobsmith/apps/web/app/demo/data.ts
-/Users/mj/Desktop/jobsmith/apps/web/app/jobs/data.ts
-/Users/mj/Desktop/jobsmith/apps/web/app/page.tsx
-/Users/mj/Desktop/jobsmith/apps/web/test/demo.test.ts
-diff --git a/apps/web/app/demo/data.ts b/apps/web/app/demo/data.ts
-deleted file mode 100644
-index f2eeabbb1d7313b7bccdd899b0ead930fefa07f9..0000000000000000000000000000000000000000
---- a/apps/web/app/demo/data.ts
-+++ /dev/null
-@@ -1,47 +0,0 @@
--import { match, type Job, type MatchResult, type Profile } from "@jobsmith/core"
--
--export const profile: Profile = {
--  userId: "demo", yearsExperience: 0, skills: ["React", "Node", "TypeScript"],
--}
--
--const jobs: Job[] = [
--  {
--    company: "Razorpay", source: "greenhouse", slug: "razorpaysoftwareprivatelimited",
--    externalId: "demo-1", title: "Frontend Developer", location: "Bengaluru",
--    description: "Build payment interfaces.", skills: ["React", "TypeScript"],
--    applyUrl: "https://job-boards.greenhouse.io/razorpaysoftwareprivatelimited",
--  },
--  {
--    company: "Freshworks", source: "smartrecruiters", slug: "Freshworks",
--    externalId: "demo-2", title: "Junior Full Stack Developer", location: "Chennai",
--    description: "Develop customer support tools.", skills: ["React", "Node", "TypeScript", "SQL"],
--    applyUrl: "https://careers.smartrecruiters.com/Freshworks",
--  },
--  {
--    company: "Meesho", source: "lever", slug: "meesho",
--    externalId: "demo-3", title: "Software Engineer I", location: "Bengaluru",
--    description: "Develop storefront features.", skills: ["React", "TypeScript", "GraphQL"],
--    applyUrl: "https://jobs.lever.co/meesho",
--  },
--  {
--    company: "AiPrise", source: "ashby", slug: "aiprise",
--    externalId: "demo-4", title: "Backend Developer Intern", location: "Remote, India",
--    description: "Help build verification APIs.", skills: ["Node", "TypeScript", "PostgreSQL", "Docker"],
--    applyUrl: "https://jobs.ashbyhq.com/aiprise",
--  },
--]
--
--export const matches = jobs.map((job): { job: Job; result: MatchResult } =>
--  ({ job, result: match(profile, job) }))
--
--export const actions = { Saved: "Save", Skipped: "Skip", Applied: "Applied" } as const
--export type Status = keyof typeof actions
--export type Tracker = Partial<Record<string, Status>>
--export const statuses = Object.keys(actions) as Status[]
--
--export function track(current: Tracker, id: string, status: Status): Tracker {
--  const next = { ...current }
--  if (next[id] === status) delete next[id]
--  else next[id] = status
--  return next
--}
-diff --git a/apps/web/app/jobs/data.ts b/apps/web/app/jobs/data.ts
-index fb2b5d6f8028c4434996c9ded0dc26c5f7055f40..85a2c8c3b4b5418651e6095020ca3b90a32fae2c
---- a/apps/web/app/jobs/data.ts
-+++ b/apps/web/app/jobs/data.ts
-@@ -41,7 +41,9 @@
-   try {
-     const value = JSON.parse(raw)
-     if (value && typeof value === "object" && !Array.isArray(value)) {
--      return Object.fromEntries(Object.entries(value).filter(([, status]) => statuses.includes(status as Status)))
-+      return Object.fromEntries(Object.entries(value).filter(
-+        (entry): entry is [string, Status] => statuses.some(status => status === entry[1]),
-+      ))
-     }
-   } catch { /* A damaged local record must not prevent browsing. */ }
-   return {}
-diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
-index 9320f56ca7dd650486446a1acc6d18eda0cfe307..6a4c18c4f7cdbc3972397cfce8504e9acc6189c1
---- a/apps/web/app/page.tsx
-+++ b/apps/web/app/page.tsx
-@@ -1,5 +1,7 @@
- import Link from "next/link"
- import { Stack } from "./stack"
-+import { snapshot } from "./snapshot"
-+import { dateLabel } from "./jobs/data"
- 
- const plans = [
-   ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-@@ -17,25 +19,44 @@
-             Developer jobs,<br/>matched to you.
-           </h1>
-           <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
--            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
-+            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
-           </p>
-           <div className="mt-8 flex flex-wrap items-center gap-5">
--            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
--              Try the demo
-+            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
-+              Browse jobs
-               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-             </Link>
-             <span className="text-sm text-neutral-400">No login required</span>
-           </div>
-         </div>
--        <Stack/>
-+        {snapshot?.jobs.length ? (
-+          <section className="panel px-6 py-5">
-+            <h2 className="label mb-4">Latest openings</h2>
-+            {snapshot.jobs.slice(0, 3).map(job => (
-+              <a key={job.id} className="group block border-t border-neutral-800 py-4"
-+                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-+                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-+                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-+              </a>
-+            ))}
-+            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
-+          </section>
-+        ) : <Stack/>}
-       </section>
--      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
--        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
--        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
--          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
--            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
--          </p>
--        ))}
-+      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
-+        {snapshot ? (
-+          <>
-+            <div className="grid gap-4 sm:grid-cols-3">
-+              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
-+                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
-+                <p key={label} className="flex items-center gap-4">
-+                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
-+                </p>
-+              ))}
-+            </div>
-+            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
-+          </>
-+        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
-       </section>
-       <section id="plans" className="py-16">
-         <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-@@ -53,7 +74,7 @@
-       <section id="how" className="border-t border-neutral-800 py-14">
-         <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-         <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
--          Review your resume skills, check the match breakdown and choose where to apply.
-+          Enter the skills on your resume, check the match breakdown and choose where to apply.
-           Applications go only to official company boards. Jobsmith never asks for portal passwords.
-           If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-         </p>
-diff --git a/apps/web/test/demo.test.ts b/apps/web/test/demo.test.ts
-deleted file mode 100644
-index e581afb2ccca40b97097fa12e7bbd81ce6f4e0b9..0000000000000000000000000000000000000000
---- a/apps/web/test/demo.test.ts
-+++ /dev/null
-@@ -1,20 +0,0 @@
--import assert from "node:assert/strict"
--import test from "node:test"
--import { matches, track } from "../app/demo/data.ts"
--
--test("demo jobs have distinct IDs and explain partial and complete matches", () => {
--  assert.equal(new Set(matches.map(({ job }) => job.externalId)).size, matches.length)
--  assert.deepEqual(matches.map(({ result }) => result.score), [100, 75, 67, 50])
--  assert.deepEqual(matches[1]?.result, {
--    score: 75, matchedSkills: ["React", "Node", "TypeScript"], missingSkills: ["SQL"],
--  })
--})
--
--test("statuses can be replaced and undone without changing other jobs", () => {
--  const initial = track({}, "a", "Saved")
--  const both = track(initial, "b", "Skipped")
--  const applied = track(both, "a", "Applied")
--  assert.deepEqual(initial, { a: "Saved" })
--  assert.deepEqual(applied, { a: "Applied", b: "Skipped" })
--  assert.deepEqual(track(applied, "a", "Applied"), { b: "Skipped" })
--})
-
-exec
-/bin/bash -lc "cat > apps/web/test/jobs.test.ts <<'EOF'
-import assert from \"node:assert/strict\"
-import test from \"node:test\"
-import type { JobsSnapshot, Listing } from \"@jobsmith/core\"
-import { defaults, explain, findJobs, parseSkills, publicSnapshot, readTracker, track } from \"../app/jobs/data.ts\"
-import data from \"../data/jobs.json\" with { type: \"json\" }
-
-const first: Listing = {
-  id: \"greenhouse/example/1\", company: \"Test A\", title: \"Front-end Developer\", source: \"greenhouse\",
-  externalId: \"1\", slug: \"example\", location: \"Bengaluru / Pune\", skills: [\"React\", \"C++\", \"SQL\"],
-  remote: false, applyUrl: \"https://example.invalid/1\", postedAt: \"2026-01-02T00:00:00.000Z\",
-}
-const second = {
-  ...first, company: \"Test B\", title: \"Backend Developer Intern\", id: \"lever/example/1\", source: \"lever\",
-  skills: [\"Java\", \"Spring Boot\"], location: \"Remote, Gurgaon\", remote: true, postedAt: \"2026-01-04T00:00:00.000Z\",
-} satisfies Listing
-const third = { ...first, id: \"third\", title: \"Software Engineer\", skills: [], postedAt: undefined }
-const jobs = [first, third, second]
-
-test(\"the web snapshot has consistent counts, safe links, unique IDs and explicit provenance\", () => {
-  const snapshot = data as JobsSnapshot
-  assert.ok([\"live\", \"fixture\"].includes(snapshot.origin))
-  assert.ok(Date.parse(snapshot.generatedAt))
-  assert.equal(snapshot.jobs.length, snapshot.counts.afterDedupe)
-  assert.equal(snapshot.failedBoards.length + snapshot.counts.boardsFetched, snapshot.counts.boardsAttempted)
-  assert.equal(new Set(snapshot.jobs.map(job => job.id)).size, snapshot.jobs.length)
-  for (const job of snapshot.jobs) {
-    assert.ok(job.company && job.title && job.location && job.source && job.id)
-    assert.equal(typeof job.remote, \"boolean\")
-    assert.ok(job.skills.every(skill => typeof skill === \"string\"))
-    assert.equal(new URL(job.applyUrl).protocol, \"https:\")
-    if (job.postedAt) assert.equal(new Date(job.postedAt).toISOString(), job.postedAt)
-  }
-  assert.equal(publicSnapshot({ ...snapshot, origin: \"fixture\" }), null)
-  assert.deepEqual(publicSnapshot({ ...snapshot, origin: \"live\", jobs: [] })?.jobs, [])
-})
-
-test(\"newest first, undated last, with case-insensitive search over multiple fields\", () => {
-  assert.deepEqual(findJobs(jobs, defaults, {}), [second, first, third])
-  assert.deepEqual(findJobs(jobs, { ...defaults, query: \" TEST c++   greenHOUSE \" }, {}), [first])
-  assert.deepEqual(findJobs(jobs, { ...defaults, query: \"spring intern\" }, {}), [second])
-  assert.deepEqual(findJobs(jobs, { ...defaults, query: \"React Java\" }, {}), [])
-  assert.deepEqual(findJobs([], defaults, {}), [])
-})
-
-test(\"city aliases, role, remote and tracker filters combine without hiding other jobs by default\", () => {
-  const tracker = track({}, second.id, \"Saved\")
-  assert.deepEqual(findJobs(jobs, { ...defaults, role: \"Frontend\", city: \"Bangalore\" }, tracker), [first])
-  assert.deepEqual(findJobs(jobs, { ...defaults, city: \"Pune\", remote: true }, tracker), [])
-  assert.deepEqual(findJobs(jobs, { ...defaults, city: \"gurugram\", role: \"Internship\", remote: true, status: \"Saved\" }, tracker), [second])
-  assert.deepEqual(findJobs(jobs, { ...defaults, role: \"Backend\", status: \"Applied\" }, tracker), [])
-  assert.equal(findJobs(jobs, defaults, tracker).length, 3)
-})
-
-test(\"typed skills explain coverage without assigning a score to unknown requirements\", () => {
-  const skills = parseSkills(\" REACT, c++, react, , Spring Boot\")
-  assert.deepEqual(skills, [\"react\", \"c++\", \"spring boot\"])
-  assert.deepEqual(explain(first, skills), { score: 67, matchedSkills: [\"React\", \"C++\"], missingSkills: [\"SQL\"] })
-  assert.deepEqual(explain(second, skills), { score: 50, matchedSkills: [\"Spring Boot\"], missingSkills: [\"Java\"] })
-  assert.equal(explain(third, skills), null)
-  assert.equal(explain(first, []), null)
-})
-
-test(\"stored statuses survive reload, replacement and undo across board-local ID collisions\", () => {
-  const initial = track({}, first.id, \"Saved\")
-  const both = readTracker(JSON.stringify(track(initial, second.id, \"Skipped\")))
-  const applied = track(both, first.id, \"Applied\")
-  assert.deepEqual(initial, { [first.id]: \"Saved\" })
-  assert.deepEqual(applied, { [first.id]: \"Applied\", [second.id]: \"Skipped\" })
-  assert.deepEqual(track(applied, first.id, \"Applied\"), { [second.id]: \"Skipped\" })
-  assert.deepEqual(readTracker(\"broken\"), {})
-  assert.deepEqual(readTracker('{\"old\":\"unsupported\"}'), {})
-})
-EOF
-npm run typecheck & check="'$!; npm test > /private/tmp/jobsmith-task9-tests.log & suite=$!; wait "$check"; echo "typecheck $?"; wait "$suite"; echo "tests $?"; tail -12 /private/tmp/jobsmith-task9-tests.log; npm run build' in /Users/mj/Desktop/jobsmith
-exec
-/bin/bash -lc 'git status --short; git diff --check -- . ":(exclude)bridge"; cat /private/tmp/jobsmith-task9-tests.log | tail -30; cat apps/web/app/page.tsx; cat apps/worker/src/jobs.ts; cat apps/web/app/jobs/data.ts' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
- D apps/web/app/demo/data.ts
- M apps/web/app/demo/page.tsx
- M apps/web/app/globals.css
- M apps/web/app/layout.tsx
- M apps/web/app/page.tsx
- M apps/web/package.json
- D apps/web/test/demo.test.ts
- M apps/worker/src/cli.ts
- M apps/worker/src/jobs.ts
- M apps/worker/src/pipeline.ts
- M apps/worker/test/worker.test.ts
- M bridge/RESULT.md
- M packages/core/src/index.ts
- M packages/sources/src/ashby.ts
- M packages/sources/src/connector.ts
- M packages/sources/src/greenhouse.ts
- M packages/sources/src/lever.ts
- M packages/sources/src/recruitee.ts
- M packages/sources/src/smartrecruiters.ts
- M packages/sources/src/workable.ts
-?? apps/web/app/jobs/
-?? apps/web/app/snapshot.ts
-?? apps/web/data/
-?? apps/web/test/jobs.test.ts
-?? apps/worker/src/boards.ts
-?? apps/worker/src/snapshot.ts
-?? apps/worker/test/fixtures.ts
-?? apps/worker/test/snapshot.test.ts
-✔ match explains a rounded percentage without double-counting skills (66.816303ms)
-✔ unknown requirements give no evidence for a match (0.400052ms)
-✔ only paid plans allow auto-apply and only Advance allows tailoring (0.568637ms)
-✔ unknown and inactive entitlements grant no capabilities (0.584558ms)
-(node:2885) ExperimentalWarning: SQLite is an experimental feature and might change at any time
-(Use `node --trace-warnings ...` to show where the warning was created)
-✔ claims exclude other workers and retain confirmation across restart (45.653601ms)
-✔ only paused and pre-submit failures allow retry (4.274018ms)
-✔ Basic returns only the authenticated user's usable upload (11.515341ms)
-✔ Greenhouse keeps the post ID, official company URL and decoded description (69.434145ms)
-✔ Lever uses the application form, extra locations and requirements list (1.946312ms)
-✔ Ashby counts unlisted exclusions and preserves India eligibility and official form (1.88781ms)
-✔ Workable uses the shortcode, details and direct application URL (4.453412ms)
-✔ Workable fetches Fioneer directly from the widget API with redirects blocked (1.997604ms)
-✔ SmartRecruiters advances by returned rows and links to public postings (3.105361ms)
-✔ an incomplete SmartRecruiters board fails instead of returning partial results (1.118056ms)
-✔ Recruitee retains secondary locations, requirements and the form link (1.699182ms)
-✔ a valid empty board is a successful fetch (1.232515ms)
-✔ a nested transport error identifies the failed lookup (4.309078ms)
-✔ all connectors surface HTTP errors and Retry-After (8.64939ms)
-✔ invalid boards fail before fetching and malformed postings keep their row number (1.090334ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (4.998943ms)
-ℹ tests 49
-ℹ suites 0
-ℹ pass 38
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 11
-ℹ todo 0
-ℹ duration_ms 4167.072355
-import Link from "next/link"
-import { Stack } from "./stack"
-import { snapshot } from "./snapshot"
-import { dateLabel } from "./jobs/data"
-
-const plans = [
-  ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-  ["Basic", "The agent uses your uploaded resume to fill out official forms and tracks each application with proof."],
-  ["Advance", "Get a tailored version of your resume for each role, along with everything in Basic."],
-]
-
-export default function Home() {
-  return (
-    <main className="wrap">
-      <section className="grid items-center gap-4 py-10 sm:py-14 lg:grid-cols-[1.15fr_1fr]">
-        <div>
-          <p className="label mb-6 flex items-center gap-3"><span className="h-px w-7 bg-neutral-500"/>For junior developers in India</p>
-          <h1 className="text-[clamp(2.5rem,5.5vw,4.65rem)] leading-[1.04] font-semibold tracking-[-0.065em]">
-            Developer jobs,<br/>matched to you.
-          </h1>
-          <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
-            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-5">
-            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
-              Browse jobs
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-            </Link>
-            <span className="text-sm text-neutral-400">No login required</span>
-          </div>
-        </div>
-        {snapshot?.jobs.length ? (
-          <section className="panel px-6 py-5">
-            <h2 className="label mb-4">Latest openings</h2>
-            {snapshot.jobs.slice(0, 3).map(job => (
-              <a key={job.id} className="group block border-t border-neutral-800 py-4"
-                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-              </a>
-            ))}
-            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
-          </section>
-        ) : <Stack/>}
-      </section>
-      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
-        {snapshot ? (
-          <>
-            <div className="grid gap-4 sm:grid-cols-3">
-              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
-                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
-                <p key={label} className="flex items-center gap-4">
-                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
-                </p>
-              ))}
-            </div>
-            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
-          </>
-        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
-      </section>
-      <section id="plans" className="py-16">
-        <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-        <div className="mt-7 grid gap-4 md:grid-cols-3">
-          {plans.map(([name, detail]) => (
-            <article key={name} className="panel p-6">
-              <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight">{name}
-                {name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs font-normal tracking-normal text-neutral-300">{name === "Basic" ? "Paid" : "Coming Soon"}</span>}
-              </h3>
-              <p className="mt-4 leading-6 text-neutral-400">{detail}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-      <section id="how" className="border-t border-neutral-800 py-14">
-        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-        <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
-          Enter the skills on your resume, check the match breakdown and choose where to apply.
-          Applications go only to official company boards. Jobsmith never asks for portal passwords.
-          If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-        </p>
-      </section>
-    </main>
-  )
-}
-import type { Job, JobList } from "@jobsmith/core"
-
-const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
-const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
-const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
-const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
-const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
-const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
-
-function inIndia({ location, countries }: Job) {
-  // A suffix like Indianapolis, IN is ambiguous.
-  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
-    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
-}
-
-function isDeveloper(title: string) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
-}
-
-function nonSenior({ title, description }: Job) {
-  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-  if (senior.test(role) || higherLevel.test(role)) return false
-  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-  if (years && Number(years[1]) >= 3) return false
-  // Require an experience context to avoid company ages and graduation dates.
-  const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
-  for (const requirement of description.matchAll(experience)) {
-    if (Number(requirement[1]) >= 3) return false
-  }
-  return true
-}
-
-export function filterStages(input: readonly Job[]) {
-  const local = input.filter(inIndia)
-  const developers = local.filter(job => isDeveloper(job.title))
-  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
-}
-
-export function filterJobs(input: readonly Job[]): JobList {
-  const { jobs } = filterStages(input)
-  return { jobs, before: input.length, after: jobs.length }
-}
-
-function canonical(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, " ")
-}
-
-// Group for display only. Distinct postings can share a title and location.
-export function dedupeJobs(input: readonly Job[]) {
-  const groups = new Map<string, Job & { alternatives: Job[] }>()
-  for (const job of input) {
-    const key = JSON.stringify([job.company, job.title, job.location].map(canonical))
-    const group = groups.get(key)
-    if (group) group.alternatives.push(job)
-    else groups.set(key, { ...job, alternatives: [] })
-  }
-  return { jobs: [...groups.values()], before: input.length, after: groups.size }
 }
 import { match, type JobsSnapshot, type Listing } from "@jobsmith/core"
 
@@ -3902,1022 +1865,257 @@ export function findJobs(jobs: readonly Listing[], filters: Filters, tracker: Tr
     return terms.every(term => text.includes(term))
   }).sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
 }
+import { readFile } from "node:fs/promises"
+import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
+import { planGate, type Job, type PlanGate } from "@jobsmith/core"
+import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
+import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
+import type { ResumeProvider } from "@jobsmith/resume"
+import { inspect, receipt } from "./form.ts"
 
-exec
-/bin/bash -lc "node --input-type=module <<'EOF'
-import {createRequire} from 'node:module'
-const require = createRequire(import.meta.url)
-console.log(require.resolve('react'),require.resolve('react-dom/client'), require.resolve('/private/tmp/jobsmith.LJAHVV/node_modules/jsdom'))
-EOF
-ls apps/web/.next/server/app | head -25; cat packages/sources/src/workable.ts; cat apps/web/app/layout.tsx; git diff -- apps/worker/test/worker.test.ts" in /Users/mj/Desktop/jobsmith
- succeeded in 48ms:
-/Users/mj/Desktop/jobsmith/node_modules/react/index.js /Users/mj/Desktop/jobsmith/node_modules/react-dom/client.js /private/tmp/jobsmith.LJAHVV/node_modules/jsdom/lib/api.js
-_global-error
-_not-found
-demo
-jobs
-page.js
-page.js.nft.json
-import { connector, postingInfo, locations, plainText, record, required } from "./connector.ts"
+export interface Application {
+  jobId: string
+  job: Job
+  profile: ApplicationProfile
+  saved: readonly SavedAnswer[]
+}
 
-export function workable(request: typeof fetch = fetch) {
-  return connector({
-    source: "workable",
-    // The www accounts route redirects here. Keep automatic redirects disabled.
-    url: slug => "https://apply.workable.com/api/v1/widget/accounts/" + slug + "?details=true",
-    rows: body => record(body).jobs,
-    normalize(row) {
-      const place = typeof row.location === "string" ? { city: row.location } : record(row.location ?? {})
-      return {
-        ...postingInfo(row.published_on ?? row.published_at ?? row.created_at, row.workplace_type ?? row.remote ?? place.remote),
-        externalId: required(row.shortcode, "shortcode"),
-        title: required(row.title, "title"),
-        ...locations([place.city, place.region], [place.countryCode, place.country]),
-        description: [row.description, row.requirements, row.benefits].map(plainText).filter(Boolean).join("\n"),
-        applyUrl: required(row.application_url ?? row.url ?? row.shortlink, "application URL"),
+export interface Dependencies {
+  tracker: ApplicationTracker
+  entitlement: (userId: string) => Promise<Parameters<PlanGate>[0]>
+  resume: ResumeProvider
+  answer: AnswerProvider
+  // Workers may share a browser. Each run owns and closes its own context.
+  getBrowser?: () => Promise<Browser>
+  serveOffline?: (route: Route) => Promise<void>
+}
+
+function officialUrl(job: Job) {
+  const url = URL.parse(job.applyUrl)
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port ||
+      !/^[\w.-]+$/.test(job.slug)) return null
+  const hosts: Record<Job["source"], string[]> = {
+    greenhouse: ["boards.greenhouse.io", "job-boards.greenhouse.io"],
+    lever: ["jobs.lever.co", "jobs.eu.lever.co"],
+    ashby: ["jobs.ashbyhq.com"],
+    workable: ["apply.workable.com"],
+    smartrecruiters: ["jobs.smartrecruiters.com"],
+    recruitee: [job.slug.toLowerCase() + ".recruitee.com"],
+  }
+  return Object.hasOwn(hosts, job.source) && hosts[job.source].includes(url.hostname) &&
+    (job.source === "recruitee" || url.pathname.startsWith("/" + job.slug + "/")) ? url : null
+}
+
+async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
+  const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
+  const initial = await page.evaluate(inspect, { url: url.href })
+  if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
+  if (!response?.ok() || initial.kind !== "ready" || await page.evaluate(receipt, url.origin)) {
+    return { state: "failed", reason: "Application page unavailable or already contains a receipt." } as const
+  }
+
+  const { profile, saved, job } = request
+  const personal = saved.filter(item => item.userId === profile.userId)
+  const values: string[] = []
+  let upload: { name: string; mimeType: string; buffer: Buffer } | undefined
+  for (const field of initial.form.fields) {
+    const question = { text: field.text, ...(field.options && { options: field.options }) }
+    if (field.type === "file") {
+      if (upload || !/^(?:upload (?:your )?)?(?:résumé|resume|cv)\s*\*?$/i.test(field.text)) {
+        return { state: "paused", pending: { kind: "review", text: "Provide the requested file: " + field.text } } as const
+      }
+      const result = await deps.resume(profile.userId, job)
+      if (!result.ok) return { state: "paused", pending: { kind: "resume", text: result.reason } } as const
+      const { file } = result
+      upload = { name: file.name, mimeType: file.mediaType,
+        buffer: "path" in file ? await readFile(file.path) : Buffer.from(file.bytes) }
+      if (!upload.buffer.length) return { state: "failed", reason: "Resume is empty." } as const
+# Web dependencies
+
+2026-12-20 — Use Next.js with React for the requested App Router website
+and Tailwind with PostCSS for styling. Both routes can be prerendered.
+Only the demo needs client state. The existing Node test runner covers
+the demo data and tracker without a browser testing dependency.
+
+# Apply agent
+
+2026-12-21 — Add Playwright 1.57.0 only to apps/agent. Its isolated
+contexts, DOM controls, file upload and request interception support
+real form behavior and offline fixtures. After npm install, run
+`npx playwright install chromium` once on a machine with download access
+unless the matching Chromium is already cached. Tests serve fixture HTML
+through offline browser routes and never require live board access.
+
+Use Node's built-in SQLite for the local tracker. All workers must use the
+same private database file. A partial unique index reserves each user and
+canonical job before browser launch and retains the reservation on uncertain
+outcomes or a crash. Review those records manually before any retry.
+{"dependencies":{"@jobsmith/core":"*","next":"16.3.0","react":"19.3.1","react-dom":"19.3.1"},"devDependencies":{"@tailwindcss/postcss":"4.3.3","@types/node":"24.13.2","@types/react":"19.3.3","@types/react-dom":"19.3.0","postcss":"8.5.34","tailwindcss":"4.3.3","typescript":"5.9.3"},"name":"@jobsmith/web","private":true,"scripts":{"build":"next build --webpack","dev":"next dev","test":"node --test \"test/*.test.ts\"","typecheck":"tsc --noEmit"},"type":"module"}import assert from "node:assert/strict"
+import test from "node:test"
+import type { SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "../src/index.ts"
+
+const board = { company: "Example", slug: "example" }
+
+function fixture(url: string, body: unknown): typeof fetch {
+  return async (input, init) => {
+    assert.equal(input, url)
+    assert.equal(init?.method ?? "GET", "GET")
+    return Response.json(body)
+  }
+}
+
+async function success(connector: SourceConnector) {
+  const result = await connector.fetchJobs({ ...board, source: connector.source })
+  if (!result.ok) assert.fail(result.error)
+  return result
+}
+
+test("Greenhouse keeps the post ID, official company URL and decoded description", async () => {
+  const applyUrl = "https://careers.example.com/jobs?gh_jid=123"
+  const body = { jobs: [{
+    id: 123, internal_job_id: 456, title: " Java Developer ", location: { name: "Delhi" },
+    content: "&lt;p&gt;Java &amp; SQL&lt;/p&gt;", absolute_url: applyUrl,
+  }] }
+  const result = await success(greenhouse(fixture(
+    "https://boards-api.greenhouse.io/v1/boards/example/jobs?content=true", body,
+  )))
+  assert.deepEqual(result, {
+    ok: true, before: 1, after: 1,
+    jobs: [{
+      ...board, source: "greenhouse", externalId: "123", title: "Java Developer",
+      location: "Delhi", description: "Java & SQL", skills: ["Java", "SQL"], applyUrl,
+    }],
+  })
+})
+
+test("Lever uses the application form, extra locations and requirements list", async () => {
+  const applyUrl = "https://jobs.lever.co/example/abc/apply"
+  const body = [{
+    id: "abc", text: "Web Developer", hostedUrl: "https://jobs.lever.co/example/abc", applyUrl,
+    categories: { location: "London", allLocations: ["London", "Pune"] },
+    descriptionPlain: "JavaScript", lists: [{ content: "<li>Node.js</li>" }],
+  }]
+  const result = await success(lever(fixture("https://api.lever.co/v0/postings/example?mode=json", body)))
+  assert.deepEqual(result.jobs, [{
+    ...board, source: "lever", externalId: "abc", title: "Web Developer", location: "London / Pune",
+    description: "JavaScript\nNode.js", skills: ["JavaScript", "Node.js"], applyUrl,
+  }])
+})
+
+test("Ashby counts unlisted exclusions and preserves India eligibility and official form", async () => {
+  const applyUrl = "https://jobs.ashbyhq.com/example/def/application"
+  const body = { jobs: [{ isListed: false }, {
+    id: "def", title: "SDE I", isListed: true, location: "Remote",
+    secondaryLocations: [{ location: "Hybrid", address: { addressCountry: "IN" } }],
+    descriptionPlain: "C++ or C#", applyUrl,
+  }] }
+  const result = await success(ashby(fixture("https://api.ashbyhq.com/posting-api/job-board/example", body)))
+  assert.deepEqual(result, {
+    ok: true, before: 2, after: 1,
+    jobs: [{
+      ...board, source: "ashby", externalId: "def", title: "SDE I", location: "Remote / Hybrid", countries: ["IN"],
+      description: "C++ or C#", skills: ["C++", "C#"], applyUrl,
+    }],
+  })
+})
+
+test("Workable uses the shortcode, details and direct application URL", async () => {
+  const applyUrl = "https://apply.workable.com/example/j/ABC/apply/"
+  const result = await success(workable(fixture("https://apply.workable.com/api/v1/widget/accounts/example?details=true", {
+    jobs: [{
+      shortcode: "ABC", title: "Developer", location: { city: "Pune", countryCode: "IN" },
+      description: "<p>React</p>", requirements: "SQL", application_url: applyUrl,
+    }],
+  })))
+  assert.deepEqual(result.jobs, [{
+    ...board, source: "workable", externalId: "ABC", title: "Developer", location: "Pune",
+{
+  "name": "jobsmith",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "jobsmith",
+      "workspaces": [
+        "apps/*",
+        "packages/*"
+      ],
+      "devDependencies": {
+        "@types/node": "24.13.2",
+        "typescript": "5.9.3"
+      },
+      "engines": {
+        "node": ">=24"
       }
     },
-  }, request)
-}
-import Link from "next/link"
-import "./globals.css"
-
-export const metadata = {
-  title: "Jobsmith — Developer jobs in India",
-  description: "Explore skill matches for fresher and junior developers on official company boards.",
-}
-
-export default function Layout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        <header className="border-b border-neutral-800">
-          <nav className="wrap flex h-18 items-center gap-5 sm:gap-8 text-sm">
-            <Link href="/" className="mr-auto flex items-center gap-2 text-xl font-semibold tracking-tight">
-              <svg width="29" height="29" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
-                <path d="M1 9 15 2l14 7-14 7zM1 15l3.5-1.75L15 18.5l10.5-5.25L29 15l-14 7zM1 21l3.5-1.75L15 24.5l10.5-5.25L29 21l-14 7z"/>
-              </svg>
-              Jobsmith
-            </Link>
-            <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
-            <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
-            <Link href="/jobs" className="secondary px-3 py-2">Jobs <span aria-hidden="true">↗</span></Link>
-          </nav>
-        </header>
-        {children}
-      </body>
-    </html>
-  )
-}
-diff --git a/apps/worker/test/worker.test.ts b/apps/worker/test/worker.test.ts
-index 000ac5b..9c773d6 100644
---- a/apps/worker/test/worker.test.ts
-+++ b/apps/worker/test/worker.test.ts
-@@ -77,13 +77,17 @@ test("the pipeline prints every count and returns usable jobs across a partial o
-     ashby: ashby(async () => new Response(null, { status: 503 })),
-     workable: workable(unused), smartrecruiters: smartrecruiters(unused), recruitee: recruitee(unused),
-   }, line => lines.push(line))
--  assert.deepEqual(result.counts, { fetched: 3, afterFilter: 2, afterDedupe: 1 })
-+  assert.deepEqual(result.counts, {
-+    boardsAttempted: 3, boardsFetched: 2, sourcesFetched: 2, returned: 3, fetched: 3,
-+    india: 3, developers: 3, afterFilter: 2, afterDedupe: 1,
-+  })
-   assert.deepEqual(result.errors, ["ashby/other failed: HTTP 503"])
-   assert.deepEqual(lines, [
-     "greenhouse/example returned 2, listed 2", "lever/example-inc returned 1, listed 1",
-     "ashby/other failed: HTTP 503",
-     "greenhouse fetched: 2, failed boards: 0", "lever fetched: 1, failed boards: 0",
--    "ashby fetched: 0, failed boards: 1", "Fetched: 3", "After filter: 2", "After dedupe: 1",
-+    "ashby fetched: 0, failed boards: 1",
-+    "Boards fetched: 2/3, sources: 2/3", "Returned: 3, listed: 3, India: 3, developer: 3", "After filter: 2", "After dedupe: 1",
-   ])
-   const [first] = result.jobs
-   assert.ok(first)
-@@ -96,37 +100,3 @@ test("the pipeline prints every count and returns usable jobs across a partial o
- async function unused(): Promise<Response> {
-   assert.fail("Unexpected board request")
- }
--
--test("all six built-in boards run with injected offline responses", async () => {
--  const lines: string[] = []
--  const result = await runPipeline(undefined, {
--    greenhouse: greenhouse(async () => Response.json({ jobs: [
--      { id: 1, title: "Software Developer", location: { name: "India" }, absolute_url: job.applyUrl },
--    ] })),
--    lever: lever(async () => Response.json([{
--      id: "b", text: "SDE", categories: { location: "Remote" }, country: "IN",
--      applyUrl: "https://jobs.lever.co/example/b/apply",
--    }])),
--    ashby: ashby(async () => Response.json({ jobs: [
--      { isListed: false },
--      {
--        title: "Software Engineer I", location: "Remote", address: { postalAddress: { addressCountry: "India" } },
--        jobUrl: "https://jobs.ashbyhq.com/example/c", applyUrl: "https://jobs.ashbyhq.com/example/c/application",
--      },
--    ] })),
--    workable: workable(async () => Response.json({ jobs: [
--      { shortcode: "d", title: job.title, location: { city: "Pune" }, url: "https://apply.workable.com/example/j/d/" },
--    ] })),
--    smartrecruiters: smartrecruiters(async () => Response.json({
--      totalFound: 1, content: [{ id: "123", name: job.title, location: { country: "in" } }],
--    })),
--    recruitee: recruitee(async () => Response.json({ offers: [
--      { id: 6, title: job.title, country: "India", careers_url: "https://example.recruitee.com/o/dev" },
--    ] })),
--  }, line => lines.push(line))
--  assert.deepEqual(result.counts, { fetched: 6, afterFilter: 6, afterDedupe: 6 })
--  assert.deepEqual(result.errors, [])
--  const sources = ["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "recruitee"]
--  assert.deepEqual(result.jobs.map(row => row.source), sources)
--  for (const source of sources) assert.ok(lines.includes(source + " fetched: 1, failed boards: 0"))
--})
-
-exec
-/bin/bash -lc "cat > /private/tmp/jobsmith-task9-smoke.ts <<'EOF'
-import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
-import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
-const require = createRequire(resolve('apps/web/app/jobs/board.tsx'))
-const { JSDOM } = require('/private/tmp/jobsmith.LJAHVV/node_modules/jsdom')
-const { window } = new JSDOM('<div id=\"root\"></div>',{url:'https://example.invalid/'})
-Object.assign(globalThis,{window, document:window.document,localStorage:window.localStorage, IS_REACT_ACT_ENVIRONMENT:true})
-const React = require(\"react\")
-const {act, createElement} = React
-const {createRoot} = require(\"react-dom/client\")
-const ts = require('typescript')
-const {outputText} = ts.transpileModule(readFileSync('apps/web/app/jobs/board.tsx','utf8'), {
-  compilerOptions:{target:ts.ScriptTarget.ES2023, module:ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.ReactJSX}
-})
-const exports = {}
-new Function(\"require\", \"exports\",outputText)(require,exports)
-const {JobBoard} = exports
-const {jobs} = require('../../data/jobs.json')
-assert.equal(require('../../data/jobs.json').origin,'fixture')
-const mount = document.getElementById('root')
-let root = createRoot(mount)
-const render = () => act(() => { root.render(createElement(JobBoard, {jobs, available:true})) })
-const click = node => act(() => {node.click()})
-const button = text => [...document.querySelectorAll(\"button\")].find(node=>node.textContent===text)
-const type = (node,value) => act(() => {
-  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(node,value)
-  node.dispatchEvent(new window.Event('input', {bubbles:true}))
-})
-const cards = () => [...document.querySelectorAll(\"article\")]
-await render()
-assert.equal(cards().length,6)
-assert.equal(document.querySelectorAll('article a[target=\"_blank\"]').length,6)
-await click(button('Java'))
-assert.match(cards()[1].textContent,/50% skill matchMatchedJavaMissingSQL/)
-await click(button(\"Save\"))
-assert.equal(JSON.parse(localStorage.getItem(\"jobsmith.tracker.v1\"))[jobs[0].id], \"Saved\")
-await act(()=>{root.unmount()})
-root = createRoot(mount)
-await render()
-assert.equal(button(\"Save\").getAttribute(\"aria-pressed\"),\"true\")
-await click(button(\"Applied\"))
-await click(button(\"1Applied\"))
-assert.equal(cards().length,1)
-await click(button(\"Clear filters\"))
-await click(document.querySelector('[type=checkbox]'))
-assert.equal(cards().length,2)
-await type(document.querySelector('[type=search]'),'Java')
-assert.equal(cards().length,1)
-await type(document.querySelector('[type=search]'),'nonsense')
-assert.equal(cards().length,0)
-assert.match(mount.textContent,/No jobs match/)
-await click(button(\"Clear filters\"))
-assert.equal(cards().length,6)
-await act(()=>{root.unmount()})
-console.log('DOM fixture smoke passed: links, skills, localStorage remount, tracker, search, remote, empty, reset')
-EOF
-node /private/tmp/jobsmith-task9-smoke.ts" in /Users/mj/Desktop/jobsmith
- exited 1 in 213ms:
-node:internal/modules/cjs/loader:1420
-  const err = new Error(message);
-              ^
-
-Error: Cannot find module 'tldts'
-Require stack:
-- /private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/getPublicSuffix.js
-- /private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/permuteDomain.js
-- /private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/memstore.js
-- /private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/cookie/index.js
-- /private/tmp/jobsmith.LJAHVV/node_modules/jsdom/lib/api.js
-- /Users/mj/Desktop/jobsmith/apps/web/app/jobs/board.tsx
-    at Module._resolveFilename (node:internal/modules/cjs/loader:1420:15)
-    at defaultResolveImpl (node:internal/modules/cjs/loader:1058:19)
-    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1063:22)
-    at Module._load (node:internal/modules/cjs/loader:1226:37)
-    at TracingChannel.traceSync (node:diagnostics_channel:328:14)
-    at wrapModuleLoad (node:internal/modules/cjs/loader:244:24)
-    at Module.require (node:internal/modules/cjs/loader:1503:12)
-    at require (node:internal/modules/helpers:152:16)
-    at Object.<anonymous> (/private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/getPublicSuffix.js:4:17)
-    at Module._compile (node:internal/modules/cjs/loader:1760:14) {
-  code: 'MODULE_NOT_FOUND',
-  requireStack: [
-    '/private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/getPublicSuffix.js',
-    '/private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/permuteDomain.js',
-    '/private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/memstore.js',
-    '/private/tmp/jobsmith.LJAHVV/node_modules/tough-cookie/dist/cookie/index.js',
-    '/private/tmp/jobsmith.LJAHVV/node_modules/jsdom/lib/api.js',
-    '/Users/mj/Desktop/jobsmith/apps/web/app/jobs/board.tsx'
-  ]
-}
-
-Node.js v24.11.0
-
- succeeded in 57206ms:
-
-> typecheck
-> tsc --noEmit && npm run typecheck -w @jobsmith/web
-
-
-> typecheck
-> tsc --noEmit
-
-typecheck 0
-tests 0
-✔ a nested transport error identifies the failed lookup (4.309078ms)
-✔ all connectors surface HTTP errors and Retry-After (8.64939ms)
-✔ invalid boards fail before fetching and malformed postings keep their row number (1.090334ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (4.998943ms)
-ℹ tests 49
-ℹ suites 0
-ℹ pass 38
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 11
-ℹ todo 0
-ℹ duration_ms 4167.072355
-
-> build
-> npm run build -w @jobsmith/web
-
-
-> prebuild
-> node ../worker/src/cli.ts --prebuild
-
-
-> build
-> next build --webpack
-
-▲ Next.js 16.3.0 (webpack)
-✓ Running next.config.ts took 243ms
-
-  Creating an optimized production build ...
-✓ Compiled successfully in 8.5s
-  Running TypeScript ...
-  Finished TypeScript in 3.9s ...
-  Collecting page data using 3 workers ...
-  Generating static pages using 3 workers (0/5) ...
-  Generating static pages using 3 workers (1/5) 
-  Generating static pages using 3 workers (2/5) 
-  Generating static pages using 3 workers (3/5) 
-✓ Generating static pages using 3 workers (5/5) in 1191ms
-  Finalizing page optimization ...
-  Collecting build traces ...
-
-Route (app)
-┌ ○ /
-├ ○ /_not-found
-├ ○ /demo
-└ ○ /jobs
-
-
-○  (Static)  prerendered as static content
-
-
-exec
-/bin/bash -lc 'cat /private/tmp/jobsmith-agent.RlsgikjN/run.sh; ls -la /private/tmp/jobsmith-agent.RlsgikjN/extra; ls /private/tmp/jobsmith.LJAHVV/node_modules/tld*; ls apps/web/.next/server/app' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-DIR=/private/tmp/jobsmith-agent.RlsgikjN
-sed -e 's|from "playwright"|from "./dom.ts"|' -e "s|from \"../src/index.ts\"|from \"$PWD/apps/agent/src/index.ts\"|" apps/agent/test/agent.test.ts > "$DIR/simulation.test.ts"
-node --test "$DIR/simulation.test.ts"
-total 0
-drwxr-xr-x  3 mj  wheel   96 Dec 21 11:15 .
-drwx------  8 mj  wheel  256 Dec 21 11:17 ..
-drwxr-xr-x  9 mj  wheel  288 Dec 21 11:15 tldts
-LICENSE
-README.md
-dist
-index.ts
-package.json
-src
-_global-error
-_global-error.html
-_global-error.meta
-_global-error.rsc
-_global-error.segments
-_not-found
-_not-found.html
-_not-found.meta
-_not-found.rsc
-_not-found.segments
-demo
-demo.html
-demo.meta
-demo.rsc
-demo.segments
-index.html
-index.meta
-index.rsc
-index.segments
-jobs
-jobs.html
-jobs.meta
-jobs.rsc
-jobs.segments
-page.js
-page.js.nft.json
-page_client-reference-manifest.js
-
-exec
-/bin/bash -lc 'NODE_PATH=/private/tmp/jobsmith-agent.RlsgikjN/extra:/private/tmp/jobsmith.LJAHVV/node_modules node /private/tmp/jobsmith-task9-smoke.ts; cat apps/web/.next/server/app/demo.meta; cat apps/web/.next/server/app/demo.html | cut -c1-500; git status --short' in /Users/mj/Desktop/jobsmith
- succeeded in 2848ms:
-DOM fixture smoke passed: links, skills, localStorage remount, tracker, search, remote, empty, reset
-{
-  "status": 308,
-  "headers": {
-    "location": "/jobs",
-    "x-nextjs-stale-time": "300",
-    "x-nextjs-prerender": "1",
-    "x-next-cache-tags": "_N_T_/layout,_N_T_/demo/layout,_N_T_/demo/page,_N_T_/demo"
-  },
-  "segmentPaths": [
-    "/_tree",
-    "/_full",
-    "/demo/__PAGE__"
-  ],
-  "prefetchHints": {
-    "hints": 64,
-    "slots": {
-      "children": {
-        "hints": 96,
-        "slots": {
-          "children": {
-            "hints": 160,
-            "slots": null
-          }
-        }
+    "apps/agent": {
+      "name": "@jobsmith/agent",
+      "dependencies": {
+        "@jobsmith/answers": "*",
+        "@jobsmith/core": "*",
+        "@jobsmith/resume": "*",
+        "playwright": "1.57.0"
       }
-    }
-  }
-}<!DOCTYPE html><html id="__next_error__"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preload" as="script" fetchPriority="low" href="/_next/static/chunks/webpack-6a862e33b12df5b7.js"/><script src="/_next/static/chunks/87c73c54-fd33669cffb637e8.js" async=""></script><script src="/_next/static/chunks/968-92b8e716943db81e.js" async=""></script><script src="/_next/static/chunks/main-app-c1a8b71ab5720e33.js" async=""></script><title>Jobs
- D apps/web/app/demo/data.ts
- M apps/web/app/demo/page.tsx
- M apps/web/app/globals.css
- M apps/web/app/layout.tsx
- M apps/web/app/page.tsx
- M apps/web/package.json
- D apps/web/test/demo.test.ts
- M apps/worker/src/cli.ts
- M apps/worker/src/jobs.ts
- M apps/worker/src/pipeline.ts
- M apps/worker/test/worker.test.ts
- M bridge/RESULT.md
- M packages/core/src/index.ts
- M packages/sources/src/ashby.ts
- M packages/sources/src/connector.ts
- M packages/sources/src/greenhouse.ts
- M packages/sources/src/lever.ts
- M packages/sources/src/recruitee.ts
- M packages/sources/src/smartrecruiters.ts
- M packages/sources/src/workable.ts
-?? apps/web/app/jobs/
-?? apps/web/app/snapshot.ts
-?? apps/web/data/
-?? apps/web/test/jobs.test.ts
-?? apps/worker/src/boards.ts
-?? apps/worker/src/snapshot.ts
-?? apps/worker/test/fixtures.ts
-?? apps/worker/test/snapshot.test.ts
-
-codex
-Typecheck and the production build passed. A DOM test also verified search, skill scoring, tracker persistence across a remount, and filter reset. I’ll check the generated HTML for fixture leaks and review the refresh behavior before recording the results.
-exec
-/bin/bash -lc "node --input-type=module <<'EOF'
-import {readFileSync} from 'node:fs'
-import assert from 'node:assert/strict'
-const read = file => readFileSync('apps/web/.next/server/app/'+file,'utf8')
-const home=read('index.html'), jobs=read('jobs.html'), demo=JSON.parse(read('demo.meta'))
-assert.ok(home.includes('href=\"/jobs\"') && home.includes(\"Job listings are unavailable\"))
-assert.equal(demo.status,308)
-assert.equal(demo.headers.location,\"/jobs\")
-assert.match(jobs,/We couldn’t load verified listings/)
-assert.doesNotMatch(home+jobs,/example\\.invalid|Test greenhouse|Try the demo|Sample profile|Demo dashboard|646|437 non-senior/)
-console.log('Checked homepage, jobs, redirect and fixture exclusion')
-EOF
-cat apps/worker/src/snapshot.ts; cat apps/worker/src/cli.ts; git diff -- packages/sources/src/connector.ts; git diff --stat -- . ':(exclude)bridge'" in /Users/mj/Desktop/jobsmith
- succeeded in 67ms:
-Checked homepage, jobs, redirect and fixture exclusion
-import { rename, writeFile } from "node:fs/promises"
-import type { JobsSnapshot } from "@jobsmith/core"
-import type { runPipeline } from "./pipeline.ts"
-
-type Results = Awaited<ReturnType<typeof runPipeline>>
-
-export function snapshot(result: Results, origin: JobsSnapshot["origin"]): JobsSnapshot {
-  const { counts, failedBoards } = result
-  return {
-    origin, generatedAt: new Date().toISOString(), counts, failedBoards,
-    jobs: result.jobs.map(job => ({
-      id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
-      company: job.company, title: job.title, location: job.location,
-      remote: job.remote ?? /\bremote\b/i.test(job.location),
-      source: job.source, slug: job.slug, externalId: job.externalId,
-      applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
-    })),
-  }
-}
-
-export const destination = new URL("../../web/data/jobs.json", import.meta.url)
-
-export async function publish(data: JobsSnapshot, target = destination) {
-  // Do not replace a good snapshot on total failure, or a partial outage
-  // that yields no usable listings. A complete, empty refresh is meaningful.
-  if (!data.counts.boardsFetched || (data.failedBoards.length && !data.jobs.length)) return false
-  const temporary = new URL(target.href + "." + process.pid + ".tmp")
-  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n")
-  await rename(temporary, target)
-  return true
-}
-import { runPipeline } from "./pipeline.ts"
-import { publish, snapshot } from "./snapshot.ts"
-
-// Local builds and CI read the checked-in file without contacting any boards.
-const prebuild = process.argv.includes("--prebuild")
-if (!prebuild || process.env.VERCEL === "1") {
-  const result = await runPipeline()
-  const written = await publish(snapshot(result, "live"))
-  console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
-  if (result.errors.length && !prebuild) process.exitCode = 1
-}
-diff --git a/packages/sources/src/connector.ts b/packages/sources/src/connector.ts
-index f2234bb..46b253d 100644
---- a/packages/sources/src/connector.ts
-+++ b/packages/sources/src/connector.ts
-@@ -47,6 +47,19 @@ export function locations(names: unknown[], codes: unknown[]) {
-   return countries.length ? { location, countries } : { location }
- }
- 
-+// Use publication timestamps only. An edit or refresh is not a new posting.
-+export function postingInfo(date: unknown, mode: unknown) {
-+  const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
-+  const posted = new Date(time)
-+  const workplace = typeof mode === "string" ? mode.toLowerCase() : mode
-+  return {
-+    ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
-+    ...(typeof workplace === "boolean" ? { remote: workplace }
-+      : workplace === "remote" ? { remote: true }
-+      : ["hybrid", "onsite", "on-site"].includes(String(workplace)) ? { remote: false } : {}),
-+  }
-+}
-+
- // Match whole skill names only. Keep punctuation in C++, C# and Node.js.
- const skillPattern = /(?<![\w+#])(?:TypeScript|JavaScript|Java|Python|C\+\+|C#|HTML|CSS|React|Angular|Vue|Node\.js|Spring Boot|Django|SQL|PostgreSQL|MongoDB|Kotlin|Swift|Rust|Golang|Docker|AWS|Git)(?![\w+#])/gi
- 
- apps/web/app/demo/data.ts               | 47 -------------------
- apps/web/app/demo/page.tsx              | 82 ++-------------------------------
- apps/web/app/globals.css                |  4 ++
- apps/web/app/layout.tsx                 |  4 +-
- apps/web/app/page.tsx                   | 45 +++++++++++++-----
- apps/web/package.json                   |  2 +-
- apps/web/test/demo.test.ts              | 20 --------
- apps/worker/src/cli.ts                  | 11 ++++-
- apps/worker/src/jobs.ts                 | 26 +++++++++--
- apps/worker/src/pipeline.ts             | 38 ++++++++-------
- apps/worker/test/worker.test.ts         | 42 +++--------------
- packages/core/src/index.ts              | 25 ++++++++++
- packages/sources/src/ashby.ts           |  3 +-
- packages/sources/src/connector.ts       | 13 ++++++
- packages/sources/src/greenhouse.ts      |  3 +-
- packages/sources/src/lever.ts           |  3 +-
- packages/sources/src/recruitee.ts       |  3 +-
- packages/sources/src/smartrecruiters.ts |  3 +-
- packages/sources/src/workable.ts        |  3 +-
- 19 files changed, 151 insertions(+), 226 deletions(-)
-
-web search: 
-web search: "published_on" "workplace_type" "shortcode" apply.workable.com widget jobs "country" ...
-apply patch
-patch: completed
-/Users/mj/Desktop/jobsmith/apps/web/app/jobs/board.tsx
-/Users/mj/Desktop/jobsmith/apps/worker/src/jobs.ts
-/Users/mj/Desktop/jobsmith/apps/worker/src/snapshot.ts
-/Users/mj/Desktop/jobsmith/apps/worker/test/worker.test.ts
-/Users/mj/Desktop/jobsmith/packages/sources/src/connector.ts
-/Users/mj/Desktop/jobsmith/packages/sources/src/recruitee.ts
-/Users/mj/Desktop/jobsmith/packages/sources/src/workable.ts
-/Users/mj/Desktop/jobsmith/packages/sources/test/connectors.test.ts
-diff --git a/apps/web/app/demo/data.ts b/apps/web/app/demo/data.ts
-deleted file mode 100644
-index f2eeabbb1d7313b7bccdd899b0ead930fefa07f9..0000000000000000000000000000000000000000
---- a/apps/web/app/demo/data.ts
-+++ /dev/null
-@@ -1,47 +0,0 @@
--import { match, type Job, type MatchResult, type Profile } from "@jobsmith/core"
--
--export const profile: Profile = {
--  userId: "demo", yearsExperience: 0, skills: ["React", "Node", "TypeScript"],
--}
--
--const jobs: Job[] = [
--  {
--    company: "Razorpay", source: "greenhouse", slug: "razorpaysoftwareprivatelimited",
--    externalId: "demo-1", title: "Frontend Developer", location: "Bengaluru",
--    description: "Build payment interfaces.", skills: ["React", "TypeScript"],
--    applyUrl: "https://job-boards.greenhouse.io/razorpaysoftwareprivatelimited",
--  },
--  {
--    company: "Freshworks", source: "smartrecruiters", slug: "Freshworks",
--    externalId: "demo-2", title: "Junior Full Stack Developer", location: "Chennai",
--    description: "Develop customer support tools.", skills: ["React", "Node", "TypeScript", "SQL"],
--    applyUrl: "https://careers.smartrecruiters.com/Freshworks",
--  },
--  {
--    company: "Meesho", source: "lever", slug: "meesho",
--    externalId: "demo-3", title: "Software Engineer I", location: "Bengaluru",
--    description: "Develop storefront features.", skills: ["React", "TypeScript", "GraphQL"],
--    applyUrl: "https://jobs.lever.co/meesho",
--  },
--  {
--    company: "AiPrise", source: "ashby", slug: "aiprise",
--    externalId: "demo-4", title: "Backend Developer Intern", location: "Remote, India",
--    description: "Help build verification APIs.", skills: ["Node", "TypeScript", "PostgreSQL", "Docker"],
--    applyUrl: "https://jobs.ashbyhq.com/aiprise",
--  },
--]
--
--export const matches = jobs.map((job): { job: Job; result: MatchResult } =>
--  ({ job, result: match(profile, job) }))
--
--export const actions = { Saved: "Save", Skipped: "Skip", Applied: "Applied" } as const
--export type Status = keyof typeof actions
--export type Tracker = Partial<Record<string, Status>>
--export const statuses = Object.keys(actions) as Status[]
--
--export function track(current: Tracker, id: string, status: Status): Tracker {
--  const next = { ...current }
--  if (next[id] === status) delete next[id]
--  else next[id] = status
--  return next
--}
-diff --git a/apps/web/app/jobs/board.tsx b/apps/web/app/jobs/board.tsx
-index 14145b433a709562136ee7fcb72f156f4ea1aee3..4ded2a2602fb545addaf8778332039920ca24933
---- a/apps/web/app/jobs/board.tsx
-+++ b/apps/web/app/jobs/board.tsx
-@@ -33,7 +33,8 @@
- 
-   const skills = parseSkills(input)
-   const visible = findJobs(jobs, filters, tracker)
--  const suggestions = [...new Set(jobs.flatMap(job => job.skills))].sort()
-+  const suggestions = [...new Map(jobs.flatMap(job => job.skills.map(skill =>
-+    [skill.toLowerCase(), skill] as const))).values()].sort()
-   return (
-     <>
-       <div className="mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
-@@ -118,7 +119,7 @@
-                 </div>
-                 <h2 className="mt-3 text-xl font-semibold tracking-tight">{job.title}</h2>
-                 <p className="mt-1 text-sm text-neutral-400">
--                  {/^in$/i.test(job.location) ? "India" : job.location}
-+                  {job.location}
-                   {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
-                 </p>
-                 <div className="my-5 text-sm leading-6">
-diff --git a/apps/web/app/jobs/data.ts b/apps/web/app/jobs/data.ts
-index fb2b5d6f8028c4434996c9ded0dc26c5f7055f40..85a2c8c3b4b5418651e6095020ca3b90a32fae2c
---- a/apps/web/app/jobs/data.ts
-+++ b/apps/web/app/jobs/data.ts
-@@ -41,7 +41,9 @@
-   try {
-     const value = JSON.parse(raw)
-     if (value && typeof value === "object" && !Array.isArray(value)) {
--      return Object.fromEntries(Object.entries(value).filter(([, status]) => statuses.includes(status as Status)))
-+      return Object.fromEntries(Object.entries(value).filter(
-+        (entry): entry is [string, Status] => statuses.some(status => status === entry[1]),
-+      ))
-     }
-   } catch { /* A damaged local record must not prevent browsing. */ }
-   return {}
-diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
-index 9320f56ca7dd650486446a1acc6d18eda0cfe307..6a4c18c4f7cdbc3972397cfce8504e9acc6189c1
---- a/apps/web/app/page.tsx
-+++ b/apps/web/app/page.tsx
-@@ -1,5 +1,7 @@
- import Link from "next/link"
- import { Stack } from "./stack"
-+import { snapshot } from "./snapshot"
-+import { dateLabel } from "./jobs/data"
- 
- const plans = [
-   ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-@@ -17,25 +19,44 @@
-             Developer jobs,<br/>matched to you.
-           </h1>
-           <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
--            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
-+            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
-           </p>
-           <div className="mt-8 flex flex-wrap items-center gap-5">
--            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
--              Try the demo
-+            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
-+              Browse jobs
-               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-             </Link>
-             <span className="text-sm text-neutral-400">No login required</span>
-           </div>
-         </div>
--        <Stack/>
-+        {snapshot?.jobs.length ? (
-+          <section className="panel px-6 py-5">
-+            <h2 className="label mb-4">Latest openings</h2>
-+            {snapshot.jobs.slice(0, 3).map(job => (
-+              <a key={job.id} className="group block border-t border-neutral-800 py-4"
-+                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-+                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-+                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-+              </a>
-+            ))}
-+            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
-+          </section>
-+        ) : <Stack/>}
-       </section>
--      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
--        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
--        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
--          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
--            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
--          </p>
--        ))}
-+      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
-+        {snapshot ? (
-+          <>
-+            <div className="grid gap-4 sm:grid-cols-3">
-+              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
-+                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
-+                <p key={label} className="flex items-center gap-4">
-+                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
-+                </p>
-+              ))}
-+            </div>
-+            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
-+          </>
-+        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
-       </section>
-       <section id="plans" className="py-16">
-         <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-@@ -53,7 +74,7 @@
-       <section id="how" className="border-t border-neutral-800 py-14">
-         <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-         <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
--          Review your resume skills, check the match breakdown and choose where to apply.
-+          Enter the skills on your resume, check the match breakdown and choose where to apply.
-           Applications go only to official company boards. Jobsmith never asks for portal passwords.
-           If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-         </p>
-diff --git a/apps/web/test/demo.test.ts b/apps/web/test/demo.test.ts
-deleted file mode 100644
-index e581afb2ccca40b97097fa12e7bbd81ce6f4e0b9..0000000000000000000000000000000000000000
---- a/apps/web/test/demo.test.ts
-+++ /dev/null
-@@ -1,20 +0,0 @@
--import assert from "node:assert/strict"
--import test from "node:test"
--import { matches, track } from "../app/demo/data.ts"
--
--test("demo jobs have distinct IDs and explain partial and complete matches", () => {
--  assert.equal(new Set(matches.map(({ job }) => job.externalId)).size, matches.length)
--  assert.deepEqual(matches.map(({ result }) => result.score), [100, 75, 67, 50])
--  assert.deepEqual(matches[1]?.result, {
--    score: 75, matchedSkills: ["React", "Node", "TypeScript"], missingSkills: ["SQL"],
--  })
--})
--
--test("statuses can be replaced and undone without changing other jobs", () => {
--  const initial = track({}, "a", "Saved")
--  const both = track(initial, "b", "Skipped")
--  const applied = track(both, "a", "Applied")
--  assert.deepEqual(initial, { a: "Saved" })
--  assert.deepEqual(applied, { a: "Applied", b: "Skipped" })
--  assert.deepEqual(track(applied, "a", "Applied"), { b: "Skipped" })
--})
-diff --git a/apps/worker/src/jobs.ts b/apps/worker/src/jobs.ts
-index fbd5cdea8cd38982caf2a7eb08f05b9cb1242359..045fe96f0659aff2a44d710e6a4c3019996792a6
---- a/apps/worker/src/jobs.ts
-+++ b/apps/worker/src/jobs.ts
-@@ -13,15 +13,19 @@
-     || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
- }
- 
-+function normalizeTitle(title: string) {
-+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+}
-+
- function isDeveloper(title: string) {
--  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+  const role = normalizeTitle(title)
-   return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
- }
- 
- function nonSenior({ title, description }: Job) {
--  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+  const role = normalizeTitle(title)
-   if (senior.test(role) || higherLevel.test(role)) return false
--  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-+  const years = role.match(/\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-   if (years && Number(years[1]) >= 3) return false
-   // Require an experience context to avoid company ages and graduation dates.
-   const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
-diff --git a/apps/worker/src/snapshot.ts b/apps/worker/src/snapshot.ts
-index f81c2afdeac4dcfb0553a3c6bddaac7734f86adc..057ff45538c18d40026614faad1b6d6f6c3c6b48
---- a/apps/worker/src/snapshot.ts
-+++ b/apps/worker/src/snapshot.ts
-@@ -10,8 +10,8 @@
-     origin, generatedAt: new Date().toISOString(), counts, failedBoards,
-     jobs: result.jobs.map(job => ({
-       id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
--      company: job.company, title: job.title, location: job.location,
--      remote: job.remote ?? /\bremote\b/i.test(job.location),
-+      company: job.company, title: job.title, location: /^in$/i.test(job.location) ? "India" : job.location,
-+      remote: job.remote ?? /\bremote\b/i.test(job.location + " " + job.title),
-       source: job.source, slug: job.slug, externalId: job.externalId,
-       applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
-     })),
-diff --git a/apps/worker/test/worker.test.ts b/apps/worker/test/worker.test.ts
-index 9c773d62ea7c70810aabec2dcab305692508ec2d..b6d3cda092eec34817a880b2358005dec1c0de88
---- a/apps/worker/test/worker.test.ts
-+++ b/apps/worker/test/worker.test.ts
-@@ -37,6 +37,13 @@
-   assert.deepEqual(filterJobs(all), { before: all.length, after: eligible.length, jobs: eligible })
- })
- 
-+test("experience ranges use the lower bound, without treating company age as a requirement", () => {
-+  const eligible = ["1 to 4 years of professional experience", "Founded 12 years ago", "2+ years' experience"]
-+  const rejected = ["3–5 years of relevant experience", "5+ years of software development experience", "4 years’ experience"]
-+  const input = [...eligible, ...rejected].map(description => ({ ...job, description }))
-+  assert.deepEqual(filterJobs(input).jobs.map(row => row.description), eligible)
-+})
-+
- test("dedupe uses all three normalized fields and retains original source links", () => {
-   const alternate = {
-     ...job, company: " EXAMPLE ", title: "software  engineer", location: "pune ",
-diff --git a/packages/sources/src/connector.ts b/packages/sources/src/connector.ts
-index 46b253df7b0cf0f75ec5bef6692eb069213e9d48..1c97af93110ec6e2dc740a8b760b14415b4e53c1
---- a/packages/sources/src/connector.ts
-+++ b/packages/sources/src/connector.ts
-@@ -47,11 +47,11 @@
-   return countries.length ? { location, countries } : { location }
- }
- 
--// Use publication timestamps only. An edit or refresh is not a new posting.
-+// Only use dates from the posting itself, never an edit or refresh time.
- export function postingInfo(date: unknown, mode: unknown) {
-   const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
-   const posted = new Date(time)
--  const workplace = typeof mode === "string" ? mode.toLowerCase() : mode
-+  const workplace = typeof mode === "string" ? mode.trim().toLowerCase() : mode
-   return {
-     ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
-     ...(typeof workplace === "boolean" ? { remote: workplace }
-diff --git a/packages/sources/src/recruitee.ts b/packages/sources/src/recruitee.ts
-index 1fb1c28850ffb6f490c9f16b109df6970969b8c8..8941ff3ca6aa8339449aaf931bdfc302f7486202
---- a/packages/sources/src/recruitee.ts
-+++ b/packages/sources/src/recruitee.ts
-@@ -13,7 +13,7 @@
-       if (!Array.isArray(other)) throw new Error("Invalid offer locations")
-       const places = [row, ...other.map(record)]
-       return {
--        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? row.remote),
-+        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? (row.hybrid ? "hybrid" : row.remote)),
-         externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
-         title: required(row.title, "title"),
-         ...locations(places.map(place => place.city ?? place.location),
-diff --git a/packages/sources/src/workable.ts b/packages/sources/src/workable.ts
-index 4ebed31ff92f1945fcd564c41360fd935e85d0e9..3e4092bf638e49643adbeb3aa70fc27b6b51f8bb
---- a/packages/sources/src/workable.ts
-+++ b/packages/sources/src/workable.ts
-@@ -8,11 +8,16 @@
-     rows: body => record(body).jobs,
-     normalize(row) {
-       const place = typeof row.location === "string" ? { city: row.location } : record(row.location ?? {})
-+      const other = row.locations ?? []
-+      if (!Array.isArray(other)) throw new Error("Invalid job locations")
-+      const places = [place, row, ...other.map(record)]
-       return {
--        ...postingInfo(row.published_on ?? row.published_at ?? row.created_at, row.workplace_type ?? row.remote ?? place.remote),
-+        ...postingInfo(row.published_on ?? row.published_at,
-+          row.workplace_type ?? row.telecommuting ?? row.remote ?? place.remote),
-         externalId: required(row.shortcode, "shortcode"),
-         title: required(row.title, "title"),
--        ...locations([place.city, place.region], [place.countryCode, place.country]),
-+        ...locations(places.flatMap(p => [p.city, p.region ?? p.state]),
-+          places.flatMap(p => [p.countryCode ?? p.country_code, p.country])),
-         description: [row.description, row.requirements, row.benefits].map(plainText).filter(Boolean).join("\n"),
-         applyUrl: required(row.application_url ?? row.url ?? row.shortlink, "application URL"),
-       }
-diff --git a/packages/sources/test/connectors.test.ts b/packages/sources/test/connectors.test.ts
-index 6b934f5b47944a621b299404547f14a835e45526..5967a0ec34e6cbad076bd6aa7bdd9dee1e9ae852
---- a/packages/sources/test/connectors.test.ts
-+++ b/packages/sources/test/connectors.test.ts
-@@ -82,6 +82,18 @@
-   }])
- })
- 
-+test("Workable widget fields retain flat and secondary locations, publication and remote status", async () => {
-+  const { jobs } = await success(workable(async () => Response.json({ jobs: [{
-+    shortcode: "123", title: "Developer", city: "London", country: "United Kingdom",
-+    locations: [{ city: "Pune", countryCode: "IN" }], telecommuting: true,
-+    published_on: "2026-01-02", url: "https://apply.workable.com/example/j/123/",
-+  }] })))
-+  assert.equal(jobs[0]?.location, "London / Pune")
-+  assert.deepEqual(jobs[0]?.countries, ["United Kingdom", "IN"])
-+  assert.equal(jobs[0]?.remote, true)
-+  assert.equal(jobs[0]?.postedAt, "2026-01-02T00:00:00.000Z")
-+})
-+
- test("Workable fetches Fioneer directly from the widget API with redirects blocked", async () => {
-   const applyUrl = "https://apply.workable.com/j/TEST/apply/"
-   const widget = fixture("https://apply.workable.com/api/v1/widget/accounts/fioneer?details=true", {
-
-exec
-/bin/bash -lc 'node apps/worker/test/fixtures.ts; npm run typecheck & check=$!; npm test > /private/tmp/jobsmith-task9-tests.log & suite=$!; wait "$check"; echo "typecheck $?"; wait "$suite"; echo "tests $?"; tail -14 /private/tmp/jobsmith-task9-tests.log; npm run build' in /Users/mj/Desktop/jobsmith
-exec
-/bin/bash -lc 'tail -20 /private/tmp/jobsmith-task9-tests.log; git status --short; cat apps/worker/src/pipeline.ts; cat apps/worker/test/snapshot.test.ts; cat apps/web/app/jobs/board.tsx | head -50' in /Users/mj/Desktop/jobsmith
- succeeded in 19ms:
-✔ Ashby counts unlisted exclusions and preserves India eligibility and official form (2.681829ms)
-✔ Workable uses the shortcode, details and direct application URL (3.222229ms)
-✔ Workable widget fields retain flat and secondary locations, publication and remote status (5.828213ms)
-✔ Workable fetches Fioneer directly from the widget API with redirects blocked (3.668332ms)
-✔ SmartRecruiters advances by returned rows and links to public postings (3.445012ms)
-✔ an incomplete SmartRecruiters board fails instead of returning partial results (4.48624ms)
-✔ Recruitee retains secondary locations, requirements and the form link (9.601604ms)
-✔ a valid empty board is a successful fetch (2.323539ms)
-✔ a nested transport error identifies the failed lookup (1.336404ms)
-✔ all connectors surface HTTP errors and Retry-After (4.036263ms)
-✔ invalid boards fail before fetching and malformed postings keep their row number (2.117998ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (5.153956ms)
-ℹ tests 51
-ℹ suites 0
-ℹ pass 40
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 11
-ℹ todo 0
-ℹ duration_ms 2741.086254
- D apps/web/app/demo/data.ts
- M apps/web/app/demo/page.tsx
- M apps/web/app/globals.css
- M apps/web/app/layout.tsx
- M apps/web/app/page.tsx
- M apps/web/package.json
- D apps/web/test/demo.test.ts
- M apps/worker/src/cli.ts
- M apps/worker/src/jobs.ts
- M apps/worker/src/pipeline.ts
- M apps/worker/test/worker.test.ts
- M bridge/RESULT.md
- M packages/core/src/index.ts
- M packages/sources/src/ashby.ts
- M packages/sources/src/connector.ts
- M packages/sources/src/greenhouse.ts
- M packages/sources/src/lever.ts
- M packages/sources/src/recruitee.ts
- M packages/sources/src/smartrecruiters.ts
- M packages/sources/src/workable.ts
- M packages/sources/test/connectors.test.ts
-?? apps/web/app/jobs/
-?? apps/web/app/snapshot.ts
-?? apps/web/data/
-?? apps/web/test/jobs.test.ts
-?? apps/worker/src/boards.ts
-?? apps/worker/src/snapshot.ts
-?? apps/worker/test/fixtures.ts
-?? apps/worker/test/snapshot.test.ts
-import type { CompanySlug, Job, JobsSnapshot, Source, SourceConnector } from "@jobsmith/core"
-import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
-import { boards as curatedBoards } from "./boards.ts"
-import { dedupeJobs, filterStages } from "./jobs.ts"
-
-export async function runPipeline(
-  boards: readonly CompanySlug[] = curatedBoards,
-  connectors: Record<Source, SourceConnector> = {
-    greenhouse: greenhouse(), lever: lever(), ashby: ashby(),
-    workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee(),
-  },
-  log: (line: string) => void = console.log,
-) {
-  const fetched: Job[] = []
-  const errors: string[] = []
-  const failedBoards: string[] = []
-  const sources = new Map<Source, { fetched: number, failed: number }>()
-  const successful = new Set<Source>()
-  let returned = 0
-  for (const board of boards) {
-    const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
-    sources.set(board.source, source)
-    const label = board.source + "/" + board.slug
-    const result = await connectors[board.source].fetchJobs(board)
-    if (!result.ok) {
-      source.failed++
-      failedBoards.push(label)
-      const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
-      const message = label + " failed: " + result.error + retry
-      errors.push(message)
-      log(message)
-      continue
-    }
-    successful.add(board.source)
-    returned += result.before
-    log(label + " returned " + result.before + ", listed " + result.after)
-    source.fetched += result.after
-    fetched.push(...result.jobs)
-  }
-
-  for (const [name, source] of sources) {
-    log(name + " fetched: " + source.fetched + ", failed boards: " + source.failed)
-  }
-  const filtered = filterStages(fetched)
-  // Keep the newest posting as the displayed representative of each group.
-  filtered.jobs.sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
-  const unique = dedupeJobs(filtered.jobs)
-  const counts: JobsSnapshot["counts"] = {
-    boardsAttempted: boards.length, boardsFetched: boards.length - errors.length,
-    sourcesFetched: successful.size, returned, fetched: fetched.length,
-    india: filtered.india, developers: filtered.developers,
-    afterFilter: filtered.jobs.length, afterDedupe: unique.after,
-  }
-  log(`Boards fetched: ${counts.boardsFetched}/${counts.boardsAttempted}, sources: ${counts.sourcesFetched}/${sources.size}`)
-  log(`Returned: ${returned}, listed: ${counts.fetched}, India: ${counts.india}, developer: ${counts.developers}`)
-  log("After filter: " + counts.afterFilter)
-  log("After dedupe: " + counts.afterDedupe)
-  return { jobs: unique.jobs, counts, failedBoards, errors }
-}
-import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import test from "node:test"
-import { pathToFileURL } from "node:url"
-import { boards } from "../src/boards.ts"
-import { publish, snapshot } from "../src/snapshot.ts"
-import { fixtureRun } from "./fixtures.ts"
-
-test("the curated list covers all sources with unique board keys", () => {
-  assert.equal(new Set(boards.map(b => b.source)).size, 6)
-  assert.equal(new Set(boards.map(b => b.source + "/" + b.slug.toLowerCase())).size, boards.length)
-})
-
-test("all six fixture boards count every stage and produce compact, newest-first listings", async () => {
-  const lines: string[] = []
-  const result = await fixtureRun(line => lines.push(line))
-  assert.deepEqual(result.errors, [])
-  assert.deepEqual(result.counts, {
-    boardsAttempted: 6, boardsFetched: 6, sourcesFetched: 6, returned: 11,
-    fetched: 10, india: 9, developers: 8, afterFilter: 7, afterDedupe: 6,
-  })
-  const data = snapshot(result, "fixture")
-  assert.equal(data.origin, "fixture")
-  assert.ok(Date.parse(data.generatedAt))
-  assert.equal(new Set(data.jobs.map(job => job.id)).size, 6)
-  assert.deepEqual(data.jobs.map(job => job.source),
-    ["smartrecruiters", "lever", "workable", "greenhouse", "ashby", "recruitee"])
-  assert.deepEqual(data.jobs.map(job => job.remote), [true, true, false, false, false, false])
-  assert.equal(data.jobs.at(-1)?.postedAt, undefined)
-  for (const job of data.jobs) {
-    assert.ok(lines.includes(job.source + " fetched: " + (job.source === "greenhouse" ? 5 : 1) + ", failed boards: 0"))
-    assert.ok(job.company && job.location && job.title && Array.isArray(job.skills))
-    assert.equal(new URL(job.applyUrl).protocol, "https:")
-    assert.ok(!("description" in job) && !("alternatives" in job))
-  }
-  assert.deepEqual(data.jobs[3], {
-    id: "greenhouse/fixture/1", source: "greenhouse", externalId: "1", slug: "fixture",
-    company: "Test greenhouse", title: "Frontend Developer", location: "Bengaluru, India",
-    postedAt: "2026-01-02T00:00:00.000Z", remote: false, skills: ["React", "TypeScript"],
-    applyUrl: "https://example.invalid/jobs/1",
-  })
-})
-
-test("failed refreshes preserve the last file and a complete empty result clears it", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "jobsmith-"))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const target = pathToFileURL(join(dir, "jobs.json"))
-  const data = snapshot(await fixtureRun(() => {}), "fixture")
-  assert.equal(await publish(data, target), true)
-  const prior = await readFile(target, "utf8")
-  assert.deepEqual(JSON.parse(prior), JSON.parse(JSON.stringify(data)))
-  data.jobs = []
-  data.counts.afterDedupe = 0
-  data.counts.boardsFetched = 0
-  assert.equal(await publish(data, target), false)
-  assert.equal(await readFile(target, "utf8"), prior)
-  data.counts.boardsFetched = 6
-  assert.equal(await publish(data, target), true)
-  assert.deepEqual(JSON.parse(await readFile(target, "utf8")).jobs, [])
-})
+    },
+    "apps/web": {
+      "name": "@jobsmith/web",
+      "dependencies": {
+        "@jobsmith/core": "*",
+        "next": "16.3.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+      },
+      "devDependencies": {
+        "@tailwindcss/postcss": "4.3.3",
+        "@types/node": "24.13.2",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "postcss": "8.5.34",
+        "tailwindcss": "4.3.3",
+        "typescript": "5.9.3"
+      }
+    },
+    "apps/worker": {
+      "name": "@jobsmith/worker",
+      "dependencies": {
+        "@jobsmith/core": "*",
+        "@jobsmith/sources": "*"
+      }
+    },
+    "node_modules/@alloc/quick-lru": {
+      "version": "5.2.0",
+      "resolved": "https://registry.npmjs.org/@alloc/quick-lru/-/quick-lru-5.2.0.tgz",
+      "integrity": "sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==",
+      "dev": true,
+      "license": "MIT",
+      "engines": {
+        "node": ">=10"
+      },
+      "funding": {
+        "url": "https://github.com/sponsors/sindresorhus"
+      }
+    },
+    "node_modules/@emnapi/runtime": {
+      "version": "1.11.3",
+      "resolved": "https://registry.npmjs.org/@emnapi/runtime/-/runtime-1.11.3.tgz",
+      "integrity": "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==",
+      "license": "MIT",
+      "optional": true,
+      "dependencies": {
+        "tslib": "^2.4.0"
+      }
+    },
+    "node_modules/@img/colour": {
+      "version": "1.1.0",
+      "resolved": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
+      "integrity": "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==",
+      "license": "MIT",
+      "optional": true,
+      "engines": {
+        "node": ">=18"
+      }
+lrwxr-xr-x  1 mj  staff  56 Dec 21 11:09 node_modules/playwright -> /Users/mj/Library/Caches/ms-playwright-go/1.57.0/package
 "use client"
 
 import { useEffect, useState } from "react"
@@ -4968,106 +2166,676 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
             <option value="">All roles</option>
             {Object.keys(roles).map(role => <option key={role}>{role}</option>)}
           </select>
-
-exec
-/bin/bash -lc 'tail -10 bridge/RESULT.md | cut -c1-160; wc -l bridge/RESULT.md; git status --short apps/agent; cat apps/web/data/jobs.json | head -32; cat apps/worker/README.md' in /Users/mj/Desktop/jobsmith
- succeeded in 0ms:
-          <input className="field" type="search" value={filters.query} placeholder="Role, company, skill or source"
-            onChange={event => filter({ query: event.target.value })}/>
         </label>
-        <label>Role type
-          <select className="field" value={filters.role}
-            onChange={event => filter({ role: event.target.value as Filters["role"] })}>
-            <option value="">All roles</option>
-            {Object.keys(roles).map(role => <option key={role}>{role}</option>)}
-          </select>
+        <label>City
+          <input className="field" type="search" value={filters.city} placeholder="Any city"
+            onChange={event => filter({ city: event.target.value })}/>
+        </label>
+        <label className="flex items-center gap-2 py-2 lg:mt-6 lg:pl-3">
+          <input className="size-4 accent-white" type="checkbox" checked={filters.remote}
+            onChange={event => filter({ remote: event.target.checked })}/> Remote only
+        </label>
+      </div>
+      <div className="mt-7 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <aside className="grid gap-4 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1">
+          <section className="panel p-5">
+            <label className="font-medium">Your skills
+              <input className="field text-sm" value={input} placeholder="React, Java, SQL"
+                onChange={event => setInput(event.target.value)}/>
+            </label>
+            <p className="mt-2 text-sm text-neutral-400">Separate skills with commas to see your match for each job.</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {suggestions.map(skill => {
+                const selected = skills.includes(skill.toLowerCase())
+                return (
+                  <button key={skill} aria-pressed={selected} className="secondary px-2 py-1 text-xs"
+                    onClick={() => {
+                      const current = input.split(/[,;\n]/).map(value => value.trim()).filter(Boolean)
+                      setInput((selected ? current.filter(value => value.toLowerCase() !== skill.toLowerCase())
+                        : [...current, skill]).join(", "))
+                    }}>{skill}</button>
+                )
+              })}
+            </div>
+          </section>
+          <section className="panel p-5">
+            <h2 className="font-medium">Tracker</h2>
+            <div className="my-3 flex gap-2">
+              {statuses.map(status => (
+                <button className="secondary flex-1 flex-col gap-1 px-1 text-xs" key={status}
+                  aria-pressed={filters.status === status}
+                  onClick={() => filter({ status: filters.status === status ? "" : status })}>
+                  <span className="text-xl">{jobs.filter(job => tracker[job.id] === status).length}</span>{status}
+                </button>
+              ))}
+            </div>
+            <p className="text-sm text-neutral-400">
+              {storageError ? "Storage unavailable. Changes last until you reload." : "Saved in this browser for listed jobs."}
+              {" "}Marking a job as applied never submits a form.
+            </p>
+          </section>
+        </aside>
+        <section className="grid gap-4" aria-label="Job listings">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p aria-live="polite">Showing {visible.length} of {jobs.length} jobs <span className="text-neutral-400">· Newest first</span></p>
+            <button className="text-neutral-300 underline underline-offset-4" onClick={() => setFilters(defaults)}>Clear filters</button>
+          </div>
+          {!visible.length && (
+            <p className="panel p-6 leading-7 text-neutral-300" role="status">
+              {!available ? "We couldn’t load verified listings from company boards. Please check back after the next refresh."
+                : !jobs.length ? "No India developer openings met the junior criteria in the latest refresh."
+                : "No jobs match these filters. Try a different city or clear the filters."}
+            </p>
+          )}
+          {visible.map(job => {
+            const result = explain(job, skills)
+            return (
+              <article key={job.id} className="panel p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-400">
+                  <span className="font-medium text-white">{job.company}</span>
+                  <span>{sourceNames[job.source]} · {job.postedAt ? dateLabel(job.postedAt) : "Date unavailable"}</span>
+                </div>
+                <h2 className="mt-3 text-xl font-semibold tracking-tight">{job.title}</h2>
+                <p className="mt-1 text-sm text-neutral-400">
+                  {job.location}
+                  {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
+                </p>
+                <div className="my-5 text-sm leading-6">
+                  {result ? (
+                    <>
+                      <p className="mb-1 font-semibold text-emerald-300">{result.score}% skill match</p>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-4">
+                        <dt className="text-neutral-400">Matched</dt><dd>{result.matchedSkills.join(", ") || "None"}</dd>
+                        <dt className="text-neutral-400">Missing</dt><dd>{result.missingSkills.join(", ") || "None"}</dd>
+                      </dl>
+                    </>
+                  ) : job.skills.length ? <p>{job.skills.join(" · ")}</p>
+                    : <p className="text-neutral-400">No skills detected. Check the company posting for requirements.</p>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-neutral-800 pt-4">
+                  {statuses.map(status => (
+                    <button key={status} className="secondary px-3 py-2"
+                      aria-pressed={tracker[job.id] === status} onClick={() => mark(job.id, status)}>
 
-    4971 bridge/RESULT.md
-{
-  "origin": "fixture",
-  "generatedAt": "2026-12-22T09:39:54.747Z",
-  "counts": {
-    "boardsAttempted": 6,
-    "boardsFetched": 6,
-    "sourcesFetched": 6,
-    "returned": 11,
-    "fetched": 10,
-    "india": 9,
-    "developers": 8,
-    "afterFilter": 7,
-    "afterDedupe": 6
-  },
-  "failedBoards": [],
-  "jobs": [
-    {
-      "id": "smartrecruiters/fixture/1",
-      "company": "Test smartrecruiters",
-      "title": "Android Developer Intern",
-      "location": "India",
-      "remote": true,
-      "source": "smartrecruiters",
-      "slug": "fixture",
-      "externalId": "1",
-      "applyUrl": "https://example.invalid/smartrecruiters",
-      "skills": [
-        "Kotlin"
-      ],
-      "postedAt": "2026-01-05T00:00:00.000Z"
-    },
-    {
+web search: https://headcountlabs.com/docs/pagination-and-cursors/
+web search: https://headcountlabs.com/docs/job-filters/
+web search: https://headcountlabs.com/docs/getting-started/
+web search: 
+web search: 
+codex
+`HEADCOUNT_API_KEY` is absent, so I’ll skip the live Headcount test. The API reports usage across all keys on the account. I’ll check that total before fetching jobs and limit each page to the remaining budget. I’ll also keep Headcount listings out of auto-apply.
+exec
+/bin/bash -lc 'cat README.md | head -106; cat apps/web/app/snapshot.ts; cat apps/web/next.config.*; cat packages/core/README.md; ls -d /private/tmp/*npm* 2>/dev/null | head; npm config get cache; cat .github/workflows/ci.yml; git status --short' in /Users/mj/Desktop/jobsmith
+ succeeded in 1868ms:
+# Jobsmith
+
+[Jobsmith](https://jobsmith-roan.vercel.app) · [Browse developer jobs](https://jobsmith-roan.vercel.app/jobs)
+
+Jobsmith helps freshers and junior developers in India find jobs that match
+their resume. Each match shows which skills overlap and which are missing.
+
+Search by company, title or skill and filter by role, city and remote work.
+Enter comma-separated skills or pick them from the listings. Save, Skip and
+Applied are personal notes stored in this browser. Select the same action
+again to undo it. Only the official posting link takes you to an application.
+
+## Plans
+
+| Plan | How it works |
+| --- | --- |
+| Free | Review explained matches and apply yourself on the company board. |
+| Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
+| Advance (planned) | Adds a resume tailored to each job. |
+
+The Basic agent runs separately from the dashboard. It pauses for an unknown
+question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
+passwords.
+
+## Run locally
+
+Use Node.js 24 or newer. Run these commands from the repository root.
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run worker
+npm run dev
+```
+
+Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
+Run `npm run worker` whenever you want to refresh [the snapshot](apps/web/data/jobs.json)
+from [the curated boards](apps/worker/src/boards.ts). The worker needs network
+access. It prints filter counts and exits 1 if any board fails. A partial run
+can still publish listings. See [refresh behavior](apps/worker/README.md).
+
+The website reads the snapshot at build time. Run `npm run build` again after
+a refresh for a new production build. Vercel builds attempt a refresh
+automatically. If only the offline fixture file is present, the website
+reports that listings are unavailable and hides test jobs and counts.
+
+The last local run skipped 11 browser tests because Chromium was unavailable.
+[Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
+system dependencies before running the tests and building the web app.
+
+## Architecture
+
+| Workspace | Responsibility |
+| --- | --- |
+| `apps/web` | Next.js, TypeScript and Tailwind landing page and searchable job board |
+| `apps/worker` | Fetch, filter, deduplicate and match jobs |
+| `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
+| `packages/core` | Shared job and profile types, skill matching and plan checks |
+| `packages/sources` | Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee |
+| `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
+| `packages/answers` | AnswerProvider resolves profile fields and saved answers |
+
+The provider interfaces let Advance add tailoring without changing the
+apply engine. The `bridge/` scripts run development tasks on the laptop.
+
+## Job-source research
+
+On 19 December 2026, the developer tested 6,198 company board identifiers.
+Of 5,455 live boards, **646 had jobs in India**. The cleaned boards yielded
+11,980 India jobs, including **437 non-senior developer roles**. Only 21
+had junior or intern in the title, so a title-only search for those words
+would miss many potential matches.
+
+A separate Headcount Labs sample contained **55 clean India junior developer
+jobs** with direct company or ATS links and **0 login walls**. Headcount
+was part of the research. The current worker uses the six connectors above.
+
+See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
+and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
+import type { JobsSnapshot } from "@jobsmith/core"
+import data from "../data/jobs.json"
+import { publicSnapshot } from "./jobs/data"
+
+// Import on the server so fixtures never enter the browser's job list.
+export const snapshot = publicSnapshot(data as JobsSnapshot)
+import type { NextConfig } from "next"
+
+export default {
+  transpilePackages: ["@jobsmith/core"],
+  devIndicators: false,
+} satisfies NextConfig
+# Jobsmith core
+
+Shared TypeScript profile types, PlanGate, application tracker and safety
+rules belong here. Enforce entitlements, prevent duplicate submissions and
+distinguish confirmed applications from attempts that need review.
+/private/tmp/jobsmith-npm.SVmKJ85T
+/Users/mj/.npm
+name: CI
+
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.11.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Install Chromium headless shell for the offline agent tests
+        run: npx --no playwright install --with-deps --only-shell chromium
+      - run: npm test
+      - run: npm run build
+ M bridge/RESULT.md
+
+2026-12-22T14:01:33.836385Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+web search: 
+web search: 
+web search: 
+web search: 
+web search: https://headcountlabs.com/docs/query-language/
+web search: https://headcountlabs.com/terms/
+web search: https://headcountlabs.com/docs/fields/
+exec
+/bin/bash -lc "cat apps/worker/README.md; head -95 apps/web/app/page.tsx; cat apps/web/test/jobs.test.ts | head -55; ls -al /private/tmp/jobsmith-npm.SVmKJ85T | head; node -p \"require.resolve('npm',{paths:['/usr/local/lib/node_modules']})\"" in /Users/mj/Desktop/jobsmith
+ exited 1 in 232ms:
 # Jobsmith worker
 
 From the repository root, use Node.js 24 or newer and run `npm ci`, then
-`npm run worker`. The sample reads public listings from Razorpay, Meesho,
-AiPrise, SAP Fioneer, Freshworks and TransPerfect. It needs network access
-and sends no credentials. Run
-`npm run typecheck` and `npm test` for offline verification after install.
+`npm run worker`. The worker reads the public APIs in [boards.ts](src/boards.ts)
+without credentials. The file starts with 11 companies across six sources.
+The 646-board figure is the historical research total. Add verified India
+boards with their source, slug and company name. Each source and slug pair
+must be unique. Run `npm run typecheck` and `npm test` for offline checks.
 
 `runPipeline(boards)` accepts a list of source, slug and company records.
 It reports each board's raw and listed totals, fetched jobs and failed
-boards per source, then counts listed jobs
-fetched, jobs after filtering and jobs after deduplication. A failed board
+boards per source, then totals for public, India, developer, non-senior
+and deduplicated listings. A failed board
 produces an error. The CLI finishes the other boards and exits 1 if any
 failed. Ashby direct-link-only postings stay out of public results.
 
 The filter looks for India in the location or country fields, including
 common Indian cities. Remote alone is insufficient. It accepts junior and
 unlevelled developer titles and excludes senior titles, level III or higher
-and titles with a minimum of three or more years. It does not infer years
-from descriptions. Company, title and location are compared ignoring case
+and explicit experience minimums of three or more years in titles or
+available descriptions. Company, title and location are compared ignoring case
 and repeated whitespace. Each group keeps its other postings in
-`alternatives` for review before any application decision.
+`alternatives` in memory. The website shows the newest representative.
+
+The worker replaces `apps/web/data/jobs.json` atomically. Jobs with no
+posting date come last. Board and source counts include successful reads,
+even when a board has no matches. A partial refresh with jobs identifies
+failed boards. A total failure or partial run without matches preserves the
+previous file. A complete run without matches publishes an empty list.
+The Vercel prebuild logs board failures and continues with the available file.
+
+For offline testing only, `node apps/worker/test/fixtures.ts` overwrites
+the snapshot with synthetic responses marked `fixture`. Public pages
+exclude them. Run `npm run worker` with network access for real listings.
 
 Connectors recognize a limited set of skills in titles and descriptions.
 Call `match(profile, job)` from `@jobsmith/core` for matched and missing
 skills. The score is the rounded percentage of distinct job skills covered
 by the profile, or zero when the job has no recognized skills.
+import Link from "next/link"
+import { Stack } from "./stack"
+import { snapshot } from "./snapshot"
+import { dateLabel } from "./jobs/data"
+
+const plans = [
+  ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
+  ["Basic", "The agent uses your uploaded resume to fill out official forms and tracks each application with proof."],
+  ["Advance", "Get a tailored version of your resume for each role, along with everything in Basic."],
+]
+
+export default function Home() {
+  return (
+    <main className="wrap">
+      <section className="grid items-center gap-4 py-10 sm:py-14 lg:grid-cols-[1.15fr_1fr]">
+        <div>
+          <p className="label mb-6 flex items-center gap-3"><span className="h-px w-7 bg-neutral-500"/>For junior developers in India</p>
+          <h1 className="text-[clamp(2.5rem,5.5vw,4.65rem)] leading-[1.04] font-semibold tracking-[-0.065em]">
+            Developer jobs,<br/>matched to you.
+          </h1>
+          <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
+            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-5">
+            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
+              Browse jobs
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
+            </Link>
+            <span className="text-sm text-neutral-400">No login required</span>
+          </div>
+        </div>
+        {snapshot?.jobs.length ? (
+          <section className="panel px-6 py-5">
+            <h2 className="label mb-4">Latest openings</h2>
+            {snapshot.jobs.slice(0, 3).map(job => (
+              <a key={job.id} className="group block border-t border-neutral-800 py-4"
+                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
+                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
+                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
+              </a>
+            ))}
+            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
+          </section>
+        ) : <Stack/>}
+      </section>
+      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
+        {snapshot ? (
+          <>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
+                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
+                <p key={label} className="flex items-center gap-4">
+                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
+                </p>
+              ))}
+            </div>
+            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
+          </>
+        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
+      </section>
+      <section id="plans" className="py-16">
+        <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
+        <div className="mt-7 grid gap-4 md:grid-cols-3">
+          {plans.map(([name, detail]) => (
+            <article key={name} className="panel p-6">
+              <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight">{name}
+                {name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs font-normal tracking-normal text-neutral-300">{name === "Basic" ? "Paid" : "Coming Soon"}</span>}
+              </h3>
+              <p className="mt-4 leading-6 text-neutral-400">{detail}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section id="how" className="border-t border-neutral-800 py-14">
+        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
+        <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
+          Enter the skills on your resume, check the match breakdown and choose where to apply.
+          Applications go only to official company boards. Jobsmith never asks for portal passwords.
+          If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
+        </p>
+      </section>
+    </main>
+  )
+}
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { JobsSnapshot, Listing } from "@jobsmith/core"
+import { defaults, explain, findJobs, parseSkills, publicSnapshot, readTracker, track } from "../app/jobs/data.ts"
+import data from "../data/jobs.json" with { type: "json" }
+
+const first: Listing = {
+  id: "greenhouse/example/1", company: "Test A", title: "Front-end Developer", source: "greenhouse",
+  externalId: "1", slug: "example", location: "Bengaluru / Pune", skills: ["React", "C++", "SQL"],
+  remote: false, applyUrl: "https://example.invalid/1", postedAt: "2026-01-02T00:00:00.000Z",
+}
+const second = {
+  ...first, company: "Test B", title: "Backend Developer Intern", id: "lever/example/1", source: "lever",
+  skills: ["Java", "Spring Boot"], location: "Remote, Gurgaon", remote: true, postedAt: "2026-01-04T00:00:00.000Z",
+} satisfies Listing
+const third = { ...first, id: "third", title: "Software Engineer", skills: [], postedAt: undefined }
+const jobs = [first, third, second]
+
+test("the web snapshot has consistent counts, safe links, unique IDs and explicit provenance", () => {
+  const snapshot = data as JobsSnapshot
+  assert.ok(["live", "fixture"].includes(snapshot.origin))
+  assert.ok(Date.parse(snapshot.generatedAt))
+  assert.equal(snapshot.jobs.length, snapshot.counts.afterDedupe)
+  assert.equal(snapshot.failedBoards.length + snapshot.counts.boardsFetched, snapshot.counts.boardsAttempted)
+  assert.equal(new Set(snapshot.jobs.map(job => job.id)).size, snapshot.jobs.length)
+  for (const job of snapshot.jobs) {
+    assert.ok(job.company && job.title && job.location && job.source && job.id)
+    assert.equal(typeof job.remote, "boolean")
+    assert.ok(job.skills.every(skill => typeof skill === "string"))
+    assert.equal(new URL(job.applyUrl).protocol, "https:")
+    if (job.postedAt) assert.equal(new Date(job.postedAt).toISOString(), job.postedAt)
+  }
+  assert.equal(publicSnapshot({ ...snapshot, origin: "fixture" }), null)
+  assert.deepEqual(publicSnapshot({ ...snapshot, origin: "live", jobs: [] })?.jobs, [])
+})
+
+test("newest first, undated last, with case-insensitive search over multiple fields", () => {
+  assert.deepEqual(findJobs(jobs, defaults, {}), [second, first, third])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: " TEST c++   greenHOUSE " }, {}), [first])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: "spring intern" }, {}), [second])
+  assert.deepEqual(findJobs(jobs, { ...defaults, query: "React Java" }, {}), [])
+  assert.deepEqual(findJobs([], defaults, {}), [])
+})
+
+test("city aliases, role, remote and tracker filters combine without hiding other jobs by default", () => {
+  const tracker = track({}, second.id, "Saved")
+  assert.deepEqual(findJobs(jobs, { ...defaults, role: "Frontend", city: "Bangalore" }, tracker), [first])
+  assert.deepEqual(findJobs(jobs, { ...defaults, city: "Pune", remote: true }, tracker), [])
+  assert.deepEqual(findJobs(jobs, { ...defaults, city: "gurugram", role: "Internship", remote: true, status: "Saved" }, tracker), [second])
+  assert.deepEqual(findJobs(jobs, { ...defaults, role: "Backend", status: "Applied" }, tracker), [])
+  assert.equal(findJobs(jobs, defaults, tracker).length, 3)
+})
+
+test("typed skills explain coverage without assigning a score to unknown requirements", () => {
+  const skills = parseSkills(" REACT, c++, react, , Spring Boot")
+total 0
+drwx------   6 mj    wheel   192 Dec 20 16:15 .
+drwxrwxrwt  36 root  wheel  1152 Dec 22 15:11 ..
+drwxr-xr-x   5 mj    wheel   160 Dec 20 16:15 _cacache
+drwxr-xr-x   8 mj    wheel   256 Dec 21 18:58 _logs
+-rw-r--r--   1 mj    wheel     0 Dec 20 16:15 _update-notifier-last-checked
+drwxr-xr-x   8 mj    wheel   256 Dec 20 16:15 node_modules
+node:internal/modules/cjs/loader:1423
+  throw err;
+  ^
+
+Error: Cannot find module 'npm'
+Require stack:
+- /Users/mj/Desktop/jobsmith/[eval]
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1420:15)
+    at require.resolve (node:internal/modules/helpers:163:19)
+    at [eval]:1:9
+    at runScriptInThisContext (node:internal/vm:219:10)
+    at node:internal/process/execution:451:12
+    at [eval]-wrapper:6:24
+    at runScriptInContext (node:internal/process/execution:449:60)
+    at evalFunction (node:internal/process/execution:283:30)
+    at evalTypeScript (node:internal/process/execution:295:3)
+    at node:internal/main/eval_string:71:3 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [ '/Users/mj/Desktop/jobsmith/[eval]' ]
+}
+
+Node.js v24.11.0
+
+web search: https://github.com/porsager/postgres
+exec
+/bin/bash -lc "which npm; npm root -g; npm cache ls postgres; cat apps/web/scripts/*; ls -l apps/web; head -40 apps/web/next.config.ts; rg 'cli.ts|--prebuild'" in /Users/mj/Desktop/jobsmith
+ succeeded in 3408ms:
+/Users/mj/.nvm/versions/node/v24.11.0/bin/npm
+/Users/mj/.nvm/versions/node/v24.11.0/lib/node_modules
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres
+make-fetch-happen:request-cache:https://registry.npmjs.org/postgres/-/postgres-3.4.7.tgz
+cat: apps/web/scripts/*: No such file or directory
+total 40
+-rw-r--r--  1 mj  staff  235 Dec 20 16:07 README.md
+drwxr-xr-x  9 mj  staff  288 Dec 22 15:06 app
+drwxr-xr-x  3 mj  staff   96 Dec 22 18:03 data
+-rw-r--r--  1 mj  staff  288 Dec 20 16:57 next-env.d.ts
+-rw-r--r--  1 mj  staff  145 Dec 20 16:57 next.config.ts
+-rw-r--r--  1 mj  staff  463 Dec 22 18:03 package.json
+drwxr-xr-x  3 mj  staff   96 Dec 22 15:07 test
+-rw-r--r--  1 mj  staff  528 Dec 20 16:57 tsconfig.json
+import type { NextConfig } from "next"
+
+export default {
+  transpilePackages: ["@jobsmith/core"],
+  devIndicators: false,
+} satisfies NextConfig
+EVIDENCE.md:  `worker` script already ran `node apps/worker/src/cli.ts`. Documented
+apps/worker/src/cli.ts:const prebuild = process.argv.includes("--prebuild")
+package.json:    "worker": "node apps/worker/src/cli.ts",
+bridge/RESULT.md:  `worker` script already ran `node apps/worker/src/cli.ts`. Documented
+bridge/RESULT.md:    "worker": "node apps/worker/src/cli.ts",
+bridge/RESULT.md:apps/worker/src/cli.ts
+bridge/RESULT.md:const prebuild = process.argv.includes("--prebuild")
+bridge/RESULT.md:/bin/bash -lc "which npm; npm root -g; npm cache ls postgres; cat apps/web/scripts/*; ls -l apps/web; head -40 apps/web/next.config.ts; rg 'cli.ts|--prebuild'" in /Users/mj/Desktop/jobsmith
+
+web search: 
+web search: https://headcountlabs.com/license/
+exec
+/bin/bash -lc 'set -e
+work=$(mktemp -d /private/tmp/jobsmith-postgres.XXXXXXXX)
+echo "$work"
+node --input-type=commonjs - "$work" <<'"'NODE'
+const cache=require(process.execPath.replace('/bin/node','/lib/node_modules/npm/node_modules/cacache'))
+async function copy() {
+for(const url of ['postgres','postgres/-/postgres-3.4.7.tgz']) {
+ const key='make-fetch-happen:request-cache:https://registry.npmjs.org/'+url
+ const {data,metadata}=await cache.get(process.env.HOME+'/.npm/_cacache',key)
+ await cache.put(process.argv[2]+'/_cacache',key,data,{metadata})
+}}
+copy()
+NODE
+npm install --prefix \""'$work" --cache "$work" --offline --no-audit --no-fund --ignore-scripts postgres@3.4.7
+cat "$work/package-lock.json"' in /Users/mj/Desktop/jobsmith
+ succeeded in 1678ms:
+/private/tmp/jobsmith-postgres.fR23Fdsj
+
+added 1 package in 1s
+{
+  "name": "jobsmith-postgres.fR23Fdsj",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "postgres": "^3.4.7"
+      }
+    },
+    "node_modules/postgres": {
+      "version": "3.4.7",
+      "resolved": "https://registry.npmjs.org/postgres/-/postgres-3.4.7.tgz",
+      "integrity": "sha512-Jtc2612XINuBjIl/QTWsV5UvE8UHuNblcO3vVADSrKsrc6RqGX6lOW1cEo3CM2v0XG4Nat8nI+YM7/f26VxXLw==",
+      "license": "Unlicense",
+      "engines": {
+        "node": ">=12"
+      },
+      "funding": {
+        "type": "individual",
+        "url": "https://github.com/sponsors/porsager"
+      }
+    }
+  }
+}
 
 exec
-/bin/bash -lc "NODE_PATH=/private/tmp/jobsmith-agent.RlsgikjN/extra:/private/tmp/jobsmith.LJAHVV/node_modules node /private/tmp/jobsmith-task9-smoke.ts; git diff --check -- . ':(exclude)bridge'" in /Users/mj/Desktop/jobsmith
- succeeded in 3636ms:
-DOM fixture smoke passed: links, skills, localStorage remount, tracker, search, remote, empty, reset
+/bin/bash -lc "rg -n '\\bSource\\b|Job\\[\"source\"\\]' packages apps --glob '*.ts'; cat /private/tmp/jobsmith-postgres.fR23Fdsj/node_modules/postgres/types/index.d.ts | grep -E 'unsafe|end\\(' | head; cat apps/worker/src/cli.ts; cat packages/core/package.json" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+apps/worker/src/pipeline.ts:1:import type { CompanySlug, Job, JobsSnapshot, Source, SourceConnector } from "@jobsmith/core"
+apps/worker/src/pipeline.ts:8:  connectors: Record<Source, SourceConnector> = {
+apps/worker/src/pipeline.ts:17:  const sources = new Map<Source, { fetched: number, failed: number }>()
+apps/worker/src/pipeline.ts:18:  const successful = new Set<Source>()
+apps/agent/src/index.ts:30:  const hosts: Record<Job["source"], string[]> = {
+packages/sources/src/connector.ts:1:import type { CompanySlug, FetchResult, Job, Source, SourceConnector } from "@jobsmith/core"
+packages/sources/src/connector.ts:8:  source: Source
+apps/worker/test/fixtures.ts:1:import type { CompanySlug, Source, SourceConnector } from "@jobsmith/core"
+apps/worker/test/fixtures.ts:6:const responses: Record<Source, SourceConnector> = {
+packages/core/src/index.ts:1:export type Source = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
+packages/core/src/index.ts:4:  source: Source
+packages/core/src/index.ts:55:  readonly source: Source
+    unsafe<T extends any[] = (Row & Iterable<Row>)[]>(query: string, parameters?: (ParameterOrJSON<TTypes[keyof TTypes]>)[] | undefined, queryOptions?: UnsafeQueryOptions | undefined): PendingQuery<T>;
+    end(options?: { timeout?: number | undefined } | undefined): Promise<void>;
+import { runPipeline } from "./pipeline.ts"
+import { publish, snapshot } from "./snapshot.ts"
+
+// Local builds and CI read the checked-in file without contacting any boards.
+const prebuild = process.argv.includes("--prebuild")
+if (!prebuild || process.env.VERCEL === "1") {
+  const result = await runPipeline()
+  const written = await publish(snapshot(result, "live"))
+  console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
+  if (result.errors.length && !prebuild) process.exitCode = 1
+}
+{
+  "name": "@jobsmith/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tracker": "./src/tracker.ts"
+  }
+}
 
 codex
-The generated pages contain no fixture companies or links, and `/demo` redirects to `/jobs` with HTTP 308. I also added coverage for Workable’s alternate location fields and experience ranges. The full suite now reports 40 passed, 0 failed, and 11 skipped because Chromium is missing.
- succeeded in 50821ms:
-greenhouse/fixture returned 5, listed 5
-lever/fixture returned 1, listed 1
-ashby/fixture returned 2, listed 1
-workable/fixture returned 1, listed 1
-smartrecruiters/fixture returned 1, listed 1
-recruitee/fixture returned 1, listed 1
-greenhouse fetched: 5, failed boards: 0
-lever fetched: 1, failed boards: 0
-ashby fetched: 1, failed boards: 0
-workable fetched: 1, failed boards: 0
-smartrecruiters fetched: 1, failed boards: 0
-recruitee fetched: 1, failed boards: 0
-Boards fetched: 6/6, sources: 6/6
-Returned: 11, listed: 10, India: 9, developer: 8
-After filter: 7
-After dedupe: 6
-Wrote fixture data only. Run npm run worker for real jobs.
+Headcount supports a first-seen timestamp, and its pagination cursors require a fixed page size. I’ll save progress between runs, stop before a page would exceed the cap, and retain recent Headcount matches so an empty incremental refresh won’t remove them. The storage adapters will share the same queries so local tests exercise the SQL used for Postgres.
+exec
+/bin/bash -lc 'set -eo pipefail
+work=/private/tmp/jobsmith-postgres.fR23Fdsj
+cp -R "$work/node_modules/postgres" node_modules/
+npm install --save-exact --package-lock-only --ignore-scripts --offline --cache "$work" --no-fund --no-audit -w @jobsmith/core postgres@3.4.7
+git diff --stat -- package-lock.json packages/core/package.json
+cat packages/core/package.json
+npm run typecheck && npm test | tail -12' in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc 'git diff -- package-lock.json; cat apps/web/tsconfig.json' in /Users/mj/Desktop/jobsmith
+ succeeded in 15ms:
+diff --git a/package-lock.json b/package-lock.json
+index 258d42c..bbf059f 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1083,6 +1083,7 @@
+       "integrity": "sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "csstype": "^3.2.2"
+       }
+@@ -1644,11 +1645,25 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/postgres": {
++      "version": "3.4.7",
++      "resolved": "https://registry.npmjs.org/postgres/-/postgres-3.4.7.tgz",
++      "integrity": "sha512-Jtc2612XINuBjIl/QTWsV5UvE8UHuNblcO3vVADSrKsrc6RqGX6lOW1cEo3CM2v0XG4Nat8nI+YM7/f26VxXLw==",
++      "license": "Unlicense",
++      "engines": {
++        "node": ">=12"
++      },
++      "funding": {
++        "type": "individual",
++        "url": "https://github.com/sponsors/porsager"
++      }
++    },
+     "node_modules/react": {
+       "version": "19.3.1",
+       "resolved": "https://registry.npmjs.org/react/-/react-19.3.1.tgz",
+       "integrity": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==",
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=0.10.0"
+       }
+@@ -1658,6 +1673,7 @@
+       "resolved": "https://registry.npmjs.org/react-dom/-/react-dom-19.3.1.tgz",
+       "integrity": "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==",
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "scheduler": "^0.28.0"
+       },
+@@ -1821,7 +1837,10 @@
+       }
+     },
+     "packages/core": {
+-      "name": "@jobsmith/core"
++      "name": "@jobsmith/core",
++      "dependencies": {
++        "postgres": "3.4.7"
++      }
+     },
+     "packages/resume": {
+       "name": "@jobsmith/resume",
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["node", "react", "react-dom"],
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "plugins": [{ "name": "next" }]
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}
+
+ succeeded in 29895ms:
+
+up to date in 2s
+ package-lock.json          | 21 ++++++++++++++++++++-
+ packages/core/package.json |  3 +++
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+{
+  "name": "@jobsmith/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tracker": "./src/tracker.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.7"
+  }
+}
 
 > typecheck
 > tsc --noEmit && npm run typecheck -w @jobsmith/web
@@ -5076,14 +2844,10 @@ Wrote fixture data only. Run npm run worker for real jobs.
 > typecheck
 > tsc --noEmit
 
-typecheck 0
-tests 0
-✔ Recruitee retains secondary locations, requirements and the form link (9.601604ms)
-✔ a valid empty board is a successful fetch (2.323539ms)
-✔ a nested transport error identifies the failed lookup (1.336404ms)
-✔ all connectors surface HTTP errors and Retry-After (4.036263ms)
-✔ invalid boards fail before fetching and malformed postings keep their row number (2.117998ms)
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (5.153956ms)
+✔ a nested transport error identifies the failed lookup (0.5283ms)
+✔ all connectors surface HTTP errors and Retry-After (2.040297ms)
+✔ invalid boards fail before fetching and malformed postings keep their row number (1.879202ms)
+✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (15.035023ms)
 ℹ tests 51
 ℹ suites 0
 ℹ pass 40
@@ -5091,32 +2855,2498 @@ tests 0
 ℹ cancelled 0
 ℹ skipped 11
 ℹ todo 0
-ℹ duration_ms 2741.086254
+ℹ duration_ms 3732.266826
+
+exec
+/bin/bash -lc "set -o pipefail
+mkdir -p packages/core/migrations
+cat > .env.example <<'EOF'
+HEADCOUNT_API_KEY=
+HEADCOUNT_MONTHLY_CAP=
+DATABASE_URL=
+EOF
+printf '\\n.jobsmith/\\n' >> .gitignore
+node --input-type=commonjs <<'NODE'
+const fs=require('fs'), p='packages/core/package.json', c=require('./'+p)
+c.exports['./storage']='./src/storage.ts'
+fs.writeFileSync(p,JSON.stringify(c,null,2)+'\\n')
+const l=JSON.parse(fs.readFileSync('package-lock.json'))
+for(const name of ['@types/react','react','react-dom'])delete l.packages['node_modules/'+name].peer
+fs.writeFileSync('package-lock.json',JSON.stringify(l,null,2)+'\\n')
+NODE
+cat > packages/core/migrations/001_initial.sql <<'SQL'
+-- Apply manually on Postgres. The local SQLite adapter uses the same schema.
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  data TEXT NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY NOT NULL,
+  auth_subject TEXT NOT NULL UNIQUE,
+  plan TEXT NOT NULL CHECK (plan IN ('free', 'basic', 'advance')),
+  active BOOLEAN NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id),
+  data TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (user_id, job_id)
+);
+
+CREATE TABLE IF NOT EXISTS tracker (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  application_id TEXT NOT NULL REFERENCES applications(id),
+  state TEXT NOT NULL CHECK (state IN ('submitted', 'unconfirmed', 'failed', 'paused')),
+  outcome TEXT NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS tracker_history ON tracker(application_id, recorded_at);
+SQL
+cat > packages/core/src/storage.ts <<'TS'
+import { readFileSync } from \"node:fs\"
+import { DatabaseSync } from \"node:sqlite\"
+import postgres from \"postgres\"
+import type { Job, PlanGate, Profile } from \"./index.ts\"
+import type { ApplicationKey, Outcome } from \"./tracker.ts\"
+
+export type StoredJob = Job & { id: string; alternatives: readonly Job[] }
+export type User = { id: string; authSubject: string } & NonNullable<Parameters<PlanGate>[0]>
+export type StoredProfile = Profile & { resumeRef?: string }
+export type StoredApplication = ApplicationKey & { id: string }
+export type TrackerEntry = { runId: string; outcome: Outcome }
+
+export interface Storage {
+  saveJob(job: StoredJob, lastSeenAt: string): Promise<void>
+  getJob(id: string): Promise<StoredJob | null>
+  saveUser(user: User): Promise<void>
+  getUser(id: string): Promise<User | null>
+  saveProfile(profile: StoredProfile): Promise<void>
+  getProfile(userId: string): Promise<StoredProfile | null>
+  createApplication(application: StoredApplication): Promise<void>
+  getApplication(key: ApplicationKey): Promise<StoredApplication | null>
+  appendTracker(applicationId: string, entry: TrackerEntry): Promise<void>
+  history(applicationId: string): Promise<TrackerEntry[]>
+  close(): Promise<void>
+}
+
+type Query = (statement: string, values: string[]) => Promise<readonly Record<string, unknown>[]>
+
+// Statements are fixed here. All caller values, including serialized objects, are bound separately.
+function repository(query: Query, close: Storage[\"close\"]): Storage {
+  return {
+    async saveJob(job, lastSeenAt) {
+      await query("'`INSERT INTO jobs (id, data, last_seen_at) VALUES ($1, $2, $3)
+        ON CONFLICT (id) DO UPDATE SET data = excluded.data, last_seen_at = excluded.last_seen_at`,
+        [job.id, JSON.stringify(job), lastSeenAt])
+    },
+    async getJob(id) {
+      const [row] = await query("SELECT data FROM jobs WHERE id = $1", [id])
+      return row ? JSON.parse(String(row.data)) : null
+    },
+    async saveUser(user) {
+      await query(`INSERT INTO users (id, auth_subject, plan, active) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (id) DO UPDATE SET plan = excluded.plan, active = excluded.active`,
+        [user.id, user.authSubject, user.plan, user.active ? "1" : "0"])
+    },
+    async getUser(id) {
+      const [row] = await query("SELECT auth_subject, plan, active FROM users WHERE id = $1", [id])
+      return row ? { id, authSubject: String(row.auth_subject), plan: row.plan as User["plan"],
+        active: row.active === true || row.active === 1 } : null
+    },
+    async saveProfile(profile) {
+      await query(`INSERT INTO profiles (user_id, data) VALUES ($1, $2)
+        ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`,
+        [profile.userId, JSON.stringify(profile)])
+    },
+    async getProfile(userId) {
+      const [row] = await query("SELECT data FROM profiles WHERE user_id = $1", [userId])
+      return row ? JSON.parse(String(row.data)) : null
+    },
+    async createApplication({ id, userId, jobId }) {
+      await query("INSERT INTO applications (id, user_id, job_id) VALUES ($1, $2, $3)", [id, userId, jobId])
+    },
+    async getApplication({ userId, jobId }) {
+      const [row] = await query("SELECT id FROM applications WHERE user_id = $1 AND job_id = $2", [userId, jobId])
+      return row ? { id: String(row.id), userId, jobId } : null
+    },
+    async appendTracker(applicationId, { runId, outcome }) {
+      if (outcome.state === "submitted" && !outcome.confirmation.trim()) throw new Error("Missing confirmation")
+      await query("INSERT INTO tracker (run_id, application_id, state, outcome) VALUES ($1, $2, $3, $4)",
+        [runId, applicationId, outcome.state, JSON.stringify(outcome)])
+    },
+    async history(applicationId) {
+      const rows = await query(`SELECT run_id, outcome FROM tracker
+        WHERE application_id = $1 ORDER BY recorded_at, run_id`, [applicationId])
+      return rows.map(row => ({ runId: String(row.run_id), outcome: JSON.parse(String(row.outcome)) }))
+    },
+    close,
+  }
+}
+
+export function localStorage(path = ":memory:"): Storage {
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true })
+  db.exec(readFileSync(new URL("../migrations/001_initial.sql", import.meta.url), "utf8"))
+  return repository(async (sql, args) => db.prepare(sql.replace(/'"\\"'$'"\\d+/g, \"?\")).all(...args),
+    async () => db.close())
+}
+
+export function openStorage(localPath?: string): Storage {
+  const url = process.env.DATABASE_URL?.trim()
+  if ("'!url) return localStorage(localPath)
+  // Postgres.js connects lazily. Never migrate an external database from a worker.
+  const sql = postgres(url, { max: 2, connect_timeout: 10, prepare: false })
+  return repository(async (statement, values) => sql.unsafe(statement, values), () => sql.end())
+}
+TS
+cat > packages/core/test/storage.test.ts <<'"'TS'
+import assert from \"node:assert/strict\"
+import { mkdtempSync, rmSync } from \"node:fs\"
+import { tmpdir } from \"node:os\"
+import { join } from \"node:path\"
+import test from \"node:test\"
+import { localStorage, type StoredJob } from \"@jobsmith/core/storage\"
+
+const job: StoredJob = {
+  id: \"lever/test/1\", company: \"O'Brien\", source: \"lever\", slug: \"test\", externalId: \"1\",
+  title: \"Developer\", location: \"Pune\", description: \"Java\", skills: [\"Java\"],
+  applyUrl: \"https://jobs.lever.co/test/1\", alternatives: [],
+}
+
+test(\"storage round-trips jobs, profiles and entitlements and enforces unique application proof\", async t => {
+  const store = localStorage()
+  t.after(() => store.close())
+  const user = { id: \"u\", authSubject: \"sub\", plan: \"basic\", active: true } as const
+  const profile = { userId: user.id, skills: [\"SQL\"], resumeRef: \"private/resume\" }
+  const app = { userId: user.id, jobId: job.id, id: \"a\" }
+  assert.equal(await store.getJob(job.id), null)
+  await assert.rejects(store.saveProfile(profile))
+  await store.saveUser(user)
+  assert.deepEqual(await store.getUser(user.id), user)
+  await store.saveUser({ ...user, active: false })
+  assert.equal((await store.getUser(user.id))?.active, false)
+  await store.saveProfile(profile)
+  assert.deepEqual(await store.getProfile(user.id), profile)
+  await assert.rejects(store.createApplication(app))
+  await store.saveJob(job, new Date().toISOString())
+  await store.createApplication(app)
+  assert.deepEqual(await store.getApplication(app), app)
+  await assert.rejects(store.createApplication({ ...app, id: \"duplicate\" }))
+  const entry = { runId: \"r\", outcome: { state: \"submitted\", confirmation: \"received\" } } as const
+  await assert.rejects(store.appendTracker(app.id, { ...entry, outcome: { state: \"submitted\", confirmation: \" \" } }))
+  await store.appendTracker(app.id, entry)
+  await assert.rejects(store.appendTracker(app.id, entry))
+  assert.deepEqual(await store.history(app.id), [entry])
+  assert.deepEqual(await store.history(\"other\"), [])
+})
+
+test(\"file storage persists job replacements across a restart\", async t => {
+  const dir = mkdtempSync(join(tmpdir(), \"storage-\"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, \"jobs.sqlite\")
+  const first = localStorage(path)
+  await first.saveJob(job, new Date().toISOString())
+  const changed = { ...job, title: \"Developer I\" }
+  await first.saveJob(changed, new Date().toISOString())
+  await first.close()
+  const second = localStorage(path)
+  t.after(() => second.close())
+  assert.deepEqual(await second.getJob(job.id), changed)
+})
+TS
+npm run typecheck & checker="'$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+ succeeded in 10487ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+ℹ tests 53
+ℹ suites 0
+ℹ pass 42
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 2351.173188
+
+> typecheck
+> tsc --noEmit
+
+
+codex
+The storage tests passed for all five tables, including duplicate application rejection, confirmation checks, and reopening a local file. I’ll now add Headcount parsing and link classification, with fixtures for missing fields, login walls, and quota stops.
+exec
+/bin/bash -lc 'cat packages/core/package.json; cat apps/worker/src/jobs.ts; git status --short' in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+{
+  "name": "@jobsmith/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tracker": "./src/tracker.ts",
+    "./storage": "./src/storage.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.7"
+  }
+}
+import type { Job, JobList } from "@jobsmith/core"
+
+const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
+const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
+const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
+const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
+const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
+const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
+
+function inIndia({ location, countries }: Job) {
+  // A suffix like Indianapolis, IN is ambiguous.
+  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
+    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
+}
+
+function normalizeTitle(title: string) {
+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
+}
+
+function isDeveloper(title: string) {
+  const role = normalizeTitle(title)
+  return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
+}
+
+function nonSenior({ title, description }: Job) {
+  const role = normalizeTitle(title)
+  if (senior.test(role) || higherLevel.test(role)) return false
+  const years = role.match(/\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
+  if (years && Number(years[1]) >= 3) return false
+  // Require an experience context to avoid company ages and graduation dates.
+  const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
+  for (const requirement of description.matchAll(experience)) {
+    if (Number(requirement[1]) >= 3) return false
+  }
+  return true
+}
+
+export function filterStages(input: readonly Job[]) {
+  const local = input.filter(inIndia)
+  const developers = local.filter(job => isDeveloper(job.title))
+  return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
+}
+
+export function filterJobs(input: readonly Job[]): JobList {
+  const { jobs } = filterStages(input)
+  return { jobs, before: input.length, after: jobs.length }
+}
+
+function canonical(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+// Group for display only. Distinct postings can share a title and location.
+export function dedupeJobs(input: readonly Job[]) {
+  const groups = new Map<string, Job & { alternatives: Job[] }>()
+  for (const job of input) {
+    const key = JSON.stringify([job.company, job.title, job.location].map(canonical))
+    const group = groups.get(key)
+    if (group) group.alternatives.push(job)
+    else groups.set(key, { ...job, alternatives: [] })
+  }
+  return { jobs: [...groups.values()], before: input.length, after: groups.size }
+}
+ M .gitignore
+ M bridge/RESULT.md
+ M package-lock.json
+ M packages/core/package.json
+?? .env.example
+?? packages/core/migrations/
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+
+2026-12-22T14:06:08.844027Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+exec
+/bin/bash -lc "set -o pipefail
+node --input-type=commonjs <<'NODE'
+const fs = require('fs')
+function change(file, fn){fs.writeFileSync(file,fn(fs.readFileSync(file,'utf8')))}
+change('packages/core/src/index.ts',s=>s.replace('type Source =','type BoardSource =').replace('export interface CompanySlug {\\n  source: Source','export type Source = BoardSource | \"headcount\"\\n\\nexport interface CompanySlug {\\n  source: BoardSource').replace('extends CompanySlug {','extends Omit<CompanySlug, \"source\"> {\\n  source: Source\\n  linkType?: \"direct-ats\" | \"company-site\" | \"login-wall\"\\n  attribution?: { text: string; link: string }').replace('interface SourceConnector {\\n  readonly source: Source\\n  fetchJobs(board: CompanySlug): Promise<FetchResult>','interface SourceConnector<Input = CompanySlug, Result extends FetchResult = FetchResult> {\\n  readonly source: Input extends CompanySlug ? BoardSource : Source\\n  fetchJobs(input: Input): Promise<Result>'))
+change('packages/sources/src/connector.ts',s=>s.replace('Job, Source,','Job, BoardSource,').replace('source: Source','source: BoardSource').replace('function normalizeJob(board: CompanySlug','export function normalizeJob(board: Pick<Job, \"source\" | \"company\" | \"slug\">'))
+for (const f of ['apps/worker/src/pipeline.ts','apps/worker/test/fixtures.ts'])change(f,s=>s.replace(/\\bSource\\b/g,'BoardSource'))
+change('apps/agent/src/index.ts',s=>s.replace('    greenhouse: [','    headcount: [], // Aggregated links are for manual review only.\\n    greenhouse: ['))
+change('apps/web/app/jobs/data.ts',s=>s.replace('workable: \"Workable\",','headcount: \"Headcount Labs\", workable: \"Workable\",'))
+change('apps/worker/src/jobs.ts',s=>{
+const cut=s.indexOf('export function filterJobs')
+fs.writeFileSync('packages/core/src/eligibility.ts',s.slice(0,cut).trimEnd().replace('Job, JobList','Job').replace('@jobsmith/core','./index.ts')+'\\n')
+return 'import type { Job, JobList } from \"@jobsmith/core\"\\nimport { filterStages } from \"@jobsmith/core/eligibility\"\\nexport { filterStages }\\n\\n'+s.slice(cut)
+})
+change('packages/core/package.json',s=>s.replace('\"./storage\":','\"./eligibility\": \"./src/eligibility.ts\",\\n    \"./storage\":'))
+NODE
+cat > packages/sources/src/headcount-links.ts <<'TS'
+import type { BoardSource, Job } from \"@jobsmith/core\"
+
+type Link = {
+  type: NonNullable<Job[\"linkType\"]>
+  board?: { source: BoardSource; slug: string }
+}
+
+// Classify supplied links only. Never visit a page to see if it asks for a login.
+export function classifyLink(href: string): Link | null {
+  const url = URL.parse(href)
+  if ("'!url || url.protocol !== "https:" || url.username || url.password || url.port) return null
+  const host = url.hostname
+  if (/(''^|'"\\.)(linkedin\\.com|naukri\\.com|internshala\\.com|indeed\\.com|glassdoor\\.com)"'$/.test(host)
+    || /''^(login|auth|accounts|signin|sso)'"\\./.test(host)
+    || /(?:"'^|['"\\/?.#=&_-])(?:log-?in|sign-?in|auth|sso|register)(?:"'$|['"\\/?.#=&_-])/i.test(
+      decodeURIComponent(url.pathname + url.search + url.hash))) return { type: \"login-wall\" }
+
+  const [, first, second, third] = url.pathname.split(\"/\")
+  const tenant = host.match(/"'^([a-z0-9-]+)'"\\.recruitee\\.com"'$/)?.[1]
+  let source: BoardSource | undefined
+  if (/''^(?:boards|job-boards)(?:'"\\.eu)?\\.greenhouse\\.io"'$/.test(host) && second === "jobs" && third) source = "greenhouse"
+  if (/''^jobs(?:'"\\.eu)?\\.lever\\.co"'$/.test(host) && second) source = "lever"
+  if (host === "jobs.ashbyhq.com" && second) source = "ashby"
+  if (host === "apply.workable.com" && second === "j" && third) source = "workable"
+  if (host === "jobs.smartrecruiters.com" && second) source = "smartrecruiters"
+  if (tenant && first === "o" && second) source = "recruitee"
+  const slug = tenant ?? first
+  if (source && slug && /''^['"\\w-][\\w.-]*"'$/.test(slug)) {
+    return { type: "direct-ats", board: { source, slug } }
+  }
+  return { type: "company-site" }
+}
+TS
+cat > packages/sources/src/headcount.ts <<'"'TS'
+import { setTimeout as sleep } from \"node:timers/promises\"
+import type { CompanySlug, FetchResult, Job, SourceConnector } from \"@jobsmith/core\"
+import { filterStages } from \"@jobsmith/core/eligibility\"
+import { locations, normalizeJob, optionalText, postingInfo, record, required } from \"./connector.ts\"
+import { classifyLink } from \"./headcount-links.ts\"
+
+export interface Window {
+  since: string
+  until: string
+  cursor?: string
+  limit?: number
+}
+
+function counters() {
+  return {
+    records: 0, monthlyUsed: 0, cap: 0, invalid: 0, loginWalls: 0, directAts: 0, companySites: 0,
+    india: 0, developers: 0, discovered: 0,
+  }
+}
+
+export type HeadcountResult = FetchResult & {
+  usage: ReturnType<typeof counters>
+  boards: CompanySlug[]
+  stopped: boolean
+  resume?: Window
+}
+
+function value(field: unknown) {
+  const wrapped = record(field ?? {})
+  return wrapped.state === \"known\" || wrapped.state === \"derived\" ? wrapped.value : undefined
+}
+
+function parse(raw: unknown, boards: Map<string, CompanySlug>): Job | null {
+  const row = record(raw)
+  if (row.currentness "'!== "current" || row.stale || !Array.isArray(row.locations) || !Array.isArray(row.postings)) return null
+  const places = row.locations.map(value).filter(Boolean).map(record)
+  const local = places.filter(place => place.country === "IN")
+  const location = locations((local.length ? local : places).map(place => place.city), places.map(place => place.country))
+  const company = required(value(row.employer_name), "employer")
+  const title = required(value(row.title), "title")
+  const externalId = required(row.job_id, "job ID")
+  let best: Job | undefined
+  for (const item of row.postings) {
+    const post = record(item)
+    const check = record(post.latest_application_check ?? {})
+    if (post.posting_status !== "listed" || check.result === "closed" || check.result === "broken") continue
+    const applyUrl = optionalText(value(post.application_url)) || optionalText(value(post.posting_url))
+    const link = classifyLink(applyUrl)
+    if (!link) continue
+    const credit = record(post.attribution ?? {})
+    let attribution: Job["attribution"]
+    if (credit.required === true) {
+      const url = URL.parse(optionalText(credit.link))
+      if (url?.protocol !== "https:" || !optionalText(credit.text)) continue
+      attribution = { text: required(credit.text, "credit"), link: url.href }
+    }
+    if (link.board) boards.set(link.board.source + "/" + link.board.slug.toLowerCase(), { ...link.board, company })
+    if (best?.linkType === "direct-ats" || (best?.linkType === "company-site" && link.type !== "direct-ats")) continue
+    best = normalizeJob({ source: "headcount", slug: "india", company }, {
+      externalId, title, ...location, description: optionalText(value(row.description)),
+      ...postingInfo(post.source_posted_at, value(row.work_arrangement)),
+      applyUrl, linkType: link.type, attribution,
+    })
+  }
+  return best ?? null
+}
+
+function readNumber(response: Response, name: string) {
+  const text = response.headers.get("X-Data-Records-" + name)
+  if (!text || !/''^'"\\d+"'$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error("Missing usage")
+  return Number(text)
+}
+
+export function headcount(request: typeof fetch = fetch, pause = () => sleep(1000)):
+    SourceConnector<Window, HeadcountResult> {
+  return {
+    source: "headcount",
+    async fetchJobs(window) {
+      const key = process.env.HEADCOUNT_API_KEY?.trim()
+      const usage = counters()
+      const boards = new Map<string, CompanySlug>()
+      const fail = (error: string, response?: Response): HeadcountResult => ({
+        ok: false, error, status: response?.status, retryAfter: response?.headers.get("retry-after") ?? undefined,
+        usage, boards: [], stopped: false,
+      })
+      if (!key) return fail("HEADCOUNT_API_KEY is absent")
+      const cap = process.env.HEADCOUNT_MONTHLY_CAP?.trim() || "50000"
+      if (!/''^'"\\d+"'$/.test(cap) || Number(cap) > 100_000) return fail("Invalid HEADCOUNT_MONTHLY_CAP")
+      usage.cap = Number(cap)
+      const params = new URLSearchParams({
+        country: "IN", currentness: "current", stale: "false", posting_status: "listed",
+        title_advanced: '"'developer OR programmer OR \"software engineer\" OR \"software development\" OR SDE OR SWE OR frontend OR backend OR \"full stack\" OR \"software intern\" OR \"software engineering\" OR \"mobile engineer\"',
+        first_seen_since: window.since, first_seen_until: window.until,
+      })
+      const get = (path: string) => request(\"https://api.headcountlabs.com/v1/jobs\" + path + \"?\" + params, {
+        headers: { Authorization: \"Bearer \" + key }, redirect: \"error\", signal: AbortSignal.timeout(30_000),
+      })
+      const jobs: Job[] = []
+      let cursor = window.cursor
+      let limit = window.limit
+      try {
+        // Counts are free. Account usage covers previous runs and other keys, even on a fresh worker.
+        const count = await get(\"/count\")
+        if ("'!count.ok) return fail("Headcount count HTTP " + count.status, count)
+        usage.monthlyUsed = readNumber(count, "Used")
+        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, "Remaining"))
+        limit ??= Math.min(250, remaining)
+        const seen = new Set<string>()
+        while (limit > 0 && limit <= remaining) {
+          params.set("limit", String(limit))
+          if (cursor) {
+            if (seen.has(cursor)) return fail("Repeated Headcount cursor")
+            seen.add(cursor)
+            params.set("cursor", cursor)
+          }
+          await pause()
+          const response = await get("")
+          if (!response.ok) return fail("Headcount HTTP " + response.status, response)
+          const body = record(await response.json())
+          if (!Array.isArray(body.data)) return fail("Invalid Headcount page")
+          usage.records += body.data.length
+          if (body.data.length > limit || readNumber(response, "Charged") !== body.data.length) {
+            return fail("Unexpected Headcount record count")
+          }
+          usage.monthlyUsed = Math.max(usage.monthlyUsed + body.data.length, readNumber(response, "Used"))
+          remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(response, "Remaining"))
+          for (const row of body.data) {
+            let job: Job | null
+            try { job = parse(row, boards) } catch { job = null }
+            if (!job) usage.invalid++
+            else if (job.linkType === "login-wall") usage.loginWalls++
+            else {
+              if (job.linkType === "direct-ats") usage.directAts++
+              else usage.companySites++
+              jobs.push(job)
+            }
+          }
+          if (body.next_cursor === null) {
+            cursor = undefined
+            break
+          }
+          if (!body.data.length) return fail("Empty Headcount page with cursor")
+          cursor = required(body.next_cursor, "cursor")
+        }
+        const filtered = filterStages(jobs)
+        usage.india = filtered.india
+        usage.developers = filtered.developers
+        usage.discovered = boards.size
+        const stopped = !!cursor || limit <= 0
+        return {
+          ok: true, jobs: filtered.jobs, before: usage.records, after: filtered.jobs.length,
+          boards: [...boards.values()], usage, stopped,
+          resume: cursor ? { ...window, cursor, limit } : undefined,
+        }
+      } catch {
+        // Do not expose request headers, token-bearing errors or response bodies in worker logs.
+        return fail("Headcount request, response or usage headers invalid")
+      }
+    },
+  }
+}
+TS
+cat >> packages/sources/src/index.ts <<'"'TS'
+export { headcount, type HeadcountResult, type Window as HeadcountWindow } from \"./headcount.ts\"
+export { classifyLink } from \"./headcount-links.ts\"
+TS
+npm run typecheck & checker="'$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+ succeeded in 13858ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+ℹ tests 53
+ℹ suites 0
+ℹ pass 42
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 3327.187594
+
+> typecheck
+> tsc --noEmit
+
+
+exec
+/bin/bash -lc "git diff --stat -- ':"'!bridge'"'; cat packages/core/src/index.ts | head -72; node -p \"require('fs').readFileSync('packages/sources/src/headcount.ts','utf8').match(/title_advanced: '(.*)'/)[1].length\"" in /Users/mj/Desktop/jobsmith
+ succeeded in 28ms:
+ .gitignore                        |  2 ++
+ apps/agent/src/index.ts           |  1 +
+ apps/web/app/jobs/data.ts         |  2 +-
+ apps/worker/src/jobs.ts           | 43 ++-------------------------------------
+ apps/worker/src/pipeline.ts       |  8 ++++----
+ apps/worker/test/fixtures.ts      |  4 ++--
+ package-lock.json                 | 18 +++++++++++++++-
+ packages/core/package.json        |  7 ++++++-
+ packages/core/src/index.ts        | 17 ++++++++++------
+ packages/sources/src/connector.ts |  6 +++---
+ packages/sources/src/index.ts     |  2 ++
+ 11 files changed, 51 insertions(+), 59 deletions(-)
+export type BoardSource = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
+
+export type Source = BoardSource | "headcount"
+
+export interface CompanySlug {
+  source: BoardSource
+  slug: string
+  company: string
+}
+
+export interface Job extends Omit<CompanySlug, "source"> {
+  source: Source
+  linkType?: "direct-ats" | "company-site" | "login-wall"
+  attribution?: { text: string; link: string }
+  externalId: string
+  title: string
+  location: string
+  countries?: readonly string[]
+  remote?: boolean
+  postedAt?: string
+  description: string
+  applyUrl: string
+  skills: readonly string[]
+}
+
+export interface Listing extends Omit<Job, "description" | "countries"> {
+  remote: boolean
+  id: string
+}
+
+export interface JobsSnapshot {
+  origin: "live" | "fixture"
+  generatedAt: string
+  counts: {
+    boardsAttempted: number
+    boardsFetched: number
+    sourcesFetched: number
+    returned: number
+    fetched: number
+    india: number
+    developers: number
+    afterFilter: number
+    afterDedupe: number
+  }
+  failedBoards: string[]
+  jobs: Listing[]
+}
+
+export interface JobList {
+  jobs: Job[]
+  before: number
+  after: number
+}
+
+export type FetchResult =
+  | ({ ok: true } & JobList)
+  | { ok: false; error: string; status?: number; retryAfter?: string }
+
+export interface SourceConnector<Input = CompanySlug, Result extends FetchResult = FetchResult> {
+  readonly source: Input extends CompanySlug ? BoardSource : Source
+  fetchJobs(input: Input): Promise<Result>
+}
+
+export interface Profile {
+  userId: string
+  skills: readonly string[]
+  yearsExperience?: number
+}
+
+export interface MatchResult {
+  matchedSkills: string[]
+  missingSkills: string[]
+193
+
+exec
+/bin/bash -lc "cat apps/worker/src/pipeline.ts; cat apps/worker/src/snapshot.ts; rg -n 'sslmode|channel_binding|ssl\\b|parseOptions' node_modules/postgres/src/index.js; cat apps/web/app/layout.tsx; git status --short" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+import type { CompanySlug, Job, JobsSnapshot, BoardSource, SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { boards as curatedBoards } from "./boards.ts"
+import { dedupeJobs, filterStages } from "./jobs.ts"
+
+export async function runPipeline(
+  boards: readonly CompanySlug[] = curatedBoards,
+  connectors: Record<BoardSource, SourceConnector> = {
+    greenhouse: greenhouse(), lever: lever(), ashby: ashby(),
+    workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee(),
+  },
+  log: (line: string) => void = console.log,
+) {
+  const fetched: Job[] = []
+  const errors: string[] = []
+  const failedBoards: string[] = []
+  const sources = new Map<BoardSource, { fetched: number, failed: number }>()
+  const successful = new Set<BoardSource>()
+  let returned = 0
+  for (const board of boards) {
+    const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
+    sources.set(board.source, source)
+    const label = board.source + "/" + board.slug
+    const result = await connectors[board.source].fetchJobs(board)
+    if (!result.ok) {
+      source.failed++
+      failedBoards.push(label)
+      const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
+      const message = label + " failed: " + result.error + retry
+      errors.push(message)
+      log(message)
+      continue
+    }
+    successful.add(board.source)
+    returned += result.before
+    log(label + " returned " + result.before + ", listed " + result.after)
+    source.fetched += result.after
+    fetched.push(...result.jobs)
+  }
+
+  for (const [name, source] of sources) {
+    log(name + " fetched: " + source.fetched + ", failed boards: " + source.failed)
+  }
+  const filtered = filterStages(fetched)
+  // Keep the newest posting as the displayed representative of each group.
+  filtered.jobs.sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+  const unique = dedupeJobs(filtered.jobs)
+  const counts: JobsSnapshot["counts"] = {
+    boardsAttempted: boards.length, boardsFetched: boards.length - errors.length,
+    sourcesFetched: successful.size, returned, fetched: fetched.length,
+    india: filtered.india, developers: filtered.developers,
+    afterFilter: filtered.jobs.length, afterDedupe: unique.after,
+  }
+  log(`Boards fetched: ${counts.boardsFetched}/${counts.boardsAttempted}, sources: ${counts.sourcesFetched}/${sources.size}`)
+  log(`Returned: ${returned}, listed: ${counts.fetched}, India: ${counts.india}, developer: ${counts.developers}`)
+  log("After filter: " + counts.afterFilter)
+  log("After dedupe: " + counts.afterDedupe)
+  return { jobs: unique.jobs, counts, failedBoards, errors }
+}
+import { rename, writeFile } from "node:fs/promises"
+import type { JobsSnapshot } from "@jobsmith/core"
+import type { runPipeline } from "./pipeline.ts"
+
+type Results = Awaited<ReturnType<typeof runPipeline>>
+
+export function snapshot(result: Results, origin: JobsSnapshot["origin"]): JobsSnapshot {
+  const { counts, failedBoards } = result
+  return {
+    origin, generatedAt: new Date().toISOString(), counts, failedBoards,
+    jobs: result.jobs.map(job => ({
+      id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
+      company: job.company, title: job.title, location: /^in$/i.test(job.location) ? "India" : job.location,
+      remote: job.remote ?? /\bremote\b/i.test(job.location + " " + job.title),
+      source: job.source, slug: job.slug, externalId: job.externalId,
+      applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
+    })),
+  }
+}
+
+export const destination = new URL("../../web/data/jobs.json", import.meta.url)
+
+export async function publish(data: JobsSnapshot, target = destination) {
+  // Do not replace a good snapshot on total failure, or a partial outage
+  // that yields no usable listings. A complete, empty refresh is meaningful.
+  if (!data.counts.boardsFetched || (data.failedBoards.length && !data.jobs.length)) return false
+  const temporary = new URL(target.href + "." + process.pid + ".tmp")
+  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n")
+  await rename(temporary, target)
+  return true
+}
+50:  const options = parseOptions(a, b)
+430:function parseOptions(a, b) {
+443:  query.sslmode && (query.ssl = query.sslmode, delete query.sslmode)
+445:  query.sslrootcert === 'system' && (query.ssl = 'verify-full')
+450:    ssl             : false,
+import Link from "next/link"
+import "./globals.css"
+
+export const metadata = {
+  title: "Jobsmith — Developer jobs in India",
+  description: "Explore skill matches for fresher and junior developers on official company boards.",
+}
+
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <header className="border-b border-neutral-800">
+          <nav className="wrap flex h-18 items-center gap-5 sm:gap-8 text-sm">
+            <Link href="/" className="mr-auto flex items-center gap-2 text-xl font-semibold tracking-tight">
+              <svg width="29" height="29" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
+                <path d="M1 9 15 2l14 7-14 7zM1 15l3.5-1.75L15 18.5l10.5-5.25L29 15l-14 7zM1 21l3.5-1.75L15 24.5l10.5-5.25L29 21l-14 7z"/>
+              </svg>
+              Jobsmith
+            </Link>
+            <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
+            <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
+            <Link href="/jobs" className="secondary px-3 py-2">Jobs <span aria-hidden="true">↗</span></Link>
+          </nav>
+        </header>
+        {children}
+      </body>
+    </html>
+  )
+}
+ M .gitignore
+ M apps/agent/src/index.ts
+ M apps/web/app/jobs/data.ts
+ M apps/worker/src/jobs.ts
+ M apps/worker/src/pipeline.ts
+ M apps/worker/test/fixtures.ts
+ M bridge/RESULT.md
+ M package-lock.json
+ M packages/core/package.json
+ M packages/core/src/index.ts
+ M packages/sources/src/connector.ts
+ M packages/sources/src/index.ts
+?? .env.example
+?? packages/core/migrations/
+?? packages/core/src/eligibility.ts
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+?? packages/sources/src/headcount-links.ts
+?? packages/sources/src/headcount.ts
+
+codex
+The connector now reads Headcount’s wrapped fields, counts rejected records against usage, and recognizes the six supported ATS link formats. I’ll wire it into the worker next, including a local lock to prevent overlapping refreshes and separate counts for newly fetched and cached jobs.
+exec
+/bin/bash -lc "set -o pipefail
+cat > apps/worker/src/headcount.ts <<'TS'
+import { DatabaseSync } from \"node:sqlite\"
+import type { CompanySlug, Job } from \"@jobsmith/core\"
+import { headcount, type HeadcountWindow } from \"@jobsmith/sources\"
+import { boards } from \"./boards.ts\"
+
+interface State {
+  since: string
+  resume?: HeadcountWindow
+  boards: CompanySlug[]
+  cache: { job: Job; received: number }[]
+}
+
+const month = 30 * 86_400_000
+const boardKey = (b: CompanySlug) => b.source + \"/\" + b.slug.toLowerCase()
+
+// Keep the cursor, the corresponding page of jobs and discovered boards together.
+// BEGIN IMMEDIATE serializes the account check and fetch across local processes.
+export async function refreshHeadcount(path: string, connector = headcount(), now = Date.now()) {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(\"BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS sync (id INTEGER PRIMARY KEY, data TEXT NOT NULL)\")
+    const row = db.prepare(\"SELECT data FROM sync WHERE id = 1\").get()
+    const state: State = row ? JSON.parse(String(row.data)) : {
+      since: new Date(now - month).toISOString(), boards: [], cache: [],
+    }
+    const all = new Map([...boards, ...state.boards].map(board => [boardKey(board), board]))
+    const currentBoards = [...all.values()]
+    if ("'!process.env.HEADCOUNT_API_KEY?.trim()) return { boards: currentBoards }
+
+    const window = state.resume ?? { since: state.since, until: new Date(now).toISOString() }
+    const result = await connector.fetchJobs(window)
+    const cache = new Map(state.cache.filter(item => item.received > now - month)
+      .map(item => [item.job.externalId, item]))
+    const expired = state.cache.length - cache.size
+    if (result.ok) {
+      for (const board of result.boards) {
+        if (!all.has(boardKey(board))) all.set(boardKey(board), board)
+      }
+      for (const job of result.jobs) cache.set(job.externalId, { job, received: now })
+      state.cache = [...cache.values()]
+      state.boards = [...all.values()].slice(boards.length)
+      state.resume = result.resume
+      if (!result.stopped) state.since = window.until
+      db.prepare("INSERT OR REPLACE INTO sync VALUES (1, ?)").run(JSON.stringify(state))
+    }
+    db.exec("COMMIT")
+    return {
+      boards: currentBoards,
+      feed: { result, expired, addedBoards: all.size - currentBoards.length,
+        jobs: [...cache.values()].map(item => item.job) },
+    }
+  } finally {
+    db.close()
+  }
+}
+
+export type Feed = Awaited<ReturnType<typeof refreshHeadcount>>["feed"]
+TS
+node --input-type=commonjs <<'"'NODE'
+const fs=require(\"fs\")
+function change(file, fn){fs.writeFileSync(file,fn(fs.readFileSync(file,'utf8')))}
+change('packages/core/src/index.ts',s=>s.replace('    afterDedupe: number','    afterDedupe: number\\n    headcount?: {\\n      status: \"complete\" | \"capped\" | \"failed\"\\n      returned: number; invalid: number; loginWalls: number; directAts: number; companySites: number\\n      eligible: number; cached: number; expired: number; addedBoards: number; merged: number\\n    }'))
+change('apps/worker/src/jobs.ts',s=>s.replace('// Group for display',"'`// Compare cities independently of state/country suffixes and common spelling variants.
+function cityKey(location: string) {
+  const parts = canonical(location).replace(/'"\\\\bbangalore\\\\b/g, \"bengaluru\").replace(/\\\\bgurgaon\\\\b/g, \"gurugram\")
+    .replace(/\\\\b(?:remote|hybrid|on[- ]?site)\\\\b/g, \"\").split(/[,/|()]+|\\\\s+-\\\\s+/)
+    .map(part => part.trim()).filter(Boolean)
+  const cities = parts.filter(part => "'!/''^(?:india|in|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat|west bengal|rajasthan|punjab|andhra pradesh|madhya pradesh|odisha|IN-[a-z]{2})$/i.test(part))
+  return cities.length ? [...new Set(cities)].sort().join("/") : parts[0] ?? "remote"
+}
+
+// Group for display`).replace('"'[job.company, job.title, job.location].map(canonical)','[canonical(job.company), canonical(job.title), cityKey(job.location)]'))
+change('apps/worker/src/pipeline.ts',s=>s.replace('import { boards','import type { Feed } from \"./headcount.ts\"\\nimport { boards').replace(' = console.log,',' = console.log,\\n  feed?: Feed,').replace('  // Keep the newest',"'`  const combined = [...filtered.jobs, ...(feed?.jobs ?? [])]
+  // Keep the newest`).replace('"'  filtered.jobs.sort','  combined.sort').replace('dedupeJobs(filtered.jobs)','dedupeJobs(combined)').replace('  log(\\u0060Boards fetched:',"'`  let sourceCount = sources.size
+  if (feed) {
+    sourceCount++
+    const { result, addedBoards, expired } = feed
+    const { usage } = result
+    const { records, invalid, loginWalls, directAts, companySites } = usage
+    const eligible = result.ok ? result.after : 0
+    const cached = feed.jobs.length - eligible
+    const status = !result.ok ? "failed" : result.stopped ? "capped" : "complete"
+    counts.headcount = { status, returned: records, invalid, loginWalls, directAts, companySites,
+      eligible, cached, expired, addedBoards, merged: combined.length }
+    log('"\\u0060Headcount \\u0024{status}: \\u0024{records} records, monthly used \\u0024{usage.monthlyUsed}, cap \\u0024{usage.cap}\\u0060)
+    log(\\u0060Headcount links: \\u0024{directAts} direct ATS, \\u0024{companySites} company, \\u0024{loginWalls} login walls, \\u0024{invalid} unavailable\\u0060)
+    log(\\u0060Headcount India: \\u0024{usage.india}, developer: \\u0024{usage.developers}, eligible: \\u0024{eligible}, cached: \\u0024{cached}, expired: \\u0024{expired}\\u0060)
+    log(\\u0060Headcount boards: \\u0024{usage.discovered} discovered, \\u0024{addedBoards} added for next refresh\\u0060)
+    if (result.ok) {
+      counts.sourcesFetched++
+      counts.returned += records
+      counts.fetched += directAts + companySites
+      counts.india += usage.india
+      counts.developers += usage.developers
+      counts.afterFilter += eligible
+    } else {
+      const message = result.error + (result.retryAfter ? \" (Retry-After: \" + result.retryAfter + \")\" : \"\")
+      errors.push(message)
+      log(message)
+    }
+    log(\\u0060Merge: \\u0024{filtered.jobs.length} ATS + \\u0024{feed.jobs.length} Headcount = \\u0024{combined.length}, duplicates: \\u0024{combined.length - unique.after}\\u0060)
+  }
+  log(\\u0060Boards fetched:"'`).replace('"'/"'${sources.size}'"', '/"'${sourceCount}'"').replace('Returned: "'${returned}'"', 'Returned: "'${counts.returned}'"'))
+change('apps/worker/src/snapshot.ts',s=>s.replace('import type { runPipeline','import type { Storage } from \"@jobsmith/core/storage\"\\nimport type { runPipeline').replace('      applyUrl: job.applyUrl,','      ...(job.linkType && { linkType: job.linkType }),\\n      ...(job.attribution && { attribution: job.attribution }),\\n      applyUrl: job.applyUrl,').replace('  if ("'!data.counts.boardsFetched || (data.failedBoards.length && !data.jobs.length)) return false'"',"'`  const hc = data.counts.headcount
+  if (!data.counts.boardsFetched && !(hc?.eligible && data.jobs.length)) return false
+  if (!data.jobs.length && (data.failedBoards.length || (hc && hc.status !== "complete"))) return false`)+`
+export async function saveResults(result: Results, storage: Storage, target = destination) {
+  const data = snapshot(result, "live")
+  for (const [index, job] of result.jobs.entries()) {
+    await storage.saveJob({ ...job, id: data.jobs[index]!.id }, data.generatedAt)
+  }
+  return publish(data, target)
+}
+`)
+NODE
+cat > apps/worker/src/cli.ts <<'"'TS'
+import { mkdir } from \"node:fs/promises\"
+import { fileURLToPath } from \"node:url\"
+import { openStorage } from \"@jobsmith/core/storage\"
+import { refreshHeadcount } from \"./headcount.ts\"
+import { runPipeline } from \"./pipeline.ts\"
+import { saveResults } from \"./snapshot.ts\"
+
+// Local builds and CI read the checked-in file without contacting any boards.
+const prebuild = process.argv.includes(\"--prebuild\")
+if ("'!prebuild || process.env.VERCEL === "1") {
+  const dir = new URL("../../../.jobsmith/", import.meta.url)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const { boards, feed } = await refreshHeadcount(fileURLToPath(new URL("headcount.sqlite", dir)))
+  if (!feed) console.log("Headcount skipped. HEADCOUNT_API_KEY is absent.")
+  const result = await runPipeline(boards, undefined, console.log, feed)
+  try {
+    const storage = openStorage(fileURLToPath(new URL("jobsmith.sqlite", dir)))
+    try {
+      const written = await saveResults(result, storage)
+      console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
+    } finally {
+      await storage.close()
+    }
+  } catch {
+    console.error("Storage or snapshot write failed. Check local permissions or database configuration and migration.")
+    process.exitCode = 1
+  }
+  if (result.errors.length && !prebuild) process.exitCode = 1
+}
+TS
+npm run typecheck & checker=$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc "cat apps/worker/src/{pipeline,jobs}.ts; git diff --stat -- ':"'!bridge'"'" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+import type { CompanySlug, Job, JobsSnapshot, BoardSource, SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import type { Feed } from "./headcount.ts"
+import { boards as curatedBoards } from "./boards.ts"
+import { dedupeJobs, filterStages } from "./jobs.ts"
+
+export async function runPipeline(
+  boards: readonly CompanySlug[] = curatedBoards,
+  connectors: Record<BoardSource, SourceConnector> = {
+    greenhouse: greenhouse(), lever: lever(), ashby: ashby(),
+    workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee(),
+  },
+  log: (line: string) => void = console.log,
+  feed?: Feed,
+) {
+  const fetched: Job[] = []
+  const errors: string[] = []
+  const failedBoards: string[] = []
+  const sources = new Map<BoardSource, { fetched: number, failed: number }>()
+  const successful = new Set<BoardSource>()
+  let returned = 0
+  for (const board of boards) {
+    const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
+    sources.set(board.source, source)
+    const label = board.source + "/" + board.slug
+    const result = await connectors[board.source].fetchJobs(board)
+    if (!result.ok) {
+      source.failed++
+      failedBoards.push(label)
+      const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
+      const message = label + " failed: " + result.error + retry
+      errors.push(message)
+      log(message)
+      continue
+    }
+    successful.add(board.source)
+    returned += result.before
+    log(label + " returned " + result.before + ", listed " + result.after)
+    source.fetched += result.after
+    fetched.push(...result.jobs)
+  }
+
+  for (const [name, source] of sources) {
+    log(name + " fetched: " + source.fetched + ", failed boards: " + source.failed)
+  }
+  const filtered = filterStages(fetched)
+  const combined = [...filtered.jobs, ...(feed?.jobs ?? [])]
+  // Keep the newest posting as the displayed representative of each group.
+  combined.sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+  const unique = dedupeJobs(combined)
+  const counts: JobsSnapshot["counts"] = {
+    boardsAttempted: boards.length, boardsFetched: boards.length - errors.length,
+    sourcesFetched: successful.size, returned, fetched: fetched.length,
+    india: filtered.india, developers: filtered.developers,
+    afterFilter: filtered.jobs.length, afterDedupe: unique.after,
+  }
+  let sourceCount = sources.size
+  if (feed) {
+    sourceCount++
+    const { result, addedBoards, expired } = feed
+    const { usage } = result
+    const { records, invalid, loginWalls, directAts, companySites } = usage
+    const eligible = result.ok ? result.after : 0
+    const cached = feed.jobs.length - eligible
+    const status = !result.ok ? "failed" : result.stopped ? "capped" : "complete"
+    counts.headcount = { status, returned: records, invalid, loginWalls, directAts, companySites,
+      eligible, cached, expired, addedBoards, merged: combined.length }
+    log(`Headcount ${status}: ${records} records, monthly used ${usage.monthlyUsed}, cap ${usage.cap}`)
+    log(`Headcount links: ${directAts} direct ATS, ${companySites} company, ${loginWalls} login walls, ${invalid} unavailable`)
+    log(`Headcount India: ${usage.india}, developer: ${usage.developers}, eligible: ${eligible}, cached: ${cached}, expired: ${expired}`)
+    log(`Headcount boards: ${usage.discovered} discovered, ${addedBoards} added for next refresh`)
+    if (result.ok) {
+      counts.sourcesFetched++
+      counts.returned += records
+      counts.fetched += directAts + companySites
+      counts.india += usage.india
+      counts.developers += usage.developers
+      counts.afterFilter += eligible
+    } else {
+      const message = result.error + (result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : "")
+      errors.push(message)
+      log(message)
+    }
+    log(`Merge: ${filtered.jobs.length} ATS + ${feed.jobs.length} Headcount = ${combined.length}, duplicates: ${combined.length - unique.after}`)
+  }
+  log(`Boards fetched: ${counts.boardsFetched}/${counts.boardsAttempted}, sources: ${counts.sourcesFetched}/${sourceCount}`)
+  log(`Returned: ${counts.returned}, listed: ${counts.fetched}, India: ${counts.india}, developer: ${counts.developers}`)
+  log("After filter: " + counts.afterFilter)
+  log("After dedupe: " + counts.afterDedupe)
+  return { jobs: unique.jobs, counts, failedBoards, errors }
+}
+import type { Job, JobList } from "@jobsmith/core"
+import { filterStages } from "@jobsmith/core/eligibility"
+export { filterStages }
+
+export function filterJobs(input: readonly Job[]): JobList {
+  const { jobs } = filterStages(input)
+  return { jobs, before: input.length, after: jobs.length }
+}
+
+function canonical(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+// Compare cities independently of state/country suffixes and common spelling variants.
+function cityKey(location: string) {
+  const parts = canonical(location).replace(/\bbangalore\b/g, "bengaluru").replace(/\bgurgaon\b/g, "gurugram")
+    .replace(/\b(?:remote|hybrid|on[- ]?site)\b/g, "").split(/[,/|()]+|\s+-\s+/)
+    .map(part => part.trim()).filter(Boolean)
+  const cities = parts.filter(part => !/^(?:india|in|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat|west bengal|rajasthan|punjab|andhra pradesh|madhya pradesh|odisha|IN-[a-z]{2})$/i.test(part))
+  return cities.length ? [...new Set(cities)].sort().join("/") : parts[0] ?? "remote"
+}
+
+// Group for display only. Distinct postings can share a title and location.
+export function dedupeJobs(input: readonly Job[]) {
+  const groups = new Map<string, Job & { alternatives: Job[] }>()
+  for (const job of input) {
+    const key = JSON.stringify([canonical(job.company), canonical(job.title), cityKey(job.location)])
+    const group = groups.get(key)
+    if (group) group.alternatives.push(job)
+    else groups.set(key, { ...job, alternatives: [] })
+  }
+  return { jobs: [...groups.values()], before: input.length, after: groups.size }
+}
+ .gitignore                        |  2 ++
+ apps/agent/src/index.ts           |  1 +
+ apps/web/app/jobs/data.ts         |  2 +-
+ apps/worker/src/cli.ts            | 26 ++++++++++++++++---
+ apps/worker/src/jobs.ts           | 54 +++++++++------------------------------
+ apps/worker/src/pipeline.ts       | 48 ++++++++++++++++++++++++++++------
+ apps/worker/src/snapshot.ts       | 15 ++++++++++-
+ apps/worker/test/fixtures.ts      |  4 +--
+ package-lock.json                 | 18 ++++++++++++-
+ packages/core/package.json        |  7 ++++-
+ packages/core/src/index.ts        | 22 +++++++++++-----
+ packages/sources/src/connector.ts |  6 ++---
+ packages/sources/src/index.ts     |  2 ++
+ 13 files changed, 138 insertions(+), 69 deletions(-)
+
+ succeeded in 11246ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+ℹ tests 53
+ℹ suites 0
+ℹ pass 42
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 2595.229479
+
+> typecheck
+> tsc --noEmit
+
+
+exec
+/bin/bash -lc "sed -n '430,502p' node_modules/postgres/src/index.js; rg -n 'ssl|rejectUnauthorized' node_modules/postgres/src/connection.js | head -18; cat packages/sources/src/headcount.ts" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+function parseOptions(a, b) {
+  if (a && a.shared)
+    return a
+
+  const env = process.env // eslint-disable-line
+      , o = (!a || typeof a === 'string' ? b : a) || {}
+      , { url, multihost } = parseUrl(a)
+      , query = [...url.searchParams].reduce((a, [b, c]) => (a[b] = c, a), {})
+      , host = o.hostname || o.host || multihost || url.hostname || env.PGHOST || 'localhost'
+      , port = o.port || url.port || env.PGPORT || 5432
+      , user = o.user || o.username || url.username || env.PGUSERNAME || env.PGUSER || osUsername()
+
+  o.no_prepare && (o.prepare = false)
+  query.sslmode && (query.ssl = query.sslmode, delete query.sslmode)
+  'timeout' in o && (console.log('The timeout option is deprecated, use idle_timeout instead'), o.idle_timeout = o.timeout) // eslint-disable-line
+  query.sslrootcert === 'system' && (query.ssl = 'verify-full')
+
+  const ints = ['idle_timeout', 'connect_timeout', 'max_lifetime', 'max_pipeline', 'backoff', 'keep_alive']
+  const defaults = {
+    max             : 10,
+    ssl             : false,
+    idle_timeout    : null,
+    connect_timeout : 30,
+    max_lifetime    : max_lifetime,
+    max_pipeline    : 100,
+    backoff         : backoff,
+    keep_alive      : 60,
+    prepare         : true,
+    debug           : false,
+    fetch_types     : true,
+    publications    : 'alltables',
+    target_session_attrs: null
+  }
+
+  return {
+    host            : Array.isArray(host) ? host : host.split(',').map(x => x.split(':')[0]),
+    port            : Array.isArray(port) ? port : host.split(',').map(x => parseInt(x.split(':')[1] || port)),
+    path            : o.path || host.indexOf('/') > -1 && host + '/.s.PGSQL.' + port,
+    database        : o.database || o.db || (url.pathname || '').slice(1) || env.PGDATABASE || user,
+    user            : user,
+    pass            : o.pass || o.password || url.password || env.PGPASSWORD || '',
+    ...Object.entries(defaults).reduce(
+      (acc, [k, d]) => {
+        const value = k in o ? o[k] : k in query
+          ? (query[k] === 'disable' || query[k] === 'false' ? false : query[k])
+          : env['PG' + k.toUpperCase()] || d
+        acc[k] = typeof value === 'string' && ints.includes(k)
+          ? +value
+          : value
+        return acc
+      },
+      {}
+    ),
+    connection      : {
+      application_name: env.PGAPPNAME || 'postgres.js',
+      ...o.connection,
+      ...Object.entries(query).reduce((acc, [k, v]) => (k in defaults || (acc[k] = v), acc), {})
+    },
+    types           : o.types || {},
+    target_session_attrs: tsa(o, url, env),
+    onnotice        : o.onnotice,
+    onnotify        : o.onnotify,
+    onclose         : o.onclose,
+    onparameter     : o.onparameter,
+    socket          : o.socket,
+    transform       : parseTransform(o.transform || { undefined: undefined }),
+    parameters      : {},
+    shared          : { retries: 0, typeArrayMap: {} },
+    ...mergeUserTypes(o.types)
+  }
+}
+
+function tsa(o, url, env) {
+54:    ssl,
+265:    if (!canSSL && ssl === 'prefer')
+272:      ...(ssl === 'require' || ssl === 'allow' || ssl === 'prefer'
+273:        ? { rejectUnauthorized: false }
+274:        : ssl === 'verify-full'
+276:          : typeof ssl === 'object'
+277:            ? ssl
+337:      return ssl ? secure() : connected()
+339:    socket.on('connect', ssl ? secure : connected)
+344:    socket.ssl = ssl
+import { setTimeout as sleep } from "node:timers/promises"
+import type { CompanySlug, FetchResult, Job, SourceConnector } from "@jobsmith/core"
+import { filterStages } from "@jobsmith/core/eligibility"
+import { locations, normalizeJob, optionalText, postingInfo, record, required } from "./connector.ts"
+import { classifyLink } from "./headcount-links.ts"
+
+export interface Window {
+  since: string
+  until: string
+  cursor?: string
+  limit?: number
+}
+
+function counters() {
+  return {
+    records: 0, monthlyUsed: 0, cap: 0, invalid: 0, loginWalls: 0, directAts: 0, companySites: 0,
+    india: 0, developers: 0, discovered: 0,
+  }
+}
+
+export type HeadcountResult = FetchResult & {
+  usage: ReturnType<typeof counters>
+  boards: CompanySlug[]
+  stopped: boolean
+  resume?: Window
+}
+
+function value(field: unknown) {
+  const wrapped = record(field ?? {})
+  return wrapped.state === "known" || wrapped.state === "derived" ? wrapped.value : undefined
+}
+
+function parse(raw: unknown, boards: Map<string, CompanySlug>): Job | null {
+  const row = record(raw)
+  if (row.currentness !== "current" || row.stale || !Array.isArray(row.locations) || !Array.isArray(row.postings)) return null
+  const places = row.locations.map(value).filter(Boolean).map(record)
+  const local = places.filter(place => place.country === "IN")
+  const location = locations((local.length ? local : places).map(place => place.city), places.map(place => place.country))
+  const company = required(value(row.employer_name), "employer")
+  const title = required(value(row.title), "title")
+  const externalId = required(row.job_id, "job ID")
+  let best: Job | undefined
+  for (const item of row.postings) {
+    const post = record(item)
+    const check = record(post.latest_application_check ?? {})
+    if (post.posting_status !== "listed" || check.result === "closed" || check.result === "broken") continue
+    const applyUrl = optionalText(value(post.application_url)) || optionalText(value(post.posting_url))
+    const link = classifyLink(applyUrl)
+    if (!link) continue
+    const credit = record(post.attribution ?? {})
+    let attribution: Job["attribution"]
+    if (credit.required === true) {
+      const url = URL.parse(optionalText(credit.link))
+      if (url?.protocol !== "https:" || !optionalText(credit.text)) continue
+      attribution = { text: required(credit.text, "credit"), link: url.href }
+    }
+    if (link.board) boards.set(link.board.source + "/" + link.board.slug.toLowerCase(), { ...link.board, company })
+    if (best?.linkType === "direct-ats" || (best?.linkType === "company-site" && link.type !== "direct-ats")) continue
+    best = normalizeJob({ source: "headcount", slug: "india", company }, {
+      externalId, title, ...location, description: optionalText(value(row.description)),
+      ...postingInfo(post.source_posted_at, value(row.work_arrangement)),
+      applyUrl, linkType: link.type, attribution,
+    })
+  }
+  return best ?? null
+}
+
+function readNumber(response: Response, name: string) {
+  const text = response.headers.get("X-Data-Records-" + name)
+  if (!text || !/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error("Missing usage")
+  return Number(text)
+}
+
+export function headcount(request: typeof fetch = fetch, pause = () => sleep(1000)):
+    SourceConnector<Window, HeadcountResult> {
+  return {
+    source: "headcount",
+    async fetchJobs(window) {
+      const key = process.env.HEADCOUNT_API_KEY?.trim()
+      const usage = counters()
+      const boards = new Map<string, CompanySlug>()
+      const fail = (error: string, response?: Response): HeadcountResult => ({
+        ok: false, error, status: response?.status, retryAfter: response?.headers.get("retry-after") ?? undefined,
+        usage, boards: [], stopped: false,
+      })
+      if (!key) return fail("HEADCOUNT_API_KEY is absent")
+      const cap = process.env.HEADCOUNT_MONTHLY_CAP?.trim() || "50000"
+      if (!/^\d+$/.test(cap) || Number(cap) > 100_000) return fail("Invalid HEADCOUNT_MONTHLY_CAP")
+      usage.cap = Number(cap)
+      const params = new URLSearchParams({
+        country: "IN", currentness: "current", stale: "false", posting_status: "listed",
+        title_advanced: 'developer OR programmer OR "software engineer" OR "software development" OR SDE OR SWE OR frontend OR backend OR "full stack" OR "software intern" OR "software engineering" OR "mobile engineer"',
+        first_seen_since: window.since, first_seen_until: window.until,
+      })
+      const get = (path: string) => request("https://api.headcountlabs.com/v1/jobs" + path + "?" + params, {
+        headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(30_000),
+      })
+      const jobs: Job[] = []
+      let cursor = window.cursor
+      let limit = window.limit
+      try {
+        // Counts are free. Account usage covers previous runs and other keys, even on a fresh worker.
+        const count = await get("/count")
+        if (!count.ok) return fail("Headcount count HTTP " + count.status, count)
+        usage.monthlyUsed = readNumber(count, "Used")
+        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, "Remaining"))
+        limit ??= Math.min(250, remaining)
+        const seen = new Set<string>()
+        while (limit > 0 && limit <= remaining) {
+          params.set("limit", String(limit))
+          if (cursor) {
+            if (seen.has(cursor)) return fail("Repeated Headcount cursor")
+            seen.add(cursor)
+            params.set("cursor", cursor)
+          }
+          await pause()
+          const response = await get("")
+          if (!response.ok) return fail("Headcount HTTP " + response.status, response)
+          const body = record(await response.json())
+          if (!Array.isArray(body.data)) return fail("Invalid Headcount page")
+          usage.records += body.data.length
+          if (body.data.length > limit || readNumber(response, "Charged") !== body.data.length) {
+            return fail("Unexpected Headcount record count")
+          }
+          usage.monthlyUsed = Math.max(usage.monthlyUsed + body.data.length, readNumber(response, "Used"))
+          remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(response, "Remaining"))
+          for (const row of body.data) {
+            let job: Job | null
+            try { job = parse(row, boards) } catch { job = null }
+            if (!job) usage.invalid++
+            else if (job.linkType === "login-wall") usage.loginWalls++
+            else {
+              if (job.linkType === "direct-ats") usage.directAts++
+              else usage.companySites++
+              jobs.push(job)
+            }
+          }
+          if (body.next_cursor === null) {
+            cursor = undefined
+            break
+          }
+          if (!body.data.length) return fail("Empty Headcount page with cursor")
+          cursor = required(body.next_cursor, "cursor")
+        }
+        const filtered = filterStages(jobs)
+        usage.india = filtered.india
+        usage.developers = filtered.developers
+        usage.discovered = boards.size
+        const stopped = !!cursor || limit <= 0
+        return {
+          ok: true, jobs: filtered.jobs, before: usage.records, after: filtered.jobs.length,
+          boards: [...boards.values()], usage, stopped,
+          resume: cursor ? { ...window, cursor, limit } : undefined,
+        }
+      } catch {
+        // Do not expose request headers, token-bearing errors or response bodies in worker logs.
+        return fail("Headcount request, response or usage headers invalid")
+      }
+    },
+  }
+}
+
+2026-12-22T14:15:17.214264Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+exec
+/bin/bash -lc "set -o pipefail
+cat > packages/sources/test/headcount.test.ts <<'TS'
+import assert from \"node:assert/strict\"
+import test from \"node:test\"
+import { classifyLink, headcount } from \"../src/index.ts\"
+
+const window = { since: \"2026-11-01T00:00:00Z\", until: \"2026-11-02T00:00:00Z\" }
+const known = (value: unknown) => ({ state: \"known\", value })
+const posting = (url: string) => ({
+  posting_status: \"listed\", application_url: known(url), source_posted_at: \"2026-10-30\",
+})
+const job = {
+  job_id: \"1\", currentness: \"current\", employer_name: known(\"Example\"), title: known(\"Software Engineer I\"),
+  description: known(\"React and TypeScript\"), work_arrangement: { state: \"derived\", value: \"remote\" },
+  locations: [known({ city: \"Bengaluru\", country: \"IN\" })],
+  postings: [posting(\"https://careers.example.org/1\")],
+}
+function page(used: number, data: unknown[] = [], next_cursor: string | null = null) {
+  return Response.json({ data, next_cursor }, { headers: {
+    \"X-Data-Records-Used\": String(used), \"X-Data-Records-Remaining\": String(100000 - used),
+    \"X-Data-Records-Charged\": String(data.length),
+  } })
+}
+
+function fixture(...pages: Response[]) {
+  const calls: { url: URL; init?: RequestInit }[] = []
+  const connector = headcount(async (url, init) => {
+    calls.push({ url: new URL(String(url)), init })
+    return pages.shift() ?? new Response(null, { status: 500 })
+  }, async () => {})
+  return { calls, run: () => connector.fetchJobs(window) }
+}
+
+// Test files run in isolated processes. Never use an inherited API key for fixtures.
+test.beforeEach(() => {
+  process.env.HEADCOUNT_API_KEY = \"fixture\"
+  delete process.env.HEADCOUNT_MONTHLY_CAP
+})
+
+test(\"wrapped fields, public posting selection, seniority, country and rejected records are counted\", async () => {
+  const credit = { required: true, text: \"Source\", link: \"https://example.org/\" }
+  const data = [
+    { ...job, postings: [...job.postings, { ...posting(\"https://jobs.lever.co/example/1\"), attribution: credit }] },
+    { ...job, job_id: \"2\", description: { state: \"source_omitted\" } },
+    { ...job, postings: [posting(\"https://example.org/login\")] },
+    { ...job, postings: [posting(\"javascript:void(0)\")] },
+    { ...job, employer_name: { state: \"source_omitted\", value: \"ignored\" } },
+    { ...job, description: known(\"Requires 5 years of experience\") },
+    { ...job, title: known(\"Senior Developer\") },
+    { ...job, title: known(\"Analyst\") },
+    { ...job, locations: [known({ country: \"GB\", city: \"London\" })] },
+    { ...job, stale: true },
+    { ...job, postings: [{ ...job.postings[0], latest_application_check: { result: \"closed\" } }] },
+  ]
+  const { calls, run } = fixture(page(20), page(31, data))
+  const result = await run()
+  assert.ok(result.ok)
+  assert.deepEqual(result.usage, { records: 11, monthlyUsed: 31, cap: 50000, invalid: 4, loginWalls: 1,
+    directAts: 1, companySites: 5, india: 5, developers: 4, discovered: 1 })
+  assert.deepEqual([result.before, result.after], [11, 2])
+  assert.deepEqual(result.boards, [{ source: \"lever\", company: \"Example\", slug: \"example\" }])
+  assert.deepEqual(result.jobs[0], {
+    source: \"headcount\", slug: \"india\", company: \"Example\", externalId: \"1\", title: \"Software Engineer I\",
+    location: \"Bengaluru\", countries: [\"IN\"], skills: [\"React\", \"TypeScript\"], remote: true,
+    description: \"React and TypeScript\", postedAt: \"2026-10-30T00:00:00.000Z\",
+    linkType: \"direct-ats\", applyUrl: \"https://jobs.lever.co/example/1\", attribution: { text: credit.text, link: credit.link },
+  })
+  assert.equal(result.jobs[1]?.linkType, \"company-site\")
+  assert.equal(result.jobs[1]?.description, \"\")
+  assert.deepEqual(calls.map(call => call.url.pathname), [\"/v1/jobs/count\", \"/v1/jobs\"])
+  for (const { url, init } of calls) {
+    assert.equal(url.origin, \"https://api.headcountlabs.com\")
+    assert.equal(url.searchParams.get(\"country\"), \"IN\")
+    assert.equal(url.searchParams.get(\"first_seen_since\"), window.since)
+    assert.equal(url.searchParams.get(\"first_seen_until\"), window.until)
+    assert.ok(url.searchParams.get(\"title_advanced\")?.includes(\"developer\"))
+    assert.equal(new Headers(init?.headers).get(\"Authorization\"), \"Bearer fixture\")
+    assert.equal(init?.redirect, \"error\")
+    assert.ok("'!url.href.includes("fixture"))
+  }
+})
+
+test("only supported ATS hosts and posting paths yield board slugs", () => {
+  for (const [source, path] of Object.entries({
+    greenhouse: "job-boards.greenhouse.io/acme/jobs/1", lever: "jobs.lever.co/acme/2/apply",
+    ashby: "jobs.ashbyhq.com/acme/3", workable: "apply.workable.com/acme/j/4/",
+    smartrecruiters: "jobs.smartrecruiters.com/acme/5", recruitee: "acme.recruitee.com/o/6",
+  })) {
+    assert.deepEqual(classifyLink("https://" + path), { type: "direct-ats", board: { source, slug: "acme" } })
+  }
+  for (const path of ["www.linkedin.com/jobs/1", "naukri.com/1", "internshala.com/1", "jobs.lever.co/acme/login",
+    "auth.example.org/1", "example.org/sign-in?next=1"]) {
+    assert.equal(classifyLink("https://" + path)?.type, "login-wall")
+  }
+  assert.equal(classifyLink("https://jobs.lever.co.evil.invalid/acme/1")?.board, undefined)
+  assert.equal(classifyLink("https://user@example.org"), null)
+  assert.equal(classifyLink("http://example.org"), null)
+})
+
+test("absent key and invalid cap make no requests, absent usage fails closed", async () => {
+  const f = fixture(Response.json({ count: 1 }))
+  delete process.env.HEADCOUNT_API_KEY
+  assert.equal((await f.run()).ok, false)
+  process.env.HEADCOUNT_API_KEY = "fixture"
+  for (const cap of ["100001", "-1", "five", "1.5"]) {
+    process.env.HEADCOUNT_MONTHLY_CAP = cap
+    assert.equal((await f.run()).ok, false)
+  }
+  assert.equal(f.calls.length, 0)
+  process.env.HEADCOUNT_MONTHLY_CAP = "100"
+  assert.equal((await f.run()).ok, false)
+  assert.equal(f.calls.length, 1)
+})
+
+test("usage at cap stops after a free count and a short budget bounds the very first page", async () => {
+  process.env.HEADCOUNT_MONTHLY_CAP = "10"
+  const full = fixture(page(10))
+  assert.equal((await full.run()).stopped, true)
+  assert.equal(full.calls.length, 1)
+  const near = fixture(page(8), page(10, [job, null], "next"))
+  const result = await near.run()
+  assert.ok(result.ok && result.stopped)
+  assert.equal(near.calls.length, 2)
+  assert.equal(near.calls[1]?.url.searchParams.get("limit"), "2")
+  assert.deepEqual(result.resume, { ...window, cursor: "next", limit: 2 })
+  assert.equal(result.usage.records, 2)
+  assert.equal(result.usage.invalid, 1)
+})
+
+test("opaque cursors retain page size and account usage can halt a walk before its next page", async () => {
+  const f = fixture(page(0), page(1, [job], "a+b/c"), page(49990, [{ ...job, job_id: "2" }], "more"))
+  const result = await f.run()
+  assert.ok(result.ok && result.stopped)
+  assert.equal(result.usage.records, 2)
+  assert.equal(f.calls.length, 3)
+  assert.equal(f.calls[2]?.url.searchParams.get("cursor"), "a+b/c")
+  assert.deepEqual(f.calls.slice(1).map(c => c.url.searchParams.get("limit")), ["250", "250"])
+})
+
+test("HTTP errors expose retry guidance without echoing secrets or retrying", async () => {
+  const f = fixture(page(5), new Response("fixture", { status: 429, headers: { "retry-after": "30" } }))
+  const result = await f.run()
+  assert.ok(!result.ok)
+  assert.equal(result.retryAfter, "30")
+  assert.equal(f.calls.length, 2)
+  assert.ok(!JSON.stringify(result).includes("fixture"))
+})
+TS
+cat > apps/worker/test/headcount.test.ts <<'"'TS'
+import assert from \"node:assert/strict\"
+import { mkdtempSync, readFileSync, rmSync } from \"node:fs\"
+import { tmpdir } from \"node:os\"
+import { join } from \"node:path\"
+import { pathToFileURL } from \"node:url\"
+import test from \"node:test\"
+import { localStorage } from \"@jobsmith/core/storage\"
+import { headcount } from \"@jobsmith/sources\"
+import { refreshHeadcount } from \"../src/headcount.ts\"
+import { saveResults } from \"../src/snapshot.ts\"
+import { fixtureRun } from \"./fixtures.ts\"
+
+const wrap = (value: unknown) => ({ state: \"known\", value })
+const row = {
+  job_id: \"one\", currentness: \"current\", employer_name: wrap(\" TEST Greenhouse \"), title: wrap(\"Frontend Developer\"),
+  locations: [wrap({ country: \"IN\", city: \"Bangalore\" })],
+  postings: [{ posting_status: \"listed\", application_url: wrap(\"https://jobs.ashbyhq.com/new-board/one\") }],
+}
+function source(data: unknown[], cursor: string | null = null, used = 0) {
+  const calls: URL[] = []
+  const connector = headcount(async input => {
+    const url = new URL(String(input))
+    calls.push(url)
+    const count = url.pathname.endsWith(\"/count\")
+    const charged = count ? 0 : data.length
+    return Response.json(count ? { count: data.length } : { data, next_cursor: cursor }, { headers: {
+      \"X-Data-Records-Used\": String(used + charged), \"X-Data-Records-Remaining\": String(100000 - used - charged),
+      \"X-Data-Records-Charged\": String(charged),
+    } })
+  }, async () => {})
+  return { calls, connector }
+}
+
+test.beforeEach(() => {
+  process.env.HEADCOUNT_API_KEY = \"fixture\"
+  delete process.env.HEADCOUNT_MONTHLY_CAP
+})
+
+const start = Date.UTC(2026, 11, 1)
+test(\"ATS plus Headcount dedupes by company, title and city and persists the other references\", async t => {
+  const dir = mkdtempSync(join(tmpdir(), \"merge-\"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, \"state.sqlite\")
+  const { feed } = await refreshHeadcount(path, source([row, {
+    ...row, job_id: \"two\", locations: [wrap({ city: \"Pune\", country: \"IN\" })],
+  }]).connector, start)
+  assert.ok(feed)
+  const result = await fixtureRun(() => {}, feed)
+  assert.deepEqual(result.counts, {
+    boardsAttempted: 6, boardsFetched: 6, sourcesFetched: 7, returned: 13, fetched: 12,
+    india: 11, developers: 10, afterFilter: 9, afterDedupe: 7,
+    headcount: { returned: 2, status: \"complete\", invalid: 0, loginWalls: 0, directAts: 2, companySites: 0,
+      eligible: 2, cached: 0, expired: 0, addedBoards: 1, merged: 9 },
+  })
+  const store = localStorage()
+  t.after(() => store.close())
+  const url = pathToFileURL(join(dir, \"jobs.json\"))
+  assert.ok(await saveResults(result, store, url))
+  const data = JSON.parse(readFileSync(url, \"utf8\"))
+  assert.equal(data.jobs.length, 7)
+  assert.equal(data.jobs.at(-1).linkType, \"direct-ats\")
+  assert.equal(data.jobs.at(-1).location, \"Pune\")
+  assert.ok("'!JSON.stringify(data).includes("monthlyUsed"))
+  const stored = await store.getJob("greenhouse/fixture/1")
+  assert.deepEqual(stored?.alternatives.map(j => j.source), ["greenhouse", "headcount"])
+  const second = source([])
+  const next = await refreshHeadcount(path, second.connector, start + 1000)
+  assert.equal(second.calls[0]?.searchParams.get("first_seen_since"), new Date(start).toISOString())
+  assert.equal(next.boards.filter(b => b.slug === "new-board").length, 1)
+  const cached = await fixtureRun(() => {}, next.feed)
+  assert.equal(cached.counts.headcount?.cached, 2)
+  assert.equal(cached.jobs.length, 7)
+  const expired = await refreshHeadcount(path, source([]).connector, start + 31 * 86_400_000)
+  assert.equal(expired.feed?.expired, 2)
+  assert.equal(expired.feed?.jobs.length, 0)
+})
+
+test("a capped walk resumes the same window after rollover and a failed read keeps the checkpoint", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "resume-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, "state.sqlite")
+  process.env.HEADCOUNT_MONTHLY_CAP = "1"
+  const first = await refreshHeadcount(path, source([row], "resume").connector, start)
+  assert.ok(first.feed?.result.stopped)
+  const failed = await refreshHeadcount(path, headcount(async () => new Response(null, { status: 503 })), start + 1)
+  assert.equal(failed.feed?.result.ok, false)
+  assert.equal(failed.feed?.jobs.length, 1)
+  const second = source([])
+  const resumed = await refreshHeadcount(path, second.connector, start + 2)
+  assert.equal(second.calls[1]?.searchParams.get("cursor"), "resume")
+  assert.equal(second.calls[1]?.searchParams.get("first_seen_until"), new Date(start).toISOString())
+  assert.equal(second.calls[1]?.searchParams.get("limit"), "1")
+  assert.equal(resumed.feed?.result.stopped, false)
+})
+TS
+node --input-type=commonjs <<'"'NODE'
+const fs=require(\"fs\"), p='apps/worker/test/fixtures.ts'
+fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('import { runPipeline','import type { Feed } from \"../src/headcount.ts\"\\nimport { runPipeline').replace('log: (line: string) => void)', 'log: (line: string) => void, feed?: Feed)').replace('boards, responses, log)','boards, responses, log, feed)'))
+NODE
+npm run typecheck & checker="'$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+ succeeded in 10457ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+ℹ tests 61
+ℹ suites 0
+ℹ pass 50
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 2402.467677
+
+> typecheck
+> tsc --noEmit
+
+
+codex
+The merge fixture produced 7 distinct listings from 9 eligible postings. It grouped Bangalore and Bengaluru together, kept Pune separate, and saved the other source links in storage. The quota fixtures also passed, including resuming a capped page after a failed refresh. I’ll finish the web counts and attribution, then run the full checks.
+exec
+/bin/bash -lc "git status --short; cat packages/core/src/storage.ts; cat apps/worker/src/headcount.ts; rg \"skip|chromium|PLAYWRIGHT\" apps/agent/test/agent.test.ts; ls -l ~/Library/Caches/ms-playwright/; ls /private/tmp | grep -E 'chrom|playwright'" in /Users/mj/Desktop/jobsmith
+ exited 1 in 0ms:
+ M .gitignore
+ M apps/agent/src/index.ts
+ M apps/web/app/jobs/data.ts
+ M apps/worker/src/cli.ts
+ M apps/worker/src/jobs.ts
+ M apps/worker/src/pipeline.ts
+ M apps/worker/src/snapshot.ts
+ M apps/worker/test/fixtures.ts
+ M bridge/RESULT.md
+ M package-lock.json
+ M packages/core/package.json
+ M packages/core/src/index.ts
+ M packages/sources/src/connector.ts
+ M packages/sources/src/index.ts
+?? .env.example
+?? apps/worker/src/headcount.ts
+?? apps/worker/test/headcount.test.ts
+?? packages/core/migrations/
+?? packages/core/src/eligibility.ts
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+?? packages/sources/src/headcount-links.ts
+?? packages/sources/src/headcount.ts
+?? packages/sources/test/headcount.test.ts
+import { readFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import postgres from "postgres"
+import type { Job, PlanGate, Profile } from "./index.ts"
+import type { ApplicationKey, Outcome } from "./tracker.ts"
+
+export type StoredJob = Job & { id: string; alternatives: readonly Job[] }
+export type User = { id: string; authSubject: string } & NonNullable<Parameters<PlanGate>[0]>
+export type StoredProfile = Profile & { resumeRef?: string }
+export type StoredApplication = ApplicationKey & { id: string }
+export type TrackerEntry = { runId: string; outcome: Outcome }
+
+export interface Storage {
+  saveJob(job: StoredJob, lastSeenAt: string): Promise<void>
+  getJob(id: string): Promise<StoredJob | null>
+  saveUser(user: User): Promise<void>
+  getUser(id: string): Promise<User | null>
+  saveProfile(profile: StoredProfile): Promise<void>
+  getProfile(userId: string): Promise<StoredProfile | null>
+  createApplication(application: StoredApplication): Promise<void>
+  getApplication(key: ApplicationKey): Promise<StoredApplication | null>
+  appendTracker(applicationId: string, entry: TrackerEntry): Promise<void>
+  history(applicationId: string): Promise<TrackerEntry[]>
+  close(): Promise<void>
+}
+
+type Query = (statement: string, values: string[]) => Promise<readonly Record<string, unknown>[]>
+
+// Statements are fixed here. All caller values, including serialized objects, are bound separately.
+function repository(query: Query, close: Storage["close"]): Storage {
+  return {
+    async saveJob(job, lastSeenAt) {
+      await query(`INSERT INTO jobs (id, data, last_seen_at) VALUES ($1, $2, $3)
+        ON CONFLICT (id) DO UPDATE SET data = excluded.data, last_seen_at = excluded.last_seen_at`,
+        [job.id, JSON.stringify(job), lastSeenAt])
+    },
+    async getJob(id) {
+      const [row] = await query("SELECT data FROM jobs WHERE id = $1", [id])
+      return row ? JSON.parse(String(row.data)) : null
+    },
+    async saveUser(user) {
+      await query(`INSERT INTO users (id, auth_subject, plan, active) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (id) DO UPDATE SET plan = excluded.plan, active = excluded.active`,
+        [user.id, user.authSubject, user.plan, user.active ? "1" : "0"])
+    },
+    async getUser(id) {
+      const [row] = await query("SELECT auth_subject, plan, active FROM users WHERE id = $1", [id])
+      return row ? { id, authSubject: String(row.auth_subject), plan: row.plan as User["plan"],
+        active: row.active === true || row.active === 1 } : null
+    },
+    async saveProfile(profile) {
+      await query(`INSERT INTO profiles (user_id, data) VALUES ($1, $2)
+        ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`,
+        [profile.userId, JSON.stringify(profile)])
+    },
+    async getProfile(userId) {
+      const [row] = await query("SELECT data FROM profiles WHERE user_id = $1", [userId])
+      return row ? JSON.parse(String(row.data)) : null
+    },
+    async createApplication({ id, userId, jobId }) {
+      await query("INSERT INTO applications (id, user_id, job_id) VALUES ($1, $2, $3)", [id, userId, jobId])
+    },
+    async getApplication({ userId, jobId }) {
+      const [row] = await query("SELECT id FROM applications WHERE user_id = $1 AND job_id = $2", [userId, jobId])
+      return row ? { id: String(row.id), userId, jobId } : null
+    },
+    async appendTracker(applicationId, { runId, outcome }) {
+      if (outcome.state === "submitted" && !outcome.confirmation.trim()) throw new Error("Missing confirmation")
+      await query("INSERT INTO tracker (run_id, application_id, state, outcome) VALUES ($1, $2, $3, $4)",
+        [runId, applicationId, outcome.state, JSON.stringify(outcome)])
+    },
+    async history(applicationId) {
+      const rows = await query(`SELECT run_id, outcome FROM tracker
+        WHERE application_id = $1 ORDER BY recorded_at, run_id`, [applicationId])
+      return rows.map(row => ({ runId: String(row.run_id), outcome: JSON.parse(String(row.outcome)) }))
+    },
+    close,
+  }
+}
+
+export function localStorage(path = ":memory:"): Storage {
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true })
+  db.exec(readFileSync(new URL("../migrations/001_initial.sql", import.meta.url), "utf8"))
+  return repository(async (sql, args) => db.prepare(sql.replace(/\$\d+/g, "?")).all(...args),
+    async () => db.close())
+}
+
+export function openStorage(localPath?: string): Storage {
+  const url = process.env.DATABASE_URL?.trim()
+  if (!url) return localStorage(localPath)
+  // Postgres.js connects lazily. Never migrate an external database from a worker.
+  const sql = postgres(url, { max: 2, connect_timeout: 10, prepare: false })
+  return repository(async (statement, values) => sql.unsafe(statement, values), () => sql.end())
+}
+import { DatabaseSync } from "node:sqlite"
+import type { CompanySlug, Job } from "@jobsmith/core"
+import { headcount, type HeadcountWindow } from "@jobsmith/sources"
+import { boards } from "./boards.ts"
+
+interface State {
+  since: string
+  resume?: HeadcountWindow
+  boards: CompanySlug[]
+  cache: { job: Job; received: number }[]
+}
+
+const month = 30 * 86_400_000
+const boardKey = (b: CompanySlug) => b.source + "/" + b.slug.toLowerCase()
+
+// Keep the cursor, the corresponding page of jobs and discovered boards together.
+// BEGIN IMMEDIATE serializes the account check and fetch across local processes.
+export async function refreshHeadcount(path: string, connector = headcount(), now = Date.now()) {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS sync (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+    const row = db.prepare("SELECT data FROM sync WHERE id = 1").get()
+    const state: State = row ? JSON.parse(String(row.data)) : {
+      since: new Date(now - month).toISOString(), boards: [], cache: [],
+    }
+    const all = new Map([...boards, ...state.boards].map(board => [boardKey(board), board]))
+    const currentBoards = [...all.values()]
+    if (!process.env.HEADCOUNT_API_KEY?.trim()) return { boards: currentBoards }
+
+    const window = state.resume ?? { since: state.since, until: new Date(now).toISOString() }
+    const result = await connector.fetchJobs(window)
+    const cache = new Map(state.cache.filter(item => item.received > now - month)
+      .map(item => [item.job.externalId, item]))
+    const expired = state.cache.length - cache.size
+    if (result.ok) {
+      for (const board of result.boards) {
+        if (!all.has(boardKey(board))) all.set(boardKey(board), board)
+      }
+      for (const job of result.jobs) cache.set(job.externalId, { job, received: now })
+      state.cache = [...cache.values()]
+      state.boards = [...all.values()].slice(boards.length)
+      state.resume = result.resume
+      if (!result.stopped) state.since = window.until
+      db.prepare("INSERT OR REPLACE INTO sync VALUES (1, ?)").run(JSON.stringify(state))
+    }
+    db.exec("COMMIT")
+    return {
+      boards: currentBoards,
+      feed: { result, expired, addedBoards: all.size - currentBoards.length,
+        jobs: [...cache.values()].map(item => item.job) },
+    }
+  } finally {
+    db.close()
+  }
+}
+
+export type Feed = Awaited<ReturnType<typeof refreshHeadcount>>["feed"]
+import { chromium, type Browser } from "playwright"
+      browser = await chromium.launch()
+      unavailable = "Chromium is missing. Run npx playwright install chromium."
+  if (unavailable) t.skip(unavailable)
+ls: /Users/mj/Library/Caches/ms-playwright/: No such file or directory
+
+exec
+/bin/bash -lc 'ls -l node_modules/.bin/playwright* node_modules/playwright/cli.js; PLAYWRIGHT_BROWSERS_PATH=/private/tmp/jobsmith-postgres.fR23Fdsj/browsers node node_modules/playwright/cli.js install --only-shell chromium' in /Users/mj/Desktop/jobsmith
+ exited 1 in 1356ms:
+ls: node_modules/.bin/playwright*: No such file or directory
+-rwxr--r--  1 mj  staff  713 May 22  2026 node_modules/playwright/cli.js
+Downloading Chromium Headless Shell 143.0.7499.4 (playwright build v1200)[2m from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1200/chromium-headless-shell-mac.zip[22m
+(node:10215) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Error: getaddrinfo ENOTFOUND cdn.playwright.dev
+    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:internal/dns/promises:101:17) {
+  errno: -3008,
+  code: 'ENOTFOUND',
+  syscall: 'getaddrinfo',
+  hostname: 'cdn.playwright.dev'
+}
+Downloading Chromium Headless Shell 143.0.7499.4 (playwright build v1200)[2m from https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/chromium/1200/chromium-headless-shell-mac.zip[22m
+(node:10217) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Error: getaddrinfo ENOTFOUND playwright.download.prss.microsoft.com
+    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:internal/dns/promises:101:17) {
+  errno: -3008,
+  code: 'ENOTFOUND',
+  syscall: 'getaddrinfo',
+  hostname: 'playwright.download.prss.microsoft.com'
+}
+Downloading Chromium Headless Shell 143.0.7499.4 (playwright build v1200)[2m from https://cdn.playwright.dev/builds/chromium/1200/chromium-headless-shell-mac.zip[22m
+(node:10218) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Error: getaddrinfo ENOTFOUND cdn.playwright.dev
+    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:internal/dns/promises:101:17) {
+  errno: -3008,
+  code: 'ENOTFOUND',
+  syscall: 'getaddrinfo',
+  hostname: 'cdn.playwright.dev'
+}
+Downloading Chromium Headless Shell 143.0.7499.4 (playwright build v1200)[2m from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1200/chromium-headless-shell-mac.zip[22m
+(node:10219) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Error: getaddrinfo ENOTFOUND cdn.playwright.dev
+    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:internal/dns/promises:101:17) {
+  errno: -3008,
+  code: 'ENOTFOUND',
+  syscall: 'getaddrinfo',
+  hostname: 'cdn.playwright.dev'
+}
+Downloading Chromium Headless Shell 143.0.7499.4 (playwright build v1200)[2m from https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/chromium/1200/chromium-headless-shell-mac.zip[22m
+(node:10220) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Error: getaddrinfo ENOTFOUND playwright.download.prss.microsoft.com
+    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:internal/dns/promises:101:17) {
+  errno: -3008,
+  code: 'ENOTFOUND',
+  syscall: 'getaddrinfo',
+  hostname: 'playwright.download.prss.microsoft.com'
+}
+Failed to install browsers
+Error: Failed to download Chromium Headless Shell 143.0.7499.4 (playwright build v1200), caused by
+Error: Download failure, code=1
+    at ChildProcess.<anonymous> (/Users/mj/Library/Caches/ms-playwright-go/1.57.0/package/lib/server/registry/browserFetcher.js:94:32)
+    at ChildProcess.emit (node:events:508:28)
+    at ChildProcess._handle.onexit (node:internal/child_process:294:12)
+
+exec
+/bin/bash -lc 'PLAYWRIGHT_BROWSERS_PATH=/private/tmp/jobsmith-postgres.fR23Fdsj/browsers node node_modules/playwright/cli.js install --only-shell chromium' in /Users/mj/Desktop/jobsmith
+2026-12-22T14:16:27.800612Z ERROR codex_app_server::bespoke_event_handling: client approval request failed
+ exited 1:
+2026-12-22T14:16:27.805675Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"approval request failed\")" }
+exec
+/bin/bash -lc 'cat apps/web/app/jobs/page.tsx; cat apps/worker/src/snapshot.ts; git diff --check -- ":!bridge"; git diff -- packages/core/src/index.ts' in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+import { snapshot } from "../snapshot"
+import { dateLabel } from "./data"
+import { JobBoard } from "./board"
+
+export const metadata = { title: "Developer jobs in India · Jobsmith" }
+
+export default function Jobs() {
+  const counts = snapshot?.counts
+  return (
+    <main className="wrap py-10">
+      <p className="label">Fresher &amp; junior · India</p>
+      <h1 className="mt-3 text-4xl font-semibold tracking-tight">Developer jobs</h1>
+      {snapshot && counts && (
+        <details className="mt-3 max-w-3xl text-sm leading-6 text-neutral-400">
+          <summary className="cursor-pointer hover:text-white">
+            Refreshed {dateLabel(snapshot.generatedAt)} · {counts.boardsFetched} of {counts.boardsAttempted} boards
+            {" · "}{counts.sourcesFetched} sources · How we filtered
+          </summary>
+          <p className="mt-2">
+            {counts.returned} returned → {counts.fetched} public → {counts.india} in India → {counts.developers} developer roles
+            {" → "}{counts.afterFilter} without senior requirements we could identify → {counts.afterDedupe} distinct listings.
+            Some boards omit experience or skills. Check the posting before applying.
+          </p>
+          {snapshot.failedBoards.length > 0 && <p>Unavailable boards — {snapshot.failedBoards.join(", ")}</p>}
+        </details>
+      )}
+      <JobBoard jobs={snapshot?.jobs ?? []} available={Boolean(snapshot)} />
+    </main>
+  )
+}
+import { rename, writeFile } from "node:fs/promises"
+import type { JobsSnapshot } from "@jobsmith/core"
+import type { Storage } from "@jobsmith/core/storage"
+import type { runPipeline } from "./pipeline.ts"
+
+type Results = Awaited<ReturnType<typeof runPipeline>>
+
+export function snapshot(result: Results, origin: JobsSnapshot["origin"]): JobsSnapshot {
+  const { counts, failedBoards } = result
+  return {
+    origin, generatedAt: new Date().toISOString(), counts, failedBoards,
+    jobs: result.jobs.map(job => ({
+      id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
+      company: job.company, title: job.title, location: /^in$/i.test(job.location) ? "India" : job.location,
+      remote: job.remote ?? /\bremote\b/i.test(job.location + " " + job.title),
+      source: job.source, slug: job.slug, externalId: job.externalId,
+      ...(job.linkType && { linkType: job.linkType }),
+      ...(job.attribution && { attribution: job.attribution }),
+      applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
+    })),
+  }
+}
+
+export const destination = new URL("../../web/data/jobs.json", import.meta.url)
+
+export async function publish(data: JobsSnapshot, target = destination) {
+  // Do not replace a good snapshot on total failure, or a partial outage
+  // that yields no usable listings. A complete, empty refresh is meaningful.
+  const hc = data.counts.headcount
+  if (!data.counts.boardsFetched && !(hc?.eligible && data.jobs.length)) return false
+  if (!data.jobs.length && (data.failedBoards.length || (hc && hc.status !== "complete"))) return false
+  const temporary = new URL(target.href + "." + process.pid + ".tmp")
+  await writeFile(temporary, JSON.stringify(data, null, 2) + "\n")
+  await rename(temporary, target)
+  return true
+}
+
+export async function saveResults(result: Results, storage: Storage, target = destination) {
+  const data = snapshot(result, "live")
+  for (const [index, job] of result.jobs.entries()) {
+    await storage.saveJob({ ...job, id: data.jobs[index]!.id }, data.generatedAt)
+  }
+  return publish(data, target)
+}
+diff --git a/packages/core/src/index.ts b/packages/core/src/index.ts
+index cb5ecf5..df4fa8c 100644
+--- a/packages/core/src/index.ts
++++ b/packages/core/src/index.ts
+@@ -1,12 +1,17 @@
+-export type Source = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
++export type BoardSource = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
++
++export type Source = BoardSource | "headcount"
+ 
+ export interface CompanySlug {
+-  source: Source
++  source: BoardSource
+   slug: string
+   company: string
+ }
+ 
+-export interface Job extends CompanySlug {
++export interface Job extends Omit<CompanySlug, "source"> {
++  source: Source
++  linkType?: "direct-ats" | "company-site" | "login-wall"
++  attribution?: { text: string; link: string }
+   externalId: string
+   title: string
+   location: string
+@@ -36,6 +41,11 @@ export interface JobsSnapshot {
+     developers: number
+     afterFilter: number
+     afterDedupe: number
++    headcount?: {
++      status: "complete" | "capped" | "failed"
++      returned: number; invalid: number; loginWalls: number; directAts: number; companySites: number
++      eligible: number; cached: number; expired: number; addedBoards: number; merged: number
++    }
+   }
+   failedBoards: string[]
+   jobs: Listing[]
+@@ -51,9 +61,9 @@ export type FetchResult =
+   | ({ ok: true } & JobList)
+   | { ok: false; error: string; status?: number; retryAfter?: string }
+ 
+-export interface SourceConnector {
+-  readonly source: Source
+-  fetchJobs(board: CompanySlug): Promise<FetchResult>
++export interface SourceConnector<Input = CompanySlug, Result extends FetchResult = FetchResult> {
++  readonly source: Input extends CompanySlug ? BoardSource : Source
++  fetchJobs(input: Input): Promise<Result>
+ }
+ 
+ export interface Profile {
+
+web search: 
+web search: site:headcountlabs.com/docs "title_advanced" "OR" Boolean search title limit example
+web search: 
+web search: site:headcountlabs.com/docs "Boolean search with title_advanced" "phrase" quotes operators
+exec
+/bin/bash -lc "set -o pipefail
+cat > apps/web/app/credits.tsx <<'TS'
+import type { Listing } from \"@jobsmith/core\"
+
+export function JobCredits({ job }: { job: Listing }) {
+  if ("'!job.attribution) return null
+  return (
+    <a className="text-xs text-neutral-400 underline" href={job.attribution.link} target="_blank" rel="noopener noreferrer">
+      {job.attribution.text}
+    </a>
+  )
+}
+
+export function HeadcountCredit() {
+  return (
+    <p className="wrap pb-8 text-xs leading-5 text-neutral-400">
+      Job data from <a className="underline" href="https://headcountlabs.com/">Headcount Labs</a>
+      {" "}under <a className="underline" href="https://headcountlabs.com/license/">ODbL 1.0</a>.
+      Job descriptions belong to their employers. Job locations from GeoNames (CC BY 4.0).
+      Company details © OpenStreetMap contributors and Overture Maps.
+    </p>
+  )
+}
+TS
+node --input-type=commonjs <<'"'NODE'
+const fs=require('fs')
+function change(file, fn){fs.writeFileSync(file,fn(fs.readFileSync(file,'utf8')))}
+change('apps/web/app/layout.tsx',s=>s.replace('import \"./globals.css\"','import { snapshot } from \"./snapshot\"\\nimport { HeadcountCredit } from \"./credits\"\\nimport \"./globals.css\"').replace('        {children}', '        {children}\\n        {snapshot?.counts.headcount && <HeadcountCredit />}'))
+change('apps/web/app/page.tsx',s=>s.replace('import { Stack }', 'import { JobCredits } from \"./credits\"\\nimport { Stack }').replace('<a key={job.id} className=\"group block border-t border-neutral-800 py-4\"\\n                href={job.applyUrl} target=\"_blank\" rel=\"noopener noreferrer\">\\n                <p className=\"text-sm text-neutral-400\">{job.company} · {job.location}</p>\\n                <p className=\"mt-1 font-medium group-hover:underline\">{job.title} ↗</p>\\n              </a>',"'`<div key={job.id} className="border-t border-neutral-800 py-4">
+                <a className="group block" href={job.applyUrl} target="_blank" rel="noopener noreferrer">
+                  <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
+                  <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
+                </a>
+                <JobCredits job={job} />
+              </div>`))
+change('"'apps/web/app/jobs/board.tsx',s=>s.replace('import type { Listing }','import { JobCredits } from \"../credits\"\\nimport type { Listing }').replace('                <div className=\"my-5', '                <JobCredits job={job} />\\n                <div className=\"my-5'))
+change('apps/web/app/jobs/page.tsx',s=>s.replace('  return (','  const feed = counts?.headcount\\n  return (').replace('identify → {counts.afterDedupe} distinct listings.',"'`identify
+            {feed && <> + {feed.cached} cached matches → {feed.merged} combined</>}
+            {" → "}{counts.afterDedupe} distinct listings.`).replace('"'          {snapshot.failedBoards',"'`          {feed && (
+            <p className="mt-2">
+              Headcount Labs refresh {feed.status} · {feed.returned} returned, {feed.directAts} direct ATS links,
+              {" "}{feed.companySites} company links, {feed.loginWalls} login walls and {feed.invalid} unavailable.
+              {" "}{feed.eligible} qualified. {feed.expired} cached listings expired.
+            </p>
+          )}
+          {snapshot.failedBoards`))
+change('"'packages/sources/src/headcount-links.ts',s=>s.replace('  const host = url.hostname',"'`  const host = url.hostname
+  let path: string
+  try { path = decodeURIComponent(url.pathname + url.search + url.hash) } catch { return null }`).replace('"'test(\\n      decodeURIComponent(url.pathname + url.search + url.hash))','test(path)').replace('  return { type: \"company-site\" }',"'`  if (/(''^|'"\\\\.)(?:myworkdayjobs\\\\.com|myworkdaysite\\\\.com|icims\\\\.com|taleo\\\\.net|successfactors\\\\.(?:com|eu)|oraclecloud\\\\.com)"'$/.test(host)
+    || host === "apply.workable.com" || host === "jobs.smartrecruiters.com") return { type: "direct-ats" }
+  return { type: "company-site" }`))
+change('"'packages/core/src/storage.ts',s=>s.replace('  const sql = postgres(url, { max: 2, connect_timeout: 10, prepare: false })',"'`  const target = URL.parse(url)
+  if (!target || !["postgres:", "postgresql:"].includes(target.protocol) || !target.hostname) {
+    throw new Error("Invalid DATABASE_URL")
+  }
+  const sql = postgres(url, {
+    max: 2, connect_timeout: 10, prepare: false,
+    ...(target.hostname.endsWith(".neon.tech") && { ssl: "verify-full" as const }),
+  })`))
+change('"'packages/core/test/storage.test.ts',s=>s.replace('import { localStorage,','import { localStorage, openStorage,')+"'`
+test("a malformed DATABASE_URL fails without printing its contents or falling back to local storage", () => {
+  const previous = process.env.DATABASE_URL
+  try {
+    process.env.DATABASE_URL = "invalid-value"
+    assert.throws(() => openStorage(), { message: "Invalid DATABASE_URL" })
+  } finally {
+    if (previous === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = previous
+  }
+})
+`)
+change('"'packages/sources/src/headcount.ts',s=>s.replace('  const local = places.filter(place => place.country === \"IN\")','  const local = places.filter(place => place.country === \"IN\")').replace('    const link = classifyLink(applyUrl)','    const link = classifyLink(applyUrl)').replace('        title_advanced: \\'developer OR programmer OR \"software engineer\" OR \"software development\" OR SDE OR SWE OR frontend OR backend OR \"full stack\" OR \"software intern\" OR \"software engineering\" OR \"mobile engineer\"\\',',"'`        title_advanced: "(developer OR programmer OR software OR SDE OR SWE OR frontend OR backend OR fullstack " +
+          '"'OR \"full stack\" OR \"mobile engineer\" OR \"web engineer\") AND NOT (senior OR lead OR principal OR staff)',"'`).replace('"'        usage.monthlyUsed = readNumber(count, \"Used\")',"'`        await count.body?.cancel()
+        usage.monthlyUsed = readNumber(count, "Used")`).replace('"'          const body = record(await response.json())',"'`          const charged = readNumber(response, "Charged")
+          usage.records += charged
+          usage.monthlyUsed = Math.max(usage.monthlyUsed + charged, readNumber(response, "Used"))
+          const body = record(await response.json())`).replace('"'          usage.records += body.data.length\\n','').replace('readNumber(response, \"Charged\") "'!== body.data.length'"','charged "'!== body.data.length'"').replace('          usage.monthlyUsed = Math.max(usage.monthlyUsed + body.data.length, readNumber(response, \"Used\"))\\n',''))
+NODE
+npm run typecheck & checker="'$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc "cat packages/sources/src/headcount-links.ts; cat apps/web/app/jobs/page.tsx; cat packages/core/package.json; git diff --stat -- ':"'!bridge'"'; git diff --check -- ':"'!bridge'"'; node -p \"require('fs').readFileSync('packages/sources/src/headcount.ts','utf8').match(/title_advanced: (.*)\\n(.*)/).slice(1).join('').length\"" in /Users/mj/Desktop/jobsmith
+ succeeded in 96ms:
+import type { BoardSource, Job } from "@jobsmith/core"
+
+type Link = {
+  type: NonNullable<Job["linkType"]>
+  board?: { source: BoardSource; slug: string }
+}
+
+// Classify supplied links only. Never visit a page to see if it asks for a login.
+export function classifyLink(href: string): Link | null {
+  const url = URL.parse(href)
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return null
+  const host = url.hostname
+  let path: string
+  try { path = decodeURIComponent(url.pathname + url.search + url.hash) } catch { return null }
+  if (/(^|\.)(linkedin\.com|naukri\.com|internshala\.com|indeed\.com|glassdoor\.com)$/.test(host)
+    || /^(login|auth|accounts|signin|sso)\./.test(host)
+    || /(?:^|[\/?.#=&_-])(?:log-?in|sign-?in|auth|sso|register)(?:$|[\/?.#=&_-])/i.test(path)) return { type: "login-wall" }
+
+  const [, first, second, third] = url.pathname.split("/")
+  const tenant = host.match(/^([a-z0-9-]+)\.recruitee\.com$/)?.[1]
+  let source: BoardSource | undefined
+  if (/^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$/.test(host) && second === "jobs" && third) source = "greenhouse"
+  if (/^jobs(?:\.eu)?\.lever\.co$/.test(host) && second) source = "lever"
+  if (host === "jobs.ashbyhq.com" && second) source = "ashby"
+  if (host === "apply.workable.com" && second === "j" && third) source = "workable"
+  if (host === "jobs.smartrecruiters.com" && second) source = "smartrecruiters"
+  if (tenant && first === "o" && second) source = "recruitee"
+  const slug = tenant ?? first
+  if (source && slug && /^[\w-][\w.-]*$/.test(slug)) {
+    return { type: "direct-ats", board: { source, slug } }
+  }
+  if (/(^|\.)(?:myworkdayjobs\.com|myworkdaysite\.com|icims\.com|taleo\.net|successfactors\.(?:com|eu)|oraclecloud\.com)$/.test(host)
+    || host === "apply.workable.com" || host === "jobs.smartrecruiters.com") return { type: "direct-ats" }
+  return { type: "company-site" }
+}
+import { snapshot } from "../snapshot"
+import { dateLabel } from "./data"
+import { JobBoard } from "./board"
+
+export const metadata = { title: "Developer jobs in India · Jobsmith" }
+
+export default function Jobs() {
+  const counts = snapshot?.counts
+  const feed = counts?.headcount
+  return (
+    <main className="wrap py-10">
+      <p className="label">Fresher &amp; junior · India</p>
+      <h1 className="mt-3 text-4xl font-semibold tracking-tight">Developer jobs</h1>
+      {snapshot && counts && (
+        <details className="mt-3 max-w-3xl text-sm leading-6 text-neutral-400">
+          <summary className="cursor-pointer hover:text-white">
+            Refreshed {dateLabel(snapshot.generatedAt)} · {counts.boardsFetched} of {counts.boardsAttempted} boards
+            {" · "}{counts.sourcesFetched} sources · How we filtered
+          </summary>
+          <p className="mt-2">
+            {counts.returned} returned → {counts.fetched} public → {counts.india} in India → {counts.developers} developer roles
+            {" → "}{counts.afterFilter} without senior requirements we could identify
+            {feed && <> + {feed.cached} cached matches → {feed.merged} combined</>}
+            {" → "}{counts.afterDedupe} distinct listings.
+            Some boards omit experience or skills. Check the posting before applying.
+          </p>
+          {feed && (
+            <p className="mt-2">
+              Headcount Labs refresh {feed.status} · {feed.returned} returned, {feed.directAts} direct ATS links,
+              {" "}{feed.companySites} company links, {feed.loginWalls} login walls and {feed.invalid} unavailable.
+              {" "}{feed.eligible} qualified. {feed.expired} cached listings expired.
+            </p>
+          )}
+          {snapshot.failedBoards.length > 0 && <p>Unavailable boards — {snapshot.failedBoards.join(", ")}</p>}
+        </details>
+      )}
+      <JobBoard jobs={snapshot?.jobs ?? []} available={Boolean(snapshot)} />
+    </main>
+  )
+}
+{
+  "name": "@jobsmith/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tracker": "./src/tracker.ts",
+    "./eligibility": "./src/eligibility.ts",
+    "./storage": "./src/storage.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.7"
+  }
+}
+ .gitignore                        |  2 ++
+ apps/agent/src/index.ts           |  1 +
+ apps/web/app/jobs/board.tsx       |  2 ++
+ apps/web/app/jobs/data.ts         |  2 +-
+ apps/web/app/jobs/page.tsx        | 12 ++++++++-
+ apps/web/app/layout.tsx           |  3 +++
+ apps/web/app/page.tsx             | 13 ++++++----
+ apps/worker/src/cli.ts            | 26 ++++++++++++++++---
+ apps/worker/src/jobs.ts           | 54 +++++++++------------------------------
+ apps/worker/src/pipeline.ts       | 48 ++++++++++++++++++++++++++++------
+ apps/worker/src/snapshot.ts       | 15 ++++++++++-
+ apps/worker/test/fixtures.ts      |  9 ++++---
+ package-lock.json                 | 18 ++++++++++++-
+ packages/core/package.json        |  7 ++++-
+ packages/core/src/index.ts        | 22 +++++++++++-----
+ packages/sources/src/connector.ts |  6 ++---
+ packages/sources/src/index.ts     |  2 ++
+ 17 files changed, 165 insertions(+), 77 deletions(-)
+206
+
+ succeeded in 10456ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+ℹ tests 62
+ℹ suites 0
+ℹ pass 51
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 2700.021089
+
+> typecheck
+> tsc --noEmit
+
+
+codex
+Typecheck passed. The full suite reported 51 passes, 0 failures, and 11 skips because Chromium is missing. DNS blocked the browser download, and the approval request for a retry was rejected. I’ll verify the production build and check that the public snapshot excludes quota details and credentials.
+exec
+/bin/bash -lc 'npm run build' in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc "git status --short; cat packages/sources/src/headcount.ts | tail -96; git diff -- package-lock.json; cat apps/web/data/jobs.json | head -22; node -e 'console.log("'!!process.env.HEADCOUNT_API_KEY?.trim())'"'; git check-ignore .env .jobsmith/headcount.sqlite .jobsmith/jobsmith.sqlite; npm ci --dry-run --ignore-scripts --no-audit --no-fund --offline --cache /private/tmp/jobsmith-postgres.fR23Fdsj | tail -8" in /Users/mj/Desktop/jobsmith
+ succeeded in 1243ms:
+ M .gitignore
+ M apps/agent/src/index.ts
+ M apps/web/app/jobs/board.tsx
+ M apps/web/app/jobs/data.ts
+ M apps/web/app/jobs/page.tsx
+ M apps/web/app/layout.tsx
+ M apps/web/app/page.tsx
+ M apps/worker/src/cli.ts
+ M apps/worker/src/jobs.ts
+ M apps/worker/src/pipeline.ts
+ M apps/worker/src/snapshot.ts
+ M apps/worker/test/fixtures.ts
+ M bridge/RESULT.md
+ M package-lock.json
+ M packages/core/package.json
+ M packages/core/src/index.ts
+ M packages/sources/src/connector.ts
+ M packages/sources/src/index.ts
+?? .env.example
+?? apps/web/app/credits.tsx
+?? apps/worker/src/headcount.ts
+?? apps/worker/test/headcount.test.ts
+?? packages/core/migrations/
+?? packages/core/src/eligibility.ts
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+?? packages/sources/src/headcount-links.ts
+?? packages/sources/src/headcount.ts
+?? packages/sources/test/headcount.test.ts
+  const text = response.headers.get("X-Data-Records-" + name)
+  if (!text || !/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error("Missing usage")
+  return Number(text)
+}
+
+export function headcount(request: typeof fetch = fetch, pause = () => sleep(1000)):
+    SourceConnector<Window, HeadcountResult> {
+  return {
+    source: "headcount",
+    async fetchJobs(window) {
+      const key = process.env.HEADCOUNT_API_KEY?.trim()
+      const usage = counters()
+      const boards = new Map<string, CompanySlug>()
+      const fail = (error: string, response?: Response): HeadcountResult => ({
+        ok: false, error, status: response?.status, retryAfter: response?.headers.get("retry-after") ?? undefined,
+        usage, boards: [], stopped: false,
+      })
+      if (!key) return fail("HEADCOUNT_API_KEY is absent")
+      const cap = process.env.HEADCOUNT_MONTHLY_CAP?.trim() || "50000"
+      if (!/^\d+$/.test(cap) || Number(cap) > 100_000) return fail("Invalid HEADCOUNT_MONTHLY_CAP")
+      usage.cap = Number(cap)
+      const params = new URLSearchParams({
+        country: "IN", currentness: "current", stale: "false", posting_status: "listed",
+        title_advanced: "(developer OR programmer OR software OR SDE OR SWE OR frontend OR backend OR fullstack " +
+          'OR "full stack" OR "mobile engineer" OR "web engineer") AND NOT (senior OR lead OR principal OR staff)',
+        first_seen_since: window.since, first_seen_until: window.until,
+      })
+      const get = (path: string) => request("https://api.headcountlabs.com/v1/jobs" + path + "?" + params, {
+        headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(30_000),
+      })
+      const jobs: Job[] = []
+      let cursor = window.cursor
+      let limit = window.limit
+      try {
+        // Counts are free. Account usage covers previous runs and other keys, even on a fresh worker.
+        const count = await get("/count")
+        if (!count.ok) return fail("Headcount count HTTP " + count.status, count)
+        await count.body?.cancel()
+        usage.monthlyUsed = readNumber(count, "Used")
+        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, "Remaining"))
+        limit ??= Math.min(250, remaining)
+        const seen = new Set<string>()
+        while (limit > 0 && limit <= remaining) {
+          params.set("limit", String(limit))
+          if (cursor) {
+            if (seen.has(cursor)) return fail("Repeated Headcount cursor")
+            seen.add(cursor)
+            params.set("cursor", cursor)
+          }
+          await pause()
+          const response = await get("")
+          if (!response.ok) return fail("Headcount HTTP " + response.status, response)
+          const charged = readNumber(response, "Charged")
+          usage.records += charged
+          usage.monthlyUsed = Math.max(usage.monthlyUsed + charged, readNumber(response, "Used"))
+          const body = record(await response.json())
+          if (!Array.isArray(body.data)) return fail("Invalid Headcount page")
+          if (body.data.length > limit || charged !== body.data.length) {
+            return fail("Unexpected Headcount record count")
+          }
+          remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(response, "Remaining"))
+          for (const row of body.data) {
+            let job: Job | null
+            try { job = parse(row, boards) } catch { job = null }
+            if (!job) usage.invalid++
+            else if (job.linkType === "login-wall") usage.loginWalls++
+            else {
+              if (job.linkType === "direct-ats") usage.directAts++
+              else usage.companySites++
+              jobs.push(job)
+            }
+          }
+          if (body.next_cursor === null) {
+            cursor = undefined
+            break
+          }
+          if (!body.data.length) return fail("Empty Headcount page with cursor")
+          cursor = required(body.next_cursor, "cursor")
+        }
+        const filtered = filterStages(jobs)
+        usage.india = filtered.india
+        usage.developers = filtered.developers
+        usage.discovered = boards.size
+        const stopped = !!cursor || limit <= 0
+        return {
+          ok: true, jobs: filtered.jobs, before: usage.records, after: filtered.jobs.length,
+          boards: [...boards.values()], usage, stopped,
+          resume: cursor ? { ...window, cursor, limit } : undefined,
+        }
+      } catch {
+        // Do not expose request headers, token-bearing errors or response bodies in worker logs.
+        return fail("Headcount request, response or usage headers invalid")
+      }
+    },
+  }
+}
+diff --git a/package-lock.json b/package-lock.json
+index 258d42c..3c4497f 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1644,6 +1644,19 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/postgres": {
++      "version": "3.4.7",
++      "resolved": "https://registry.npmjs.org/postgres/-/postgres-3.4.7.tgz",
++      "integrity": "sha512-Jtc2612XINuBjIl/QTWsV5UvE8UHuNblcO3vVADSrKsrc6RqGX6lOW1cEo3CM2v0XG4Nat8nI+YM7/f26VxXLw==",
++      "license": "Unlicense",
++      "engines": {
++        "node": ">=12"
++      },
++      "funding": {
++        "type": "individual",
++        "url": "https://github.com/sponsors/porsager"
++      }
++    },
+     "node_modules/react": {
+       "version": "19.3.1",
+       "resolved": "https://registry.npmjs.org/react/-/react-19.3.1.tgz",
+@@ -1821,7 +1834,10 @@
+       }
+     },
+     "packages/core": {
+-      "name": "@jobsmith/core"
++      "name": "@jobsmith/core",
++      "dependencies": {
++        "postgres": "3.4.7"
++      }
+     },
+     "packages/resume": {
+       "name": "@jobsmith/resume",
+{
+  "origin": "live",
+  "generatedAt": "2026-12-22T11:45:42.448Z",
+  "counts": {
+    "boardsAttempted": 11,
+    "boardsFetched": 11,
+    "sourcesFetched": 6,
+    "returned": 1361,
+    "fetched": 1361,
+    "india": 327,
+    "developers": 54,
+    "afterFilter": 18,
+    "afterDedupe": 16
+  },
+  "failedBoards": [],
+  "jobs": [
+    {
+      "id": "greenhouse/nice/5078898101",
+      "company": "NICE",
+      "title": "Software Engineer, CX",
+      "location": "India - Pune",
+      "remote": false,
+false
+.env
+.jobsmith/headcount.sqlite
+.jobsmith/jobsmith.sqlite
+add @img/sharp-libvips-linux-arm64 1.3.2
+add @img/sharp-libvips-linux-arm 1.3.2
+add @img/sharp-libvips-darwin-arm64 1.3.2
+add @img/sharp-freebsd-wasm32 0.35.3
+add @img/sharp-darwin-arm64 0.35.3
+change playwright 1.57.0 => 1.57.0
+
+added 53 packages, and changed 1 package in 904ms
+
+exec
+/bin/bash -lc "node -p \"require('./apps/web/data/jobs.json').jobs.map(x=>x.location)\"; cat packages/core/src/eligibility.ts | head -20; git log -3 --oneline" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+[
+  'India - Pune',
+  'Bangalore, India',
+  'Bengaluru',
+  'India - Pune',
+  'Bengaluru',
+  'Bangalore',
+  'Bangalore',
+  'Bengaluru',
+  'Bengaluru',
+  'Bangalore, India',
+  'Bangalore, India',
+  'India (Remote) / Bangalore, India',
+  'Pune',
+  'Bangalore, India',
+  'Bangalore',
+  'Bangalore'
+]
+import type { Job } from "./index.ts"
+
+const india = /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|kochi|cochin|trivandrum|thiruvananthapuram|jaipur|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat)\b/i
+const developer = /\b(?:developers?|programmer|sde|swe|software (?:development )?(?:engineer|engineering intern|intern))\b/i
+const specialty = /\b(?:front[ -]?end|back[ -]?end|full[ -]?stack|web|mobile|android|ios|platform|application|product|java|python|react|node\.js) (?:engineer|intern)\b/i
+const senior = /\b(?:sr|senior|lead|staff|principal|architect|manager|director|head|vp|distinguished|expert|mid[ -]?level)\b/i
+const higherLevel = /\b(?:sde|swe|engineer|developer)[\s-]*(?:iii|iv|v|[3-9])\b/i
+const unrelated = /\b(?:business develop(?:er|ment)|sales|recruiter|advocate|developer relations|technical writer|tester)\b/i
+
+function inIndia({ location, countries }: Job) {
+  // A suffix like Indianapolis, IN is ambiguous.
+  return india.test(location) || /^(?:remote\s*[-/]\s*)?IN$/i.test(location.trim())
+    || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
+}
+
+function normalizeTitle(title: string) {
+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
+}
+
+function isDeveloper(title: string) {
+c59e233 sources: headcount connector and database-ready worker
+693dd65 Serve real jobs from bundled data so production deploys succeed
+f36c032 data: real India junior developer jobs snapshot
+
+ succeeded in 26594ms:
 
 > build
 > npm run build -w @jobsmith/web
-
-
-> prebuild
-> node ../worker/src/cli.ts --prebuild
 
 
 > build
 > next build --webpack
 
 ▲ Next.js 16.3.0 (webpack)
-✓ Running next.config.ts took 65ms
+✓ Running next.config.ts took 175ms
 
   Creating an optimized production build ...
-✓ Compiled successfully in 4.8s
+✓ Compiled successfully in 4.2s
   Running TypeScript ...
-  Finished TypeScript in 4.1s ...
+  Finished TypeScript in 3.5s ...
   Collecting page data using 3 workers ...
   Generating static pages using 3 workers (0/5) ...
   Generating static pages using 3 workers (1/5) 
   Generating static pages using 3 workers (2/5) 
   Generating static pages using 3 workers (3/5) 
-✓ Generating static pages using 3 workers (5/5) in 1205ms
+✓ Generating static pages using 3 workers (5/5) in 852ms
   Finalizing page optimization ...
   Collecting build traces ...
 
@@ -5130,684 +5360,1142 @@ Route (app)
 ○  (Static)  prerendered as static content
 
 
-apply patch
-patch: completed
-/Users/mj/Desktop/jobsmith/EVIDENCE.md
-/Users/mj/Desktop/jobsmith/README.md
-/Users/mj/Desktop/jobsmith/apps/worker/README.md
-diff --git a/EVIDENCE.md b/EVIDENCE.md
-index 907758c6c78b9668fb12f5672fa53fbb3020b190..f024ec3f2c7156ed8f3b9c091c0fefcb5543458d
---- a/EVIDENCE.md
-+++ b/EVIDENCE.md
-@@ -157,6 +157,52 @@
-   mode. The agent dependency tree resolved in the lockfile. Root
-   `npm run typecheck` exited 0 with no diagnostics on Node v24.11.0.
- 
-+### 2026-12-22 — Task 9, official job listings and skill matching
-+
-+- Prompt summary — Publish a counted India junior developer snapshot
-+  from the six official ATS sources. Replace the demo with searchable
-+  listings, explained matches, a local tracker and landing page counts.
-+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
-+- Result — Added a curated 11-board list. The repository had six starter
-+  slugs and the 646-board research total. Added five boards with India
-+  listings in public board search results for
-+  [DoorDash India](https://job-boards.greenhouse.io/doordashindia),
-+  [NICE](https://job-boards.greenhouse.io/nice/jobs/5078898101),
-+  [Hevo Data](https://jobs.lever.co/hevodata?location=Bangalore%2C+India),
-+  [Zimperium](https://jobs.lever.co/zimperium?location=Bangalore%2C+India)
-+  and [BlueOptima](https://jobs.smartrecruiters.com/blueoptima/744000154410554).
-+  Search results informed slug selection only. The worker counts each
-+  stage, checks available experience text and writes a compact snapshot
-+  with official URLs, remote status, skills and available posting dates.
-+  Vercel builds attempt a refresh. Local builds read the existing file.
-+- Website — The homepage uses the latest listings and successful board
-+  and source counts. `/jobs` supports text, role, city, remote and status
-+  filters with visible totals. Skills use the shared match function.
-+  Tracker actions persist in local storage. `/demo` redirects to `/jobs`.
-+  No apply agent behavior changed. No push or deployment was performed.
-+- What went wrong and how it was handled — DNS ENOTFOUND blocked the
-+  initial six-board run and the expanded run. Network approval requests
-+  were rejected. The expanded `npm run worker` exited 1 with 0/11 boards
-+  and 0/6 sources reached, 11 failures and 0 rows at every stage. Live
-+  counts and posting links remain unverified. Failed refreshes without
-+  usable jobs preserve the last file.
-+- **Fixture fallback only** — `node apps/worker/test/fixtures.ts` generated
-+  `apps/web/data/jobs.json` from six synthetic boards. Counts were 11
-+  returned, 10 public, 9 India, 8 developer, 7 non-senior and 6 distinct.
-+  The public pages hide all fixture jobs and counts and show an unavailable
-+  state. **Run `npm run worker` from the repo root with network access to
-+  produce the real snapshot.** Rebuild static pages after a refresh.
-+- Verification — Updated two stale count assertions and narrowed the
-+  types of restored tracker values after a TypeScript error. On Node
-+  24.11.0, `npm run typecheck` exited 0 with no diagnostics. `npm test`
-+  exited 0 with 51 tests, 0 suites, 40 passed, 0 failed, 0 cancelled,
-+  11 skipped for missing Chromium and 0 todo. `npm run build` exited 0
-+  with 5/5 static pages generated. HTML and metadata checks confirmed
-+  the unavailable state, fixture exclusion and 308 redirect. A separate
-+  offline jsdom check exercised six fixture cards, skill selection,
-+  tracker persistence across remount, filtering, empty state and reset.
-+  No browser layout or live Vercel refresh was verified.
-+
- ## Stage 4 — Test
- 
- ### 2026-12-20 — Task 2, offline fixtures and CLI smoke check
-diff --git a/README.md b/README.md
-index c13e52a24935ce4daa16116687ff000bf8f78909..a6fb298e46e6d8f7a094473c041ff7bebc154cb6
---- a/README.md
-+++ b/README.md
-@@ -1,13 +1,14 @@
- # Jobsmith
- 
--[Live demo](https://jobsmith-roan.vercel.app) · [Open the sample dashboard](https://jobsmith-roan.vercel.app/demo)
-+[Jobsmith](https://jobsmith-roan.vercel.app) · [Browse developer jobs](https://jobsmith-roan.vercel.app/jobs)
- 
- Jobsmith helps freshers and junior developers in India find jobs that match
- their resume. Each match shows which skills overlap and which are missing.
- 
--The dashboard uses **labelled demo data**. Try changing a job's status or
--undoing a change. Refreshing resets the tracker. Links open official company
--boards, and the demo never submits an application.
-+Search by company, title or skill and filter by role, city and remote work.
-+Enter comma-separated skills or pick them from the listings. Save, Skip and
-+Applied are personal notes stored in this browser. Select the same action
-+again to undo it. Only the official posting link takes you to an application.
- 
- ## Plans
- 
-@@ -17,7 +18,7 @@
- | Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
- | Advance (planned) | Adds a resume tailored to each job. |
- 
--The Basic agent runs separately from the demo. It pauses for an unknown
-+The Basic agent runs separately from the dashboard. It pauses for an unknown
- question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
- passwords.
- 
-@@ -34,13 +35,15 @@
- ```
- 
- Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
--The worker is a separate, one-time network check. You can start the web demo
--even if the worker cannot reach a board.
-+Run `npm run worker` whenever you want to refresh [the snapshot](apps/web/data/jobs.json)
-+from [the curated boards](apps/worker/src/boards.ts). The worker needs network
-+access. It prints filter counts and exits 1 if any board fails. A partial run
-+can still publish listings. See [refresh behavior](apps/worker/README.md).
- 
--The worker reads six public boards without credentials. It reports raw and
--listed counts per board, jobs and failures per source, and totals before
--filtering, after filtering and after deduplication. If a board fails, the
--worker finishes the others and exits 1. Results stay in memory.
-+The website reads the snapshot at build time. Run `npm run build` again after
-+a refresh for a new production build. Vercel builds attempt a refresh
-+automatically. If only the offline fixture file is present, the website
-+reports that listings are unavailable and hides test jobs and counts.
- 
- The last local run skipped 11 browser tests because Chromium was unavailable.
- [Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
-@@ -50,7 +53,7 @@
- 
- | Workspace | Responsibility |
- | --- | --- |
--| `apps/web` | Next.js, TypeScript and Tailwind landing page and demo dashboard |
-+| `apps/web` | Next.js, TypeScript and Tailwind landing page and searchable job board |
- | `apps/worker` | Fetch, filter, deduplicate and match jobs |
- | `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
- | `packages/core` | Shared job and profile types, skill matching and plan checks |
-diff --git a/apps/web/app/demo/data.ts b/apps/web/app/demo/data.ts
-deleted file mode 100644
-index f2eeabbb1d7313b7bccdd899b0ead930fefa07f9..0000000000000000000000000000000000000000
---- a/apps/web/app/demo/data.ts
-+++ /dev/null
-@@ -1,47 +0,0 @@
--import { match, type Job, type MatchResult, type Profile } from "@jobsmith/core"
--
--export const profile: Profile = {
--  userId: "demo", yearsExperience: 0, skills: ["React", "Node", "TypeScript"],
--}
--
--const jobs: Job[] = [
--  {
--    company: "Razorpay", source: "greenhouse", slug: "razorpaysoftwareprivatelimited",
--    externalId: "demo-1", title: "Frontend Developer", location: "Bengaluru",
--    description: "Build payment interfaces.", skills: ["React", "TypeScript"],
--    applyUrl: "https://job-boards.greenhouse.io/razorpaysoftwareprivatelimited",
--  },
--  {
--    company: "Freshworks", source: "smartrecruiters", slug: "Freshworks",
--    externalId: "demo-2", title: "Junior Full Stack Developer", location: "Chennai",
--    description: "Develop customer support tools.", skills: ["React", "Node", "TypeScript", "SQL"],
--    applyUrl: "https://careers.smartrecruiters.com/Freshworks",
--  },
--  {
--    company: "Meesho", source: "lever", slug: "meesho",
--    externalId: "demo-3", title: "Software Engineer I", location: "Bengaluru",
--    description: "Develop storefront features.", skills: ["React", "TypeScript", "GraphQL"],
--    applyUrl: "https://jobs.lever.co/meesho",
--  },
--  {
--    company: "AiPrise", source: "ashby", slug: "aiprise",
--    externalId: "demo-4", title: "Backend Developer Intern", location: "Remote, India",
--    description: "Help build verification APIs.", skills: ["Node", "TypeScript", "PostgreSQL", "Docker"],
--    applyUrl: "https://jobs.ashbyhq.com/aiprise",
--  },
--]
--
--export const matches = jobs.map((job): { job: Job; result: MatchResult } =>
--  ({ job, result: match(profile, job) }))
--
--export const actions = { Saved: "Save", Skipped: "Skip", Applied: "Applied" } as const
--export type Status = keyof typeof actions
--export type Tracker = Partial<Record<string, Status>>
--export const statuses = Object.keys(actions) as Status[]
--
--export function track(current: Tracker, id: string, status: Status): Tracker {
--  const next = { ...current }
--  if (next[id] === status) delete next[id]
--  else next[id] = status
--  return next
--}
-diff --git a/apps/web/app/jobs/board.tsx b/apps/web/app/jobs/board.tsx
-index 14145b433a709562136ee7fcb72f156f4ea1aee3..4ded2a2602fb545addaf8778332039920ca24933
---- a/apps/web/app/jobs/board.tsx
-+++ b/apps/web/app/jobs/board.tsx
-@@ -33,7 +33,8 @@
- 
-   const skills = parseSkills(input)
-   const visible = findJobs(jobs, filters, tracker)
--  const suggestions = [...new Set(jobs.flatMap(job => job.skills))].sort()
-+  const suggestions = [...new Map(jobs.flatMap(job => job.skills.map(skill =>
-+    [skill.toLowerCase(), skill] as const))).values()].sort()
-   return (
-     <>
-       <div className="mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
-@@ -118,7 +119,7 @@
-                 </div>
-                 <h2 className="mt-3 text-xl font-semibold tracking-tight">{job.title}</h2>
-                 <p className="mt-1 text-sm text-neutral-400">
--                  {/^in$/i.test(job.location) ? "India" : job.location}
-+                  {job.location}
-                   {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
-                 </p>
-                 <div className="my-5 text-sm leading-6">
-diff --git a/apps/web/app/jobs/data.ts b/apps/web/app/jobs/data.ts
-index fb2b5d6f8028c4434996c9ded0dc26c5f7055f40..85a2c8c3b4b5418651e6095020ca3b90a32fae2c
---- a/apps/web/app/jobs/data.ts
-+++ b/apps/web/app/jobs/data.ts
-@@ -41,7 +41,9 @@
-   try {
-     const value = JSON.parse(raw)
-     if (value && typeof value === "object" && !Array.isArray(value)) {
--      return Object.fromEntries(Object.entries(value).filter(([, status]) => statuses.includes(status as Status)))
-+      return Object.fromEntries(Object.entries(value).filter(
-+        (entry): entry is [string, Status] => statuses.some(status => status === entry[1]),
-+      ))
-     }
-   } catch { /* A damaged local record must not prevent browsing. */ }
-   return {}
-diff --git a/apps/web/app/page.tsx b/apps/web/app/page.tsx
-index 9320f56ca7dd650486446a1acc6d18eda0cfe307..6a4c18c4f7cdbc3972397cfce8504e9acc6189c1
---- a/apps/web/app/page.tsx
-+++ b/apps/web/app/page.tsx
-@@ -1,5 +1,7 @@
- import Link from "next/link"
- import { Stack } from "./stack"
-+import { snapshot } from "./snapshot"
-+import { dateLabel } from "./jobs/data"
- 
- const plans = [
-   ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-@@ -17,25 +19,44 @@
-             Developer jobs,<br/>matched to you.
-           </h1>
-           <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
--            Jobsmith matches your resume to fresher and junior roles on official company boards. See where your skills fit before you apply.
-+            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
-           </p>
-           <div className="mt-8 flex flex-wrap items-center gap-5">
--            <Link href="/demo" className="primary gap-4 px-5 py-3 text-base">
--              Try the demo
-+            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
-+              Browse jobs
-               <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-             </Link>
-             <span className="text-sm text-neutral-400">No login required</span>
-           </div>
-         </div>
--        <Stack/>
-+        {snapshot?.jobs.length ? (
-+          <section className="panel px-6 py-5">
-+            <h2 className="label mb-4">Latest openings</h2>
-+            {snapshot.jobs.slice(0, 3).map(job => (
-+              <a key={job.id} className="group block border-t border-neutral-800 py-4"
-+                href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-+                <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-+                <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-+              </a>
-+            ))}
-+            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
-+          </section>
-+        ) : <Stack/>}
-       </section>
--      <section className="grid gap-6 border-y border-neutral-800 py-8 sm:grid-cols-3 sm:items-center">
--        <div><h2 className="label">Job board research</h2><p className="mt-2 text-sm text-neutral-400">19 December 2026</p></div>
--        {[[646, "India-relevant boards checked"], [437, "Non-senior developer jobs found in India"]].map(([number, label]) => (
--          <p key={number} className="flex items-center gap-4 text-sm text-neutral-400 sm:border-l sm:border-neutral-800 sm:pl-6 lg:pl-10">
--            <strong className="text-4xl font-medium tracking-tighter text-white">{number}</strong>{label}
--          </p>
--        ))}
-+      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
-+        {snapshot ? (
-+          <>
-+            <div className="grid gap-4 sm:grid-cols-3">
-+              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
-+                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
-+                <p key={label} className="flex items-center gap-4">
-+                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
-+                </p>
-+              ))}
-+            </div>
-+            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
-+          </>
-+        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
-       </section>
-       <section id="plans" className="py-16">
-         <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-@@ -53,7 +74,7 @@
-       <section id="how" className="border-t border-neutral-800 py-14">
-         <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-         <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
--          Review your resume skills, check the match breakdown and choose where to apply.
-+          Enter the skills on your resume, check the match breakdown and choose where to apply.
-           Applications go only to official company boards. Jobsmith never asks for portal passwords.
-           If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-         </p>
-diff --git a/apps/web/test/demo.test.ts b/apps/web/test/demo.test.ts
-deleted file mode 100644
-index e581afb2ccca40b97097fa12e7bbd81ce6f4e0b9..0000000000000000000000000000000000000000
---- a/apps/web/test/demo.test.ts
-+++ /dev/null
-@@ -1,20 +0,0 @@
--import assert from "node:assert/strict"
--import test from "node:test"
--import { matches, track } from "../app/demo/data.ts"
--
--test("demo jobs have distinct IDs and explain partial and complete matches", () => {
--  assert.equal(new Set(matches.map(({ job }) => job.externalId)).size, matches.length)
--  assert.deepEqual(matches.map(({ result }) => result.score), [100, 75, 67, 50])
--  assert.deepEqual(matches[1]?.result, {
--    score: 75, matchedSkills: ["React", "Node", "TypeScript"], missingSkills: ["SQL"],
--  })
--})
--
--test("statuses can be replaced and undone without changing other jobs", () => {
--  const initial = track({}, "a", "Saved")
--  const both = track(initial, "b", "Skipped")
--  const applied = track(both, "a", "Applied")
--  assert.deepEqual(initial, { a: "Saved" })
--  assert.deepEqual(applied, { a: "Applied", b: "Skipped" })
--  assert.deepEqual(track(applied, "a", "Applied"), { b: "Skipped" })
--})
-diff --git a/apps/worker/README.md b/apps/worker/README.md
-index 6aadb3fc6f826ac724329217efc0ecc89c1da835..da85d84df75f80759b229f20a90aec4ef12a290d
---- a/apps/worker/README.md
-+++ b/apps/worker/README.md
-@@ -1,25 +1,37 @@
- # Jobsmith worker
- 
- From the repository root, use Node.js 24 or newer and run `npm ci`, then
--`npm run worker`. The sample reads public listings from Razorpay, Meesho,
--AiPrise, SAP Fioneer, Freshworks and TransPerfect. It needs network access
--and sends no credentials. Run
--`npm run typecheck` and `npm test` for offline verification after install.
-+`npm run worker`. The worker reads the public APIs in [boards.ts](src/boards.ts)
-+without credentials. The file starts with 11 companies across six sources.
-+The 646-board figure is the historical research total. Add verified India
-+boards with their source, slug and company name. Each source and slug pair
-+must be unique. Run `npm run typecheck` and `npm test` for offline checks.
- 
- `runPipeline(boards)` accepts a list of source, slug and company records.
- It reports each board's raw and listed totals, fetched jobs and failed
--boards per source, then counts listed jobs
--fetched, jobs after filtering and jobs after deduplication. A failed board
-+boards per source, then totals for public, India, developer, non-senior
-+and deduplicated listings. A failed board
- produces an error. The CLI finishes the other boards and exits 1 if any
- failed. Ashby direct-link-only postings stay out of public results.
- 
- The filter looks for India in the location or country fields, including
- common Indian cities. Remote alone is insufficient. It accepts junior and
- unlevelled developer titles and excludes senior titles, level III or higher
--and titles with a minimum of three or more years. It does not infer years
--from descriptions. Company, title and location are compared ignoring case
-+and explicit experience minimums of three or more years in titles or
-+available descriptions. Company, title and location are compared ignoring case
- and repeated whitespace. Each group keeps its other postings in
--`alternatives` for review before any application decision.
-+`alternatives` in memory. The website shows the newest representative.
-+
-+The worker replaces `apps/web/data/jobs.json` atomically. Jobs with no
-+posting date come last. Board and source counts include successful reads,
-+even when a board has no matches. A partial refresh with jobs identifies
-+failed boards. A total failure or partial run without matches preserves the
-+previous file. A complete run without matches publishes an empty list.
-+The Vercel prebuild logs board failures and continues with the available file.
-+
-+For offline testing only, `node apps/worker/test/fixtures.ts` overwrites
-+the snapshot with synthetic responses marked `fixture`. Public pages
-+exclude them. Run `npm run worker` with network access for real listings.
- 
- Connectors recognize a limited set of skills in titles and descriptions.
- Call `match(profile, job)` from `@jobsmith/core` for matched and missing
-diff --git a/apps/worker/src/jobs.ts b/apps/worker/src/jobs.ts
-index fbd5cdea8cd38982caf2a7eb08f05b9cb1242359..045fe96f0659aff2a44d710e6a4c3019996792a6
---- a/apps/worker/src/jobs.ts
-+++ b/apps/worker/src/jobs.ts
-@@ -13,15 +13,19 @@
-     || countries?.some(country => /^(?:in|ind|india)$/i.test(country))
- }
- 
-+function normalizeTitle(title: string) {
-+  return title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+}
-+
- function isDeveloper(title: string) {
--  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+  const role = normalizeTitle(title)
-   return (developer.test(role) || specialty.test(role)) && !unrelated.test(role)
- }
- 
- function nonSenior({ title, description }: Job) {
--  const role = title.replace(/\b(sde|swe)([1-9])\b/gi, "$1 $2").replace(/\s+/g, " ")
-+  const role = normalizeTitle(title)
-   if (senior.test(role) || higherLevel.test(role)) return false
--  const years = role.match(/\b(\d+)(?:\s*[-–]\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-+  const years = role.match(/\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b/i)
-   if (years && Number(years[1]) >= 3) return false
-   // Require an experience context to avoid company ages and graduation dates.
-   const experience = /\b(\d+)(?:\s*(?:[-–—]|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b['’]?\s+(?:of\s+)?(?:[\w-]+\s+){0,4}experience\b/gi
-diff --git a/apps/worker/src/snapshot.ts b/apps/worker/src/snapshot.ts
-index f81c2afdeac4dcfb0553a3c6bddaac7734f86adc..057ff45538c18d40026614faad1b6d6f6c3c6b48
---- a/apps/worker/src/snapshot.ts
-+++ b/apps/worker/src/snapshot.ts
-@@ -10,8 +10,8 @@
-     origin, generatedAt: new Date().toISOString(), counts, failedBoards,
-     jobs: result.jobs.map(job => ({
-       id: [job.source, job.slug, encodeURIComponent(job.externalId)].join("/"),
--      company: job.company, title: job.title, location: job.location,
--      remote: job.remote ?? /\bremote\b/i.test(job.location),
-+      company: job.company, title: job.title, location: /^in$/i.test(job.location) ? "India" : job.location,
-+      remote: job.remote ?? /\bremote\b/i.test(job.location + " " + job.title),
-       source: job.source, slug: job.slug, externalId: job.externalId,
-       applyUrl: job.applyUrl, skills: job.skills, postedAt: job.postedAt,
-     })),
-diff --git a/apps/worker/test/worker.test.ts b/apps/worker/test/worker.test.ts
-index 9c773d62ea7c70810aabec2dcab305692508ec2d..b6d3cda092eec34817a880b2358005dec1c0de88
---- a/apps/worker/test/worker.test.ts
-+++ b/apps/worker/test/worker.test.ts
-@@ -37,6 +37,13 @@
-   assert.deepEqual(filterJobs(all), { before: all.length, after: eligible.length, jobs: eligible })
- })
- 
-+test("experience ranges use the lower bound, without treating company age as a requirement", () => {
-+  const eligible = ["1 to 4 years of professional experience", "Founded 12 years ago", "2+ years' experience"]
-+  const rejected = ["3–5 years of relevant experience", "5+ years of software development experience", "4 years’ experience"]
-+  const input = [...eligible, ...rejected].map(description => ({ ...job, description }))
-+  assert.deepEqual(filterJobs(input).jobs.map(row => row.description), eligible)
-+})
-+
- test("dedupe uses all three normalized fields and retains original source links", () => {
-   const alternate = {
-     ...job, company: " EXAMPLE ", title: "software  engineer", location: "pune ",
-diff --git a/packages/sources/src/connector.ts b/packages/sources/src/connector.ts
-index 46b253df7b0cf0f75ec5bef6692eb069213e9d48..1c97af93110ec6e2dc740a8b760b14415b4e53c1
---- a/packages/sources/src/connector.ts
-+++ b/packages/sources/src/connector.ts
-@@ -47,11 +47,11 @@
-   return countries.length ? { location, countries } : { location }
- }
- 
--// Use publication timestamps only. An edit or refresh is not a new posting.
-+// Only use dates from the posting itself, never an edit or refresh time.
- export function postingInfo(date: unknown, mode: unknown) {
-   const time = typeof date === "number" ? date : typeof date === "string" ? Date.parse(date) : NaN
-   const posted = new Date(time)
--  const workplace = typeof mode === "string" ? mode.toLowerCase() : mode
-+  const workplace = typeof mode === "string" ? mode.trim().toLowerCase() : mode
-   return {
-     ...(Number.isFinite(posted.getTime()) ? { postedAt: posted.toISOString() } : {}),
-     ...(typeof workplace === "boolean" ? { remote: workplace }
-diff --git a/packages/sources/src/recruitee.ts b/packages/sources/src/recruitee.ts
-index 1fb1c28850ffb6f490c9f16b109df6970969b8c8..8941ff3ca6aa8339449aaf931bdfc302f7486202
---- a/packages/sources/src/recruitee.ts
-+++ b/packages/sources/src/recruitee.ts
-@@ -13,7 +13,7 @@
-       if (!Array.isArray(other)) throw new Error("Invalid offer locations")
-       const places = [row, ...other.map(record)]
-       return {
--        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? row.remote),
-+        ...postingInfo(row.published_at ?? row.published_on, row.workplace_type ?? (row.hybrid ? "hybrid" : row.remote)),
-         externalId: Number.isSafeInteger(row.id) ? String(row.id) : required(row.id, "id"),
-         title: required(row.title, "title"),
-         ...locations(places.map(place => place.city ?? place.location),
-diff --git a/packages/sources/src/workable.ts b/packages/sources/src/workable.ts
-index 4ebed31ff92f1945fcd564c41360fd935e85d0e9..3e4092bf638e49643adbeb3aa70fc27b6b51f8bb
---- a/packages/sources/src/workable.ts
-+++ b/packages/sources/src/workable.ts
-@@ -8,11 +8,16 @@
-     rows: body => record(body).jobs,
-     normalize(row) {
-       const place = typeof row.location === "string" ? { city: row.location } : record(row.location ?? {})
-+      const other = row.locations ?? []
-+      if (!Array.isArray(other)) throw new Error("Invalid job locations")
-+      const places = [place, row, ...other.map(record)]
-       return {
--        ...postingInfo(row.published_on ?? row.published_at ?? row.created_at, row.workplace_type ?? row.remote ?? place.remote),
-+        ...postingInfo(row.published_on ?? row.published_at,
-+          row.workplace_type ?? row.telecommuting ?? row.remote ?? place.remote),
-         externalId: required(row.shortcode, "shortcode"),
-         title: required(row.title, "title"),
--        ...locations([place.city, place.region], [place.countryCode, place.country]),
-+        ...locations(places.flatMap(p => [p.city, p.region ?? p.state]),
-+          places.flatMap(p => [p.countryCode ?? p.country_code, p.country])),
-         description: [row.description, row.requirements, row.benefits].map(plainText).filter(Boolean).join("\n"),
-         applyUrl: required(row.application_url ?? row.url ?? row.shortlink, "application URL"),
-       }
-diff --git a/packages/sources/test/connectors.test.ts b/packages/sources/test/connectors.test.ts
-index 6b934f5b47944a621b299404547f14a835e45526..5967a0ec34e6cbad076bd6aa7bdd9dee1e9ae852
---- a/packages/sources/test/connectors.test.ts
-+++ b/packages/sources/test/connectors.test.ts
-@@ -82,6 +82,18 @@
-   }])
- })
- 
-+test("Workable widget fields retain flat and secondary locations, publication and remote status", async () => {
-+  const { jobs } = await success(workable(async () => Response.json({ jobs: [{
-+    shortcode: "123", title: "Developer", city: "London", country: "United Kingdom",
-+    locations: [{ city: "Pune", countryCode: "IN" }], telecommuting: true,
-+    published_on: "2026-01-02", url: "https://apply.workable.com/example/j/123/",
-+  }] })))
-+  assert.equal(jobs[0]?.location, "London / Pune")
-+  assert.deepEqual(jobs[0]?.countries, ["United Kingdom", "IN"])
-+  assert.equal(jobs[0]?.remote, true)
-+  assert.equal(jobs[0]?.postedAt, "2026-01-02T00:00:00.000Z")
-+})
-+
- test("Workable fetches Fioneer directly from the widget API with redirects blocked", async () => {
-   const applyUrl = "https://apply.workable.com/j/TEST/apply/"
-   const widget = fixture("https://apply.workable.com/api/v1/widget/accounts/fioneer?details=true", {
+exec
+/bin/bash -lc "git show --stat --oneline HEAD | head -12; git show --stat 693dd65 | head -25; git diff --numstat -- ':"'!bridge'"'; head -6 bridge/RESULT.md" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+c59e233 sources: headcount connector and database-ready worker
+ bridge/TASK.md | 57 +++++++++++++++++++++++++++------------------------------
+ 1 file changed, 27 insertions(+), 30 deletions(-)
+commit 693dd657736e8533111a5640e69419b59b7cfa0c
+Author: Mayank Jangid <150515271+Mayank-jangid007@users.noreply.github.com>
+Date:   Tue Dec 22 18:02:51 2026 +0530
+
+    Serve real jobs from bundled data so production deploys succeed
+
+ apps/web/data/jobs.json | 8 ++++----
+ apps/web/package.json   | 2 +-
+ package-lock.json       | 3 ---
+ 3 files changed, 5 insertions(+), 8 deletions(-)
+2	0	.gitignore
+1	0	apps/agent/src/index.ts
+2	0	apps/web/app/jobs/board.tsx
+1	1	apps/web/app/jobs/data.ts
+11	1	apps/web/app/jobs/page.tsx
+3	0	apps/web/app/layout.tsx
+8	5	apps/web/app/page.tsx
+22	4	apps/worker/src/cli.ts
+12	42	apps/worker/src/jobs.ts
+40	8	apps/worker/src/pipeline.ts
+14	1	apps/worker/src/snapshot.ts
+5	4	apps/worker/test/fixtures.ts
+17	1	package-lock.json
+6	1	packages/core/package.json
+16	6	packages/core/src/index.ts
+3	3	packages/sources/src/connector.ts
+2	0	packages/sources/src/index.ts
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+OpenAI Codex v0.175.0
+--------
 
 exec
-/bin/bash -lc 'npm run typecheck & check=$!; npm test > /private/tmp/jobsmith-task9-final.log & suite=$!; wait "$suite"; echo "tests $?"; tail -9 /private/tmp/jobsmith-task9-final.log; wait "$check"; echo "typecheck $?"; git diff --check -- . '"':(exclude)bridge'; git status --short" in /Users/mj/Desktop/jobsmith
-exec
-/bin/bash -lc "node --input-type=module <<'EOF'
-import {readFileSync} from 'node:fs'
-import assert from 'node:assert/strict'
-const read = file => readFileSync('apps/web/.next/server/app/'+file,'utf8')
-const home=read('index.html'), jobs=read('jobs.html'), demo=JSON.parse(read('demo.meta'))
-assert.ok(home.includes('href=\"/jobs\"') && home.includes(\"Job listings are unavailable\"))
-assert.equal(demo.status,308)
-assert.equal(demo.headers.location,\"/jobs\")
-assert.match(jobs,/We couldn’t load verified listings/)
-assert.doesNotMatch(home+jobs,/example\\.invalid|Test greenhouse|Try the demo|Sample profile|Demo dashboard/)
-assert.equal(JSON.parse(readFileSync('apps/web/data/jobs.json')).origin,'fixture')
-console.log('Verified unavailable state, redirect, hidden fixtures and snapshot provenance')
-EOF
-git diff --exit-code -- apps/agent; git ls-files --others --exclude-standard | sort; grep -n 'Task 9\\|Stage 4' EVIDENCE.md; git diff --numstat -- . ':(exclude)bridge'" in /Users/mj/Desktop/jobsmith
- succeeded in 322ms:
-Verified unavailable state, redirect, hidden fixtures and snapshot provenance
-apps/web/app/jobs/board.tsx
-apps/web/app/jobs/data.ts
-apps/web/app/jobs/page.tsx
-apps/web/app/snapshot.ts
-apps/web/data/jobs.json
-apps/web/test/jobs.test.ts
-apps/worker/src/boards.ts
-apps/worker/src/snapshot.ts
-apps/worker/test/fixtures.ts
-apps/worker/test/snapshot.test.ts
-160:### 2026-12-22 — Task 9, official job listings and skill matching
-206:## Stage 4 — Test
-46	0	EVIDENCE.md
-15	12	README.md
-0	47	apps/web/app/demo/data.ts
-3	79	apps/web/app/demo/page.tsx
-4	0	apps/web/app/globals.css
-2	2	apps/web/app/layout.tsx
-33	12	apps/web/app/page.tsx
-1	1	apps/web/package.json
-0	20	apps/web/test/demo.test.ts
-21	9	apps/worker/README.md
-9	2	apps/worker/src/cli.ts
-27	7	apps/worker/src/jobs.ts
-22	16	apps/worker/src/pipeline.ts
-13	36	apps/worker/test/worker.test.ts
-25	0	packages/core/src/index.ts
-2	1	packages/sources/src/ashby.ts
-13	0	packages/sources/src/connector.ts
-2	1	packages/sources/src/greenhouse.ts
-2	1	packages/sources/src/lever.ts
-2	1	packages/sources/src/recruitee.ts
-2	1	packages/sources/src/smartrecruiters.ts
-8	2	packages/sources/src/workable.ts
-12	0	packages/sources/test/connectors.test.ts
+/bin/bash -lc "cat packages/sources/src/{greenhouse,ashby,lever}.ts | grep -E 'url:|rows:'; rg -n 'saveJob|\\.history|StoredJob' packages/core/test/storage.test.ts; cat apps/worker/src/cli.ts; cat packages/sources/README.md" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+    url: slug => "https://boards-api.greenhouse.io/v1/boards/" + slug + "/jobs?content=true",
+    rows: body => record(body).jobs,
+    url: slug => "https://api.ashbyhq.com/posting-api/job-board/" + slug,
+    rows: body => record(body).jobs,
+    url: slug => "https://api.lever.co/v0/postings/" + slug + "?mode=json",
+    rows: body => body,
+6:import { localStorage, openStorage, type StoredJob } from "@jobsmith/core/storage"
+8:const job: StoredJob = {
+29:  await store.saveJob(job, new Date().toISOString())
+37:  assert.deepEqual(await store.history(app.id), [entry])
+38:  assert.deepEqual(await store.history("other"), [])
+46:  await first.saveJob(job, new Date().toISOString())
+48:  await first.saveJob(changed, new Date().toISOString())
+import { mkdir } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { openStorage } from "@jobsmith/core/storage"
+import { refreshHeadcount } from "./headcount.ts"
+import { runPipeline } from "./pipeline.ts"
+import { saveResults } from "./snapshot.ts"
 
- succeeded in 22280ms:
+// Local builds and CI read the checked-in file without contacting any boards.
+const prebuild = process.argv.includes("--prebuild")
+if (!prebuild || process.env.VERCEL === "1") {
+  const dir = new URL("../../../.jobsmith/", import.meta.url)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const { boards, feed } = await refreshHeadcount(fileURLToPath(new URL("headcount.sqlite", dir)))
+  if (!feed) console.log("Headcount skipped. HEADCOUNT_API_KEY is absent.")
+  const result = await runPipeline(boards, undefined, console.log, feed)
+  try {
+    const storage = openStorage(fileURLToPath(new URL("jobsmith.sqlite", dir)))
+    try {
+      const written = await saveResults(result, storage)
+      console.log(written ? "Wrote apps/web/data/jobs.json" : "Refresh unavailable. Kept the previous snapshot.")
+    } finally {
+      await storage.close()
+    }
+  } catch {
+    console.error("Storage or snapshot write failed. Check local permissions or database configuration and migration.")
+    process.exitCode = 1
+  }
+  if (result.errors.length && !prebuild) process.exitCode = 1
+}
+# Jobsmith sources
+
+Provide one TypeScript SourceConnector per permitted source. Planned
+sources include Greenhouse, Lever, Ashby, Workable, SmartRecruiters,
+Recruitee, Headcount Labs and approved remote feeds. Normalize listings
+and preserve source IDs and official apply links.
+
+exec
+/bin/bash -lc "set -o pipefail
+node --input-type=commonjs <<'NODE'
+const fs=require('fs')
+function change(file,fn){fs.writeFileSync(file,fn(fs.readFileSync(file,'utf8')))}
+change('packages/sources/src/headcount-links.ts',s=>s.replace('  const slug = tenant ?? first',"'`  let slug = tenant ?? first
+  if (/''^(?:boards|job-boards)(?:'"\\\\.eu)?\\\\.greenhouse\\\\.io"'$/.test(host)
+    && first === "embed" && second === "job_app" && url.searchParams.has("token")) {
+    source = "greenhouse"
+    slug = url.searchParams.get("for") ?? undefined
+  }`))
+change('"'packages/sources/src/headcount.ts',s=>s.replace('export interface Window {','export interface HeadcountWindow {').replace('resume?: Window','resume?: HeadcountWindow').replace('SourceConnector<Window,','SourceConnector<HeadcountWindow,').replace('      const params = new URLSearchParams({',"'`      if (window.limit !== undefined && (!Number.isInteger(window.limit) || window.limit < 1 || window.limit > 250)) {
+        return fail("Invalid Headcount page size")
+      }
+      const params = new URLSearchParams({`).replace('"'          if (body.data.length > limit', '          if (body.data.length > limit').replace('        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, \"Remaining\"))','        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, \"Remaining\"))'))
+change('packages/sources/src/index.ts',s=>s.replace('type Window as HeadcountWindow','type HeadcountWindow'))
+change('apps/worker/src/headcount.ts',s=>s.replace('    if ("'!process.env.HEADCOUNT_API_KEY?.trim()) return { boards: currentBoards }'"',"'`    if (!process.env.HEADCOUNT_API_KEY?.trim()) {
+      db.exec("COMMIT")
+      return { boards: currentBoards }
+    }`).replace('"'    if (result.ok) {',"'`    const fresh = new Set(result.ok ? result.jobs.map(job => job.externalId) : [])
+    const retained = [...cache.keys()].filter(id => !fresh.has(id)).length
+    if (result.ok) {`).replace('"'feed: { result, expired, addedBoards:', 'feed: { result, expired, retained, addedBoards:'))
+change('apps/worker/src/pipeline.ts',s=>s.replace('    const cached = feed.jobs.length - eligible','    const cached = feed.retained').replace('    log("'`Merge:'"', '    log("'`Headcount repeated IDs: ${eligible + cached - feed.jobs.length}`)'"\\n    log("'`Merge:'"'))
+change('packages/sources/test/headcount.test.ts',s=>s.replace('    assert.equal(url.searchParams.get(\"country\"), \"IN\")','    assert.equal(url.searchParams.get(\"country\"), \"IN\")\\n    assert.ok((url.searchParams.get(\"title_advanced\")?.length ?? Infinity) <= 200)').replace('  assert.equal(classifyLink(\"https://jobs.lever.co.evil.invalid/acme/1\")',"'`  assert.deepEqual(classifyLink("https://boards.greenhouse.io/embed/job_app?for=example&token=123")?.board,
+    { source: "greenhouse", slug: "example" })
+  assert.equal(classifyLink("https://jobs.lever.co.evil.invalid/acme/1")`)+`
+test("a bad response after a charge counts the records and never follows another page", async () => {
+  const f = fixture(page(8), new Response("invalid", { headers: {
+    "X-Data-Records-Used": "10", "X-Data-Records-Charged": "2", "X-Data-Records-Remaining": "99990",
+  } }))
+  const result = await f.run()
+  assert.ok(!result.ok)
+  assert.equal(result.usage.records, 2)
+  assert.equal(result.usage.monthlyUsed, 10)
+  assert.equal(f.calls.length, 2)
+})
+`)
+change('"'apps/worker/test/headcount.test.ts',s=>s+"'`
+test("a worker without a key skips all Headcount HTTP calls", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "disabled-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  delete process.env.HEADCOUNT_API_KEY
+  const stub = source([])
+  const result = await refreshHeadcount(join(dir, "state.sqlite"), stub.connector, start)
+  assert.equal(result.feed, undefined)
+  assert.equal(stub.calls.length, 0)
+})
+
+test("a competing worker cannot request records during a local quota check", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "lock-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, "state.sqlite")
+  const stub = source([])
+  const only = refreshHeadcount(path, stub.connector, start)
+  await assert.rejects(refreshHeadcount(path, stub.connector, start), /locked/)
+  assert.ok((await only).feed?.result.ok)
+  assert.equal(stub.calls.length, 2)
+})
+`)
+NODE
+npm run typecheck & checker=$!
+npm test | grep -E '"'"'^✖|''^ℹ|''^  (Error|Assertion|TypeError)|actual:|expected:|''^not ok'"' ; wait \""'$checker"' in /Users/mj/Desktop/jobsmith
+ succeeded in 10025ms:
 
 > typecheck
 > tsc --noEmit && npm run typecheck -w @jobsmith/web
 
-tests 0
-✔ network, JSON, shape and unsafe URL errors cannot look like empty boards (7.353885ms)
-ℹ tests 51
+ℹ tests 65
 ℹ suites 0
-ℹ pass 40
+ℹ pass 54
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 11
 ℹ todo 0
-ℹ duration_ms 4949.80948
+ℹ duration_ms 2596.380033
 
 > typecheck
 > tsc --noEmit
 
-typecheck 0
- M EVIDENCE.md
- M README.md
- D apps/web/app/demo/data.ts
- M apps/web/app/demo/page.tsx
- M apps/web/app/globals.css
+
+exec
+/bin/bash -lc 'set -e
+work=/private/tmp/jobsmith-postgres.fR23Fdsj/smoke
+mkdir -p "$work/apps/web/data"
+cp -R apps/worker "$work/apps/"
+ln -s "$PWD/node_modules" "$work/node_modules"
+cd "$work"
+cat > offline.mjs <<'"'JS'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
+delete process.env.DATABASE_URL
+delete process.env.HEADCOUNT_MONTHLY_CAP
+let requests=0
+const fake=process.argv.includes('--fixture')
+if (fake) process.env.HEADCOUNT_API_KEY=\"offline-sentinel\"
+else delete process.env.HEADCOUNT_API_KEY
+const known=value=>({state:\"known\",value})
+const sample={
+  job_id:'001', currentness:'current', employer_name:known('Example'), title:known('Junior Developer'),
+  locations:[known({country:'IN',city:'Pune'})],postings:[{posting_status:'listed',application_url:known('https://jobs.lever.co/example/post')}]
+}
+globalThis.fetch=async input=>{
+  const url=new URL(input)
+  requests++
+  if(url.hostname==='api.headcountlabs.com'){
+    const count=url.pathname.endsWith('/count')
+    const records=count?0:1
+    return Response.json(count?{count:1}:{data:[sample],next_cursor:null},{headers:{'X-Data-Records-Used':String(records),'X-Data-Records-Remaining':String(100000-records),'X-Data-Records-Charged':String(records)}})
+  }
+  if(url.hostname==='api.lever.co')return Response.json([])
+  if(url.hostname==='api.smartrecruiters.com')return Response.json({content:[],totalFound:0})
+  if(url.hostname.endsWith('.recruitee.com'))return Response.json({offers:[]})
+  return Response.json({jobs:[]})
+}
+await import('./apps/worker/src/cli.ts')
+const snapshot=readFileSync('apps/web/data/jobs.json','utf8')
+const db=new DatabaseSync('.jobsmith/jobsmith.sqlite',{readOnly:true})
+assert.equal(requests,fake?13:11)
+assert.equal(JSON.parse(snapshot).jobs.length,fake?1:0)
+assert.equal(db.prepare('SELECT count(*) AS n FROM jobs').get().n,fake?1:0)
+assert.ok("'!/offline-sentinel|HEADCOUNT_API_KEY|monthlyUsed|DATABASE_URL/.test(snapshot))
+db.close()
+console.log('"'Offline CLI assertions passed',requests)
+JS
+node offline.mjs | tail -9
+node offline.mjs --fixture | tail -14" in /Users/mj/Desktop/jobsmith
+ succeeded in 1422ms:
+(node:10595) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+workable fetched: 0, failed boards: 0
+smartrecruiters fetched: 0, failed boards: 0
+recruitee fetched: 0, failed boards: 0
+Boards fetched: 11/11, sources: 6/6
+Returned: 0, listed: 0, India: 0, developer: 0
+After filter: 0
+After dedupe: 0
+Wrote apps/web/data/jobs.json
+Offline CLI assertions passed 11
+(node:10597) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+smartrecruiters fetched: 0, failed boards: 0
+recruitee fetched: 0, failed boards: 0
+Headcount complete: 1 records, monthly used 1, cap 50000
+Headcount links: 1 direct ATS, 0 company, 0 login walls, 0 unavailable
+Headcount India: 1, developer: 1, eligible: 1, cached: 0, expired: 0
+Headcount boards: 1 discovered, 1 added for next refresh
+Headcount repeated IDs: 0
+Merge: 0 ATS + 1 Headcount = 1, duplicates: 0
+Boards fetched: 11/11, sources: 7/7
+Returned: 1, listed: 1, India: 1, developer: 1
+After filter: 1
+After dedupe: 1
+Wrote apps/web/data/jobs.json
+Offline CLI assertions passed 13
+
+exec
+/bin/bash -lc 'cat apps/worker/src/headcount.ts; git status --short; cat apps/worker/README.md' in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+import { DatabaseSync } from "node:sqlite"
+import type { CompanySlug, Job } from "@jobsmith/core"
+import { headcount, type HeadcountWindow } from "@jobsmith/sources"
+import { boards } from "./boards.ts"
+
+interface State {
+  since: string
+  resume?: HeadcountWindow
+  boards: CompanySlug[]
+  cache: { job: Job; received: number }[]
+}
+
+const month = 30 * 86_400_000
+const boardKey = (b: CompanySlug) => b.source + "/" + b.slug.toLowerCase()
+
+// Keep the cursor, the corresponding page of jobs and discovered boards together.
+// BEGIN IMMEDIATE serializes the account check and fetch across local processes.
+export async function refreshHeadcount(path: string, connector = headcount(), now = Date.now()) {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS sync (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+    const row = db.prepare("SELECT data FROM sync WHERE id = 1").get()
+    const state: State = row ? JSON.parse(String(row.data)) : {
+      since: new Date(now - month).toISOString(), boards: [], cache: [],
+    }
+    const all = new Map([...boards, ...state.boards].map(board => [boardKey(board), board]))
+    const currentBoards = [...all.values()]
+    if (!process.env.HEADCOUNT_API_KEY?.trim()) {
+      db.exec("COMMIT")
+      return { boards: currentBoards }
+    }
+
+    const window = state.resume ?? { since: state.since, until: new Date(now).toISOString() }
+    const result = await connector.fetchJobs(window)
+    const cache = new Map(state.cache.filter(item => item.received > now - month)
+      .map(item => [item.job.externalId, item]))
+    const expired = state.cache.length - cache.size
+    const fresh = new Set(result.ok ? result.jobs.map(job => job.externalId) : [])
+    const retained = [...cache.keys()].filter(id => !fresh.has(id)).length
+    if (result.ok) {
+      for (const board of result.boards) {
+        if (!all.has(boardKey(board))) all.set(boardKey(board), board)
+      }
+      for (const job of result.jobs) cache.set(job.externalId, { job, received: now })
+      state.cache = [...cache.values()]
+      state.boards = [...all.values()].slice(boards.length)
+      state.resume = result.resume
+      if (!result.stopped) state.since = window.until
+      db.prepare("INSERT OR REPLACE INTO sync VALUES (1, ?)").run(JSON.stringify(state))
+    }
+    db.exec("COMMIT")
+    return {
+      boards: currentBoards,
+      feed: { result, expired, retained, addedBoards: all.size - currentBoards.length,
+        jobs: [...cache.values()].map(item => item.job) },
+    }
+  } finally {
+    db.close()
+  }
+}
+
+export type Feed = Awaited<ReturnType<typeof refreshHeadcount>>["feed"]
+ M .gitignore
+ M apps/agent/src/index.ts
+ M apps/web/app/jobs/board.tsx
+ M apps/web/app/jobs/data.ts
+ M apps/web/app/jobs/page.tsx
  M apps/web/app/layout.tsx
  M apps/web/app/page.tsx
- M apps/web/package.json
- D apps/web/test/demo.test.ts
+ M apps/worker/src/cli.ts
+ M apps/worker/src/jobs.ts
+ M apps/worker/src/pipeline.ts
+ M apps/worker/src/snapshot.ts
+ M apps/worker/test/fixtures.ts
+ M bridge/RESULT.md
+ M package-lock.json
+ M packages/core/package.json
+ M packages/core/src/index.ts
+ M packages/sources/src/connector.ts
+ M packages/sources/src/index.ts
+?? .env.example
+?? apps/web/app/credits.tsx
+?? apps/worker/src/headcount.ts
+?? apps/worker/test/headcount.test.ts
+?? packages/core/migrations/
+?? packages/core/src/eligibility.ts
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+?? packages/sources/src/headcount-links.ts
+?? packages/sources/src/headcount.ts
+?? packages/sources/test/headcount.test.ts
+# Jobsmith worker
+
+From the repository root, use Node.js 24 or newer and run `npm ci`, then
+`npm run worker`. The worker reads the public APIs in [boards.ts](src/boards.ts)
+without credentials. The file starts with 11 companies across six sources.
+The 646-board figure is the historical research total. Add verified India
+boards with their source, slug and company name. Each source and slug pair
+must be unique. Run `npm run typecheck` and `npm test` for offline checks.
+
+`runPipeline(boards)` accepts a list of source, slug and company records.
+It reports each board's raw and listed totals, fetched jobs and failed
+boards per source, then totals for public, India, developer, non-senior
+and deduplicated listings. A failed board
+produces an error. The CLI finishes the other boards and exits 1 if any
+failed. Ashby direct-link-only postings stay out of public results.
+
+The filter looks for India in the location or country fields, including
+common Indian cities. Remote alone is insufficient. It accepts junior and
+unlevelled developer titles and excludes senior titles, level III or higher
+and explicit experience minimums of three or more years in titles or
+available descriptions. Company, title and location are compared ignoring case
+and repeated whitespace. Each group keeps its other postings in
+`alternatives` in memory. The website shows the newest representative.
+
+The worker replaces `apps/web/data/jobs.json` atomically. Jobs with no
+posting date come last. Board and source counts include successful reads,
+even when a board has no matches. A partial refresh with jobs identifies
+failed boards. A total failure or partial run without matches preserves the
+previous file. A complete run without matches publishes an empty list.
+The Vercel prebuild logs board failures and continues with the available file.
+
+For offline testing only, `node apps/worker/test/fixtures.ts` overwrites
+the snapshot with synthetic responses marked `fixture`. Public pages
+exclude them. Run `npm run worker` with network access for real listings.
+
+Connectors recognize a limited set of skills in titles and descriptions.
+Call `match(profile, job)` from `@jobsmith/core` for matched and missing
+skills. The score is the rounded percentage of distinct job skills covered
+by the profile, or zero when the job has no recognized skills.
+
+codex
+The web build generated all 5 static pages. I also ran the CLI twice in a temporary workspace with mocked HTTP responses. With no key, it made zero Headcount requests. With a fixture key, it wrote one job to SQLite and JSON, and the JSON contained neither the key nor account usage. The checked-in 16-job snapshot is unchanged.
+exec
+/bin/bash -lc 'cat apps/worker/src/pipeline.ts; cat packages/sources/src/headcount.ts | head -113; git diff -- apps/web/app/jobs/data.ts; git status --short -- apps/web/data/jobs.json; cat .env.example' in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+import type { CompanySlug, Job, JobsSnapshot, BoardSource, SourceConnector } from "@jobsmith/core"
+import { ashby, greenhouse, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import type { Feed } from "./headcount.ts"
+import { boards as curatedBoards } from "./boards.ts"
+import { dedupeJobs, filterStages } from "./jobs.ts"
+
+export async function runPipeline(
+  boards: readonly CompanySlug[] = curatedBoards,
+  connectors: Record<BoardSource, SourceConnector> = {
+    greenhouse: greenhouse(), lever: lever(), ashby: ashby(),
+    workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee(),
+  },
+  log: (line: string) => void = console.log,
+  feed?: Feed,
+) {
+  const fetched: Job[] = []
+  const errors: string[] = []
+  const failedBoards: string[] = []
+  const sources = new Map<BoardSource, { fetched: number, failed: number }>()
+  const successful = new Set<BoardSource>()
+  let returned = 0
+  for (const board of boards) {
+    const source = sources.get(board.source) ?? { fetched: 0, failed: 0 }
+    sources.set(board.source, source)
+    const label = board.source + "/" + board.slug
+    const result = await connectors[board.source].fetchJobs(board)
+    if (!result.ok) {
+      source.failed++
+      failedBoards.push(label)
+      const retry = result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : ""
+      const message = label + " failed: " + result.error + retry
+      errors.push(message)
+      log(message)
+      continue
+    }
+    successful.add(board.source)
+    returned += result.before
+    log(label + " returned " + result.before + ", listed " + result.after)
+    source.fetched += result.after
+    fetched.push(...result.jobs)
+  }
+
+  for (const [name, source] of sources) {
+    log(name + " fetched: " + source.fetched + ", failed boards: " + source.failed)
+  }
+  const filtered = filterStages(fetched)
+  const combined = [...filtered.jobs, ...(feed?.jobs ?? [])]
+  // Keep the newest posting as the displayed representative of each group.
+  combined.sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+  const unique = dedupeJobs(combined)
+  const counts: JobsSnapshot["counts"] = {
+    boardsAttempted: boards.length, boardsFetched: boards.length - errors.length,
+    sourcesFetched: successful.size, returned, fetched: fetched.length,
+    india: filtered.india, developers: filtered.developers,
+    afterFilter: filtered.jobs.length, afterDedupe: unique.after,
+  }
+  let sourceCount = sources.size
+  if (feed) {
+    sourceCount++
+    const { result, addedBoards, expired } = feed
+    const { usage } = result
+    const { records, invalid, loginWalls, directAts, companySites } = usage
+    const eligible = result.ok ? result.after : 0
+    const cached = feed.retained
+    const status = !result.ok ? "failed" : result.stopped ? "capped" : "complete"
+    counts.headcount = { status, returned: records, invalid, loginWalls, directAts, companySites,
+      eligible, cached, expired, addedBoards, merged: combined.length }
+    log(`Headcount ${status}: ${records} records, monthly used ${usage.monthlyUsed}, cap ${usage.cap}`)
+    log(`Headcount links: ${directAts} direct ATS, ${companySites} company, ${loginWalls} login walls, ${invalid} unavailable`)
+    log(`Headcount India: ${usage.india}, developer: ${usage.developers}, eligible: ${eligible}, cached: ${cached}, expired: ${expired}`)
+    log(`Headcount boards: ${usage.discovered} discovered, ${addedBoards} added for next refresh`)
+    if (result.ok) {
+      counts.sourcesFetched++
+      counts.returned += records
+      counts.fetched += directAts + companySites
+      counts.india += usage.india
+      counts.developers += usage.developers
+      counts.afterFilter += eligible
+    } else {
+      const message = result.error + (result.retryAfter ? " (Retry-After: " + result.retryAfter + ")" : "")
+      errors.push(message)
+      log(message)
+    }
+    log(`Headcount repeated IDs: ${eligible + cached - feed.jobs.length}`)
+    log(`Merge: ${filtered.jobs.length} ATS + ${feed.jobs.length} Headcount = ${combined.length}, duplicates: ${combined.length - unique.after}`)
+  }
+  log(`Boards fetched: ${counts.boardsFetched}/${counts.boardsAttempted}, sources: ${counts.sourcesFetched}/${sourceCount}`)
+  log(`Returned: ${counts.returned}, listed: ${counts.fetched}, India: ${counts.india}, developer: ${counts.developers}`)
+  log("After filter: " + counts.afterFilter)
+  log("After dedupe: " + counts.afterDedupe)
+  return { jobs: unique.jobs, counts, failedBoards, errors }
+}
+import { setTimeout as sleep } from "node:timers/promises"
+import type { CompanySlug, FetchResult, Job, SourceConnector } from "@jobsmith/core"
+import { filterStages } from "@jobsmith/core/eligibility"
+import { locations, normalizeJob, optionalText, postingInfo, record, required } from "./connector.ts"
+import { classifyLink } from "./headcount-links.ts"
+
+export interface HeadcountWindow {
+  since: string
+  until: string
+  cursor?: string
+  limit?: number
+}
+
+function counters() {
+  return {
+    records: 0, monthlyUsed: 0, cap: 0, invalid: 0, loginWalls: 0, directAts: 0, companySites: 0,
+    india: 0, developers: 0, discovered: 0,
+  }
+}
+
+export type HeadcountResult = FetchResult & {
+  usage: ReturnType<typeof counters>
+  boards: CompanySlug[]
+  stopped: boolean
+  resume?: HeadcountWindow
+}
+
+function value(field: unknown) {
+  const wrapped = record(field ?? {})
+  return wrapped.state === "known" || wrapped.state === "derived" ? wrapped.value : undefined
+}
+
+function parse(raw: unknown, boards: Map<string, CompanySlug>): Job | null {
+  const row = record(raw)
+  if (row.currentness !== "current" || row.stale || !Array.isArray(row.locations) || !Array.isArray(row.postings)) return null
+  const places = row.locations.map(value).filter(Boolean).map(record)
+  const local = places.filter(place => place.country === "IN")
+  const location = locations((local.length ? local : places).map(place => place.city), places.map(place => place.country))
+  const company = required(value(row.employer_name), "employer")
+  const title = required(value(row.title), "title")
+  const externalId = required(row.job_id, "job ID")
+  let best: Job | undefined
+  for (const item of row.postings) {
+    const post = record(item)
+    const check = record(post.latest_application_check ?? {})
+    if (post.posting_status !== "listed" || check.result === "closed" || check.result === "broken") continue
+    const applyUrl = optionalText(value(post.application_url)) || optionalText(value(post.posting_url))
+    const link = classifyLink(applyUrl)
+    if (!link) continue
+    const credit = record(post.attribution ?? {})
+    let attribution: Job["attribution"]
+    if (credit.required === true) {
+      const url = URL.parse(optionalText(credit.link))
+      if (url?.protocol !== "https:" || !optionalText(credit.text)) continue
+      attribution = { text: required(credit.text, "credit"), link: url.href }
+    }
+    if (link.board) boards.set(link.board.source + "/" + link.board.slug.toLowerCase(), { ...link.board, company })
+    if (best?.linkType === "direct-ats" || (best?.linkType === "company-site" && link.type !== "direct-ats")) continue
+    best = normalizeJob({ source: "headcount", slug: "india", company }, {
+      externalId, title, ...location, description: optionalText(value(row.description)),
+      ...postingInfo(post.source_posted_at, value(row.work_arrangement)),
+      applyUrl, linkType: link.type, attribution,
+    })
+  }
+  return best ?? null
+}
+
+function readNumber(response: Response, name: string) {
+  const text = response.headers.get("X-Data-Records-" + name)
+  if (!text || !/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error("Missing usage")
+  return Number(text)
+}
+
+export function headcount(request: typeof fetch = fetch, pause = () => sleep(1000)):
+    SourceConnector<HeadcountWindow, HeadcountResult> {
+  return {
+    source: "headcount",
+    async fetchJobs(window) {
+      const key = process.env.HEADCOUNT_API_KEY?.trim()
+      const usage = counters()
+      const boards = new Map<string, CompanySlug>()
+      const fail = (error: string, response?: Response): HeadcountResult => ({
+        ok: false, error, status: response?.status, retryAfter: response?.headers.get("retry-after") ?? undefined,
+        usage, boards: [], stopped: false,
+      })
+      if (!key) return fail("HEADCOUNT_API_KEY is absent")
+      const cap = process.env.HEADCOUNT_MONTHLY_CAP?.trim() || "50000"
+      if (!/^\d+$/.test(cap) || Number(cap) > 100_000) return fail("Invalid HEADCOUNT_MONTHLY_CAP")
+      usage.cap = Number(cap)
+      if (window.limit !== undefined && (!Number.isInteger(window.limit) || window.limit < 1 || window.limit > 250)) {
+        return fail("Invalid Headcount page size")
+      }
+      const params = new URLSearchParams({
+        country: "IN", currentness: "current", stale: "false", posting_status: "listed",
+        title_advanced: "(developer OR programmer OR software OR SDE OR SWE OR frontend OR backend OR fullstack " +
+          'OR "full stack" OR "mobile engineer" OR "web engineer") AND NOT (senior OR lead OR principal OR staff)',
+        first_seen_since: window.since, first_seen_until: window.until,
+      })
+      const get = (path: string) => request("https://api.headcountlabs.com/v1/jobs" + path + "?" + params, {
+        headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(30_000),
+      })
+      const jobs: Job[] = []
+      let cursor = window.cursor
+      let limit = window.limit
+      try {
+        // Counts are free. Account usage covers previous runs and other keys, even on a fresh worker.
+        const count = await get("/count")
+        if (!count.ok) return fail("Headcount count HTTP " + count.status, count)
+        await count.body?.cancel()
+        usage.monthlyUsed = readNumber(count, "Used")
+        let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, "Remaining"))
+        limit ??= Math.min(250, remaining)
+        const seen = new Set<string>()
+diff --git a/apps/web/app/jobs/data.ts b/apps/web/app/jobs/data.ts
+index 85a2c8c..c89dba6 100644
+--- a/apps/web/app/jobs/data.ts
++++ b/apps/web/app/jobs/data.ts
+@@ -2,7 +2,7 @@ import { match, type JobsSnapshot, type Listing } from "@jobsmith/core"
+ 
+ export const sourceNames = {
+   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters",
+-  workable: "Workable", recruitee: "Recruitee",
++  headcount: "Headcount Labs", workable: "Workable", recruitee: "Recruitee",
+ }
+ 
+ export function publicSnapshot(data: JobsSnapshot) {
+HEADCOUNT_API_KEY=
+HEADCOUNT_MONTHLY_CAP=
+DATABASE_URL=
+
+exec
+/bin/bash -lc "set -e
+node --input-type=commonjs <<'NODE'
+const fs=require('fs')
+function change(file,fn){fs.writeFileSync(file,fn(fs.readFileSync(file,'utf8')))}
+change('README.md',s=>s.replace('from [the curated boards](apps/worker/src/boards.ts). The worker needs network\\naccess.', 'from [the curated boards](apps/worker/src/boards.ts) and optionally Headcount\\nLabs. The worker needs network access.').replace('Vercel builds attempt a refresh\\nautomatically.', 'Production builds read the bundled snapshot.').replace('Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee','Six public ATS connectors and optional Headcount Labs').replace('Headcount\\nwas part of the research. The current worker uses the six connectors above.', 'To enable this source, provide "'`HEADCOUNT_API_KEY` in the worker environment.'"\\nSee [quota and storage settings](apps/worker/README.md#headcount-labs).'))
+change('apps/worker/README.md',s=>s.replace('available descriptions. Company, title and location are compared ignoring case\\nand repeated whitespace. Each group keeps its other postings in\\n"'`alternatives` in memory.'"', 'available descriptions. The worker groups company, title and city without\\nregard to case or repeated whitespace. It accounts for state and country\\nsuffixes and Bangalore/Bengaluru and Gurgaon/Gurugram. Each stored job\\nkeeps the other postings in "'`alternatives`.'"').replace('The Vercel prebuild logs board failures and continues with the available file.', 'Web builds read the bundled file. Refresh it separately before building.'))
+NODE
+cat >> apps/worker/README.md <<'MD'
+
+## Headcount Labs
+
+Set the worker environment using the names in [the example](../../.env.example).
+With a private root "'`.env` file, Node 24 can load it explicitly with
+`node --env-file=.env apps/worker/src/cli.ts`. Never expose these values
+to a client bundle. An absent `HEADCOUNT_API_KEY` skips the API.
+
+- `HEADCOUNT_MONTHLY_CAP` defaults to 50,000 records per UTC calendar
+  month. Use an integer from 0 to 100000. Keep paid usage off. The
+  connector only makes authenticated GET requests to the jobs and count
+  endpoints. A [free count and the usage headers](https://headcountlabs.com/docs/rate-limits/)
+  bound the first page and each subsequent page. Missing usage fails
+  closed. Filtered records still count. The API binds page size to the
+  [cursor](https://headcountlabs.com/docs/pagination/), so a refresh
+  can stop with fewer than one page left in the budget.
+- Run one worker on persistent disk. The private `.jobsmith/headcount.sqlite`
+  file locks competing local refreshes and stores the first-seen window,
+  cursor, cache and additional board slugs. Other machines and independent
+  API consumers can spend the shared allowance between responses. Use one
+  consumer for a strict custom account cap. This file stays local even
+  when Postgres is configured.
+- The first request covers the last 30 days. A completed window advances
+  the next [first-seen filter](https://headcountlabs.com/docs/filters/).
+  Capped walks keep their cursor. Failed reads leave the checkpoint
+  unchanged. Retried pages may cost records again. Cached matches expire
+  30 days after receipt. A job may close sooner, so check the source.
+- The CLI counts direct ATS, company, apparent login and unusable links.
+  Classification uses URL patterns without visiting the destination.
+  Only public links enter matching. Headcount listings are manual only.
+  New supported ATS slugs join the next board refresh.
+- The public snapshot excludes usage, credentials, cursors and full
+  descriptions. Headcount data follows the [Headcount Labs licence](https://headcountlabs.com/license/).
+  Keep attribution on public pages and share a published derivative
+  database under ODbL 1.0.
+
+## Storage
+
+`@jobsmith/core/storage` provides an in-memory SQLite store for tests.
+The worker defaults to `.jobsmith/jobsmith.sqlite`. It upserts displayed
+jobs and their alternative postings before replacing the web JSON.
+The jobs table retains previous records for application references.
+The snapshot defines the current public list.
+
+For a later Postgres or Neon deployment, apply the
+[initial migration](../../packages/core/migrations/001_initial.sql)
+separately, then provide `DATABASE_URL` to the worker. It never runs
+schema changes on Postgres. The new storage contract also covers users,
+profiles, applications and tracker outcomes. The existing agent claim
+database and the browser'"'s personal tracker remain separate.
+MD
+cat >> docs/decisions.md <<'MD'
+
+# Headcount and storage
+
+2026-12-22 — Use the Headcount Labs free allowance with an account usage
+check, a 50,000-record default cap and no billing operations. Limit the
+first import and the incremental cache to 30 days. Discover boards only
+from recognized posting URLs. Follow the
+[API terms](https://headcountlabs.com/terms/) and retain source credit.
+
+Use Node SQLite locally and Postgres.js 3.4.7 for the optional Neon or
+Postgres connection. This driver has no runtime dependencies. A server-only
+core export shares bound queries and a portable SQL schema between the two.
+The SQL migration is a deployment artifact. Only local SQLite initializes
+its schema automatically. No new paid service is required.
+MD
+cat > /private/tmp/jobsmith-postgres.fR23Fdsj/evidence.txt <<'MD'
+### 2026-12-22 — Task 10, Headcount source and database-ready worker
+
+- Prompt summary — Add a capped, incremental India junior developer feed,
+  combine it with the six ATS sources, discover boards, prepare local and
+  Neon storage and verify the worker and web build. Leave pushing to the bridge.
+- Model and reasoning — Codex (gpt-6.3-astra), high reasoning.
+- Result — Added the optional environment-only connector and an account
+  usage check with a 50,000-record default. Shared eligibility checks,
+  city normalization, cached jobs and per-stage counts feed the atomic
+  JSON snapshot. Recognized ATS slugs join the next refresh. Headcount
+  links remain manual. Added public credits, SQLite memory/file storage,
+  an optional Postgres.js adapter and SQL for jobs, users, profiles,
+  applications and tracker. No real database connection or migration.
+- What was wrong and how it was handled — Comparing whole location strings
+  split Bangalore and Bengaluru, India. Grouping now uses city aliases
+  and removes state and country suffixes. A new-only page could replace
+  still-recent results. The worker retains them for 30 days. API cursors
+  require the original page size, so the worker saves the cursor and stops
+  when the next full page would exceed the cap. A failed window leaves
+  its previous checkpoint intact. Independent consumers can still spend
+  the shared allowance concurrently. Run one worker on persistent disk.
+- Fixture verification — The parsing fixture returned 11 charged records,
+  including 4 unavailable and 1 login wall. Of 6 public links, 5 were in
+  India, 4 were developer roles and 2 qualified. The merge fixture reached
+  6 boards and 7 sources. It counted 13 returned, 12 public, 11 India,
+  10 developer, 9 eligible and 7 distinct, with 1 new board. Two isolated
+  offline CLI runs used 11 mocked requests without a key and 13 with a
+  synthetic key. The latter wrote 1 job to SQLite and JSON with no key
+  or quota details in the snapshot. The bundled 16 live jobs were unchanged.
+- Verification — Node 24.11.0, typecheck exited 0 with 0 diagnostics.
+  The full suite ran 65 tests, 0 suites, 54 passed, 0 failed, 0 cancelled,
+  11 skipped and 0 todo. The production web build generated 5/5 static
+  pages. An offline npm ci dry run accepted the lockfile. Postgres.js
+  came from the local npm cache.
+- Limits — HEADCOUNT_API_KEY was absent, so no live Headcount request
+  ran. DATABASE_URL was absent. The Chromium headless shell was missing.
+  Download hosts failed DNS resolution and the noninteractive runner
+  rejected the request to retry outside the sandbox. The 11 browser
+  fixtures remain unverified locally. No push or deployment.
+
+MD
+node --input-type=commonjs - /private/tmp/jobsmith-postgres.fR23Fdsj/evidence.txt <<'NODE'
+const fs=require('fs'),p='EVIDENCE.md'
+fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('## Stage 4 — Test',fs.readFileSync(process.argv[2],'utf8')+'## Stage 4 — Test'))
+NODE
+npm run typecheck
+npm test > /private/tmp/jobsmith-postgres.fR23Fdsj/final-test.log
+tail -8 /private/tmp/jobsmith-postgres.fR23Fdsj/final-test.log
+npm run build" in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc "git diff --check -- ':"'!bridge'"'; git diff -- README.md; git status --short; git diff --stat -- ':"'!bridge'"'; git ls-files --others --exclude-standard | xargs wc -l; node --input-type=module <<'JS'
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+const untracked=execFileSync('git',['ls-files','--others','--exclude-standard'],{encoding:'utf8'}).trim().split('\\n')
+for (const path of untracked) {
+ const content=readFileSync(path,'utf8')
+ assert.ok("'!/[ '"\\t]+"'$/m.test(content) && content.endsWith('"'\\n'),path)
+}
+assert.ok(readFileSync('.env.example','utf8').trim().split('\\n').every(line=>/"'^[A-Z_]+=$/.test(line)))
+const changed=[...untracked,...execFileSync('"'git',['diff','--name-only','--',':"'!bridge'"'],{encoding:'utf8'}).trim().split('\\n')]
+for(const p of changed)assert.ok("'!/postgres(?:ql)?:'"\\/\\//i.test(readFileSync(p,'utf8')),p)
+console.log('Whitespace and environment checks passed for',changed.length,'files.')
+JS" in /Users/mj/Desktop/jobsmith
+ succeeded in 244ms:
+diff --git a/README.md b/README.md
+index a6fb298..617f5c6 100644
+--- a/README.md
++++ b/README.md
+@@ -36,13 +36,12 @@ npm run dev
+ 
+ Open [localhost:3000](http://localhost:3000) or the address printed by Next.js.
+ Run `npm run worker` whenever you want to refresh [the snapshot](apps/web/data/jobs.json)
+-from [the curated boards](apps/worker/src/boards.ts). The worker needs network
+-access. It prints filter counts and exits 1 if any board fails. A partial run
++from [the curated boards](apps/worker/src/boards.ts) and optionally Headcount
++Labs. The worker needs network access. It prints filter counts and exits 1 if any board fails. A partial run
+ can still publish listings. See [refresh behavior](apps/worker/README.md).
+ 
+ The website reads the snapshot at build time. Run `npm run build` again after
+-a refresh for a new production build. Vercel builds attempt a refresh
+-automatically. If only the offline fixture file is present, the website
++a refresh for a new production build. Production builds read the bundled snapshot. If only the offline fixture file is present, the website
+ reports that listings are unavailable and hides test jobs and counts.
+ 
+ The last local run skipped 11 browser tests because Chromium was unavailable.
+@@ -57,7 +56,7 @@ system dependencies before running the tests and building the web app.
+ | `apps/worker` | Fetch, filter, deduplicate and match jobs |
+ | `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
+ | `packages/core` | Shared job and profile types, skill matching and plan checks |
+-| `packages/sources` | Public connectors for Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee |
++| `packages/sources` | Six public ATS connectors and optional Headcount Labs |
+ | `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
+ | `packages/answers` | AnswerProvider resolves profile fields and saved answers |
+ 
+@@ -73,8 +72,8 @@ had junior or intern in the title, so a title-only search for those words
+ would miss many potential matches.
+ 
+ A separate Headcount Labs sample contained **55 clean India junior developer
+-jobs** with direct company or ATS links and **0 login walls**. Headcount
+-was part of the research. The current worker uses the six connectors above.
++jobs** with direct company or ATS links and **0 login walls**. To enable this source, provide `HEADCOUNT_API_KEY` in the worker environment.
++See [quota and storage settings](apps/worker/README.md#headcount-labs).
+ 
+ See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
+ and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
+ M .gitignore
+ M EVIDENCE.md
+ M README.md
+ M apps/agent/src/index.ts
+ M apps/web/app/jobs/board.tsx
+ M apps/web/app/jobs/data.ts
+ M apps/web/app/jobs/page.tsx
+ M apps/web/app/layout.tsx
+ M apps/web/app/page.tsx
  M apps/worker/README.md
  M apps/worker/src/cli.ts
  M apps/worker/src/jobs.ts
  M apps/worker/src/pipeline.ts
- M apps/worker/test/worker.test.ts
+ M apps/worker/src/snapshot.ts
+ M apps/worker/test/fixtures.ts
  M bridge/RESULT.md
+ M docs/decisions.md
+ M package-lock.json
+ M packages/core/package.json
  M packages/core/src/index.ts
- M packages/sources/src/ashby.ts
  M packages/sources/src/connector.ts
- M packages/sources/src/greenhouse.ts
- M packages/sources/src/lever.ts
- M packages/sources/src/recruitee.ts
- M packages/sources/src/smartrecruiters.ts
- M packages/sources/src/workable.ts
- M packages/sources/test/connectors.test.ts
-?? apps/web/app/jobs/
-?? apps/web/app/snapshot.ts
-?? apps/web/data/
-?? apps/web/test/jobs.test.ts
-?? apps/worker/src/boards.ts
-?? apps/worker/src/snapshot.ts
-?? apps/worker/test/fixtures.ts
-?? apps/worker/test/snapshot.test.ts
+ M packages/sources/src/index.ts
+?? .env.example
+?? apps/web/app/credits.tsx
+?? apps/worker/src/headcount.ts
+?? apps/worker/test/headcount.test.ts
+?? packages/core/migrations/
+?? packages/core/src/eligibility.ts
+?? packages/core/src/storage.ts
+?? packages/core/test/storage.test.ts
+?? packages/sources/src/headcount-links.ts
+?? packages/sources/src/headcount.ts
+?? packages/sources/test/headcount.test.ts
+ .gitignore                        |  2 ++
+ EVIDENCE.md                       | 40 ++++++++++++++++++++++++++
+ README.md                         | 13 ++++-----
+ apps/agent/src/index.ts           |  1 +
+ apps/web/app/jobs/board.tsx       |  2 ++
+ apps/web/app/jobs/data.ts         |  2 +-
+ apps/web/app/jobs/page.tsx        | 12 +++++++-
+ apps/web/app/layout.tsx           |  3 ++
+ apps/web/app/page.tsx             | 13 +++++----
+ apps/worker/README.md             | 59 ++++++++++++++++++++++++++++++++++++---
+ apps/worker/src/cli.ts            | 26 ++++++++++++++---
+ apps/worker/src/jobs.ts           | 54 ++++++++---------------------------
+ apps/worker/src/pipeline.ts       | 49 ++++++++++++++++++++++++++------
+ apps/worker/src/snapshot.ts       | 15 +++++++++-
+ apps/worker/test/fixtures.ts      |  9 +++---
+ docs/decisions.md                 | 14 ++++++++++
+ package-lock.json                 | 18 +++++++++++-
+ packages/core/package.json        |  7 ++++-
+ packages/core/src/index.ts        | 22 +++++++++++----
+ packages/sources/src/connector.ts |  6 ++--
+ packages/sources/src/index.ts     |  2 ++
+ 21 files changed, 281 insertions(+), 88 deletions(-)
+       3 .env.example
+      21 apps/web/app/credits.tsx
+      62 apps/worker/src/headcount.ts
+     115 apps/worker/test/headcount.test.ts
+      37 packages/core/migrations/001_initial.sql
+      42 packages/core/src/eligibility.ts
+     101 packages/core/src/storage.ts
+      64 packages/core/test/storage.test.ts
+      40 packages/sources/src/headcount-links.ts
+     167 packages/sources/src/headcount.ts
+     159 packages/sources/test/headcount.test.ts
+     811 total
+Whitespace and environment checks passed for 32 files.
+
+ succeeded in 32312ms:
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
+
+
+> typecheck
+> tsc --noEmit
+
+ℹ tests 65
+ℹ suites 0
+ℹ pass 54
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 1783.011344
+
+> build
+> npm run build -w @jobsmith/web
+
+
+> build
+> next build --webpack
+
+▲ Next.js 16.3.0 (webpack)
+✓ Running next.config.ts took 49ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 1941ms
+  Running TypeScript ...
+  Finished TypeScript in 3.0s ...
+  Collecting page data using 3 workers ...
+  Generating static pages using 3 workers (0/5) ...
+  Generating static pages using 3 workers (1/5) 
+  Generating static pages using 3 workers (2/5) 
+  Generating static pages using 3 workers (3/5) 
+✓ Generating static pages using 3 workers (5/5) in 858ms
+  Finalizing page optimization ...
+  Collecting build traces ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /demo
+└ ○ /jobs
+
+
+○  (Static)  prerendered as static content
+
+
+exec
+/bin/bash -lc "grep -E 'SKIP|skip|Chromium' /private/tmp/jobsmith-postgres.fR23Fdsj/final-test.log | tail -14; cat apps/worker/README.md | head -52" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+﹣ offline form fills, uploads, confirms, closes and blocks another run (23.583475ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for an unknown question (0.841339ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for a CAPTCHA widget (0.38359ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for a login wall (0.19722ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for an OTP input (0.190448ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for an accessible verification prompt (0.256202ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for an off-site action (0.106766ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ offline form pauses before submit for a CAPTCHA revealed during fill (0.080679ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ ambiguous response locks out a second submission (0.236566ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ pre-existing confirmation cannot become proof (0.157331ms) # Chromium is missing. Run npx playwright install chromium.
+﹣ a new question between fields stops filling before the next control (0.149892ms) # Chromium is missing. Run npx playwright install chromium.
+✔ a worker without a key skips all Headcount HTTP calls (6.045956ms)
+ℹ skipped 11
+# Jobsmith worker
+
+From the repository root, use Node.js 24 or newer and run `npm ci`, then
+`npm run worker`. The worker reads the public APIs in [boards.ts](src/boards.ts)
+without credentials. The file starts with 11 companies across six sources.
+The 646-board figure is the historical research total. Add verified India
+boards with their source, slug and company name. Each source and slug pair
+must be unique. Run `npm run typecheck` and `npm test` for offline checks.
+
+`runPipeline(boards)` accepts a list of source, slug and company records.
+It reports each board's raw and listed totals, fetched jobs and failed
+boards per source, then totals for public, India, developer, non-senior
+and deduplicated listings. A failed board
+produces an error. The CLI finishes the other boards and exits 1 if any
+failed. Ashby direct-link-only postings stay out of public results.
+
+The filter looks for India in the location or country fields, including
+common Indian cities. Remote alone is insufficient. It accepts junior and
+unlevelled developer titles and excludes senior titles, level III or higher
+and explicit experience minimums of three or more years in titles or
+available descriptions. The worker groups company, title and city without
+regard to case or repeated whitespace. It accounts for state and country
+suffixes and Bangalore/Bengaluru and Gurgaon/Gurugram. Each stored job
+keeps the other postings in `alternatives`. The website shows the newest representative.
+
+The worker replaces `apps/web/data/jobs.json` atomically. Jobs with no
+posting date come last. Board and source counts include successful reads,
+even when a board has no matches. A partial refresh with jobs identifies
+failed boards. A total failure or partial run without matches preserves the
+previous file. A complete run without matches publishes an empty list.
+Web builds read the bundled file. Refresh it separately before building.
+
+For offline testing only, `node apps/worker/test/fixtures.ts` overwrites
+the snapshot with synthetic responses marked `fixture`. Public pages
+exclude them. Run `npm run worker` with network access for real listings.
+
+Connectors recognize a limited set of skills in titles and descriptions.
+Call `match(profile, job)` from `@jobsmith/core` for matched and missing
+skills. The score is the rounded percentage of distinct job skills covered
+by the profile, or zero when the job has no recognized skills.
+
+## Headcount Labs
+
+Set the worker environment using the names in [the example](../../.env.example).
+With a private root `.env` file, Node 24 can load it explicitly with
+`node --env-file=.env apps/worker/src/cli.ts`. Never expose these values
+to a client bundle. An absent `HEADCOUNT_API_KEY` skips the API.
+
+- `HEADCOUNT_MONTHLY_CAP` defaults to 50,000 records per UTC calendar
+  month. Use an integer from 0 to 100000. Keep paid usage off. The
+  connector only makes authenticated GET requests to the jobs and count
+  endpoints. A [free count and the usage headers](https://headcountlabs.com/docs/rate-limits/)
 
 codex
-## Task 9 — Build implemented
+The final suite now has 65 tests, including new checks for concurrent workers, missing keys, and malformed responses after a charge. All 54 runnable tests passed. I’ve recorded the results and the live-test limits in `EVIDENCE.md`, and I’m checking the final diff for anything outside the task.
+exec
+/bin/bash -lc "set -e
+node --input-type=commonjs <<'NODE'
+const fs=require('fs')
+const file='README.md'
+const body=fs.readFileSync(file,'utf8').replace('Labs. The worker needs network access. It prints filter counts and exits 1 if any board fails. A partial run\\ncan still publish listings. See [refresh behavior](apps/worker/README.md).','Labs. The worker needs network access. It prints filter counts and exits 1\\nif any board fails. A partial run can still publish listings. See\\n[refresh behavior](apps/worker/README.md).').replace('The website reads the snapshot at build time. Run "'`npm run build` again after'"\\na refresh for a new production build. Production builds read the bundled snapshot. If only the offline fixture file is present, the website\\nreports that listings are unavailable and hides test jobs and counts.','The website reads the bundled snapshot at build time. Run "'`npm run build`'"\\nagain after a refresh. If only the offline fixture file is present, the\\nwebsite reports that listings are unavailable and hides test jobs and counts.').replace('**0 login walls**. To enable this source, provide "'`HEADCOUNT_API_KEY` in the worker environment.'"', '**0 login walls**. To enable\\nthis source, provide "'`HEADCOUNT_API_KEY` in the worker environment.'"')
+fs.writeFileSync(file,body)
+NODE
+npm run typecheck
+npm test > /private/tmp/jobsmith-postgres.fR23Fdsj/checked.log
+tail -8 /private/tmp/jobsmith-postgres.fR23Fdsj/checked.log
+git diff --check -- ':"'!bridge'"'
+git diff --exit-code -- apps/web/data/jobs.json
+node --input-type=module <<'JS'
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+const jobs=JSON.parse(readFileSync('apps/web/data/jobs.json','utf8'))
+const html=readFileSync('apps/web/.next/server/app/jobs.html','utf8')
+assert.equal(jobs.jobs.length,16)
+assert.ok(html.includes(jobs.jobs[0].company))
+assert.ok("'!/HEADCOUNT_API_KEY|DATABASE_URL|monthlyUsed|X-Data-Records-Used/.test(html))
+console.log('"'Built jobs page matches bundled snapshot, no quota or credential fields.')
+JS" in /Users/mj/Desktop/jobsmith
+exec
+/bin/bash -lc "git diff --name-only -- ':"'!bridge'"'; git ls-files --others --exclude-standard; git diff --cached --stat; git status --short -- apps/web/data; cat packages/core/migrations/001_initial.sql" in /Users/mj/Desktop/jobsmith
+ succeeded in 0ms:
+.gitignore
+EVIDENCE.md
+README.md
+apps/agent/src/index.ts
+apps/web/app/jobs/board.tsx
+apps/web/app/jobs/data.ts
+apps/web/app/jobs/page.tsx
+apps/web/app/layout.tsx
+apps/web/app/page.tsx
+apps/worker/README.md
+apps/worker/src/cli.ts
+apps/worker/src/jobs.ts
+apps/worker/src/pipeline.ts
+apps/worker/src/snapshot.ts
+apps/worker/test/fixtures.ts
+docs/decisions.md
+package-lock.json
+packages/core/package.json
+packages/core/src/index.ts
+packages/sources/src/connector.ts
+packages/sources/src/index.ts
+.env.example
+apps/web/app/credits.tsx
+apps/worker/src/headcount.ts
+apps/worker/test/headcount.test.ts
+packages/core/migrations/001_initial.sql
+packages/core/src/eligibility.ts
+packages/core/src/storage.ts
+packages/core/test/storage.test.ts
+packages/sources/src/headcount-links.ts
+packages/sources/src/headcount.ts
+packages/sources/test/headcount.test.ts
+-- Apply manually on Postgres. The local SQLite adapter uses the same schema.
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  data TEXT NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL
+);
 
-- Added a worker snapshot pipeline covering 11 curated boards across six sources.
-- Replaced the demo dashboard with `/jobs`, including search, filters, newest-first sorting and official application links.
-- Added explained skill matching and browser-persistent tracking.
-- Connected landing page counts to the snapshot.
-- Updated `EVIDENCE.md` Stage 3.
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY NOT NULL,
+  auth_subject TEXT NOT NULL UNIQUE,
+  plan TEXT NOT NULL CHECK (plan IN ('free', 'basic', 'advance')),
+  active BOOLEAN NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
-**Live fetching was blocked.** DNS failed for all 11 boards, and network approval requests were rejected. The snapshot contains fixtures only. Public pages hide those fixtures and display an honest unavailable state.
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id),
+  data TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
-Generate the real snapshot with network access using:
+CREATE TABLE IF NOT EXISTS applications (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (user_id, job_id)
+);
 
-```bash
-npm run worker
-npm run build
-```
+CREATE TABLE IF NOT EXISTS tracker (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  application_id TEXT NOT NULL REFERENCES applications(id),
+  state TEXT NOT NULL CHECK (state IN ('submitted', 'unconfirmed', 'failed', 'paused')),
+  outcome TEXT NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS tracker_history ON tracker(application_id, recorded_at);
 
-Vercel builds also attempt a live refresh automatically.
+ succeeded in 10511ms:
 
-| Verification | Result |
-|---|---:|
-| Typecheck | Passed |
-| Tests | 51 total |
-| Passed | 40 |
-| Failed | 0 |
-| Skipped — missing Chromium | 11 |
-| Web build | 5/5 pages |
-| Fixture listings after deduplication | 6 |
-| Live listings verified | 0 |
+> typecheck
+> tsc --noEmit && npm run typecheck -w @jobsmith/web
 
-Agent behavior is unchanged. No push performed.
+
+> typecheck
+> tsc --noEmit
+
+ℹ tests 65
+ℹ suites 0
+ℹ pass 54
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 11
+ℹ todo 0
+ℹ duration_ms 1660.666641
+Built jobs page matches bundled snapshot, no quota or credential fields.
+
+codex
+**Task 10 implemented.** Changes are uncommitted and ready for the bridge. No push performed.
+
+- **Headcount** — Environment-only API key, incremental fetching, configurable 50,000-record monthly cap, usage tracking, link classification and ATS slug discovery. No paid-usage operations.
+- **Worker** — Merges both sources, deduplicates by company, title and city, reports filtering counts and writes the web snapshot.
+- **Storage** — SQLite memory/file implementation, Neon/Postgres adapter behind `DATABASE_URL`, and a [five-table SQL migration](packages/core/migrations/001_initial.sql).
+- **Documentation** — Updated [EVIDENCE.md](EVIDENCE.md), configuration instructions and decisions.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Typecheck | Passed, 0 diagnostics |
+| Full tests | 65 total, 54 passed, 0 failed, 11 skipped |
+| Web build | Passed, 5/5 static pages |
+| Merge fixture | 13 returned → 9 eligible → 7 distinct |
+
+**Live verification remains pending.** `HEADCOUNT_API_KEY` was absent, so no live Headcount request ran. No real database connection or migration was attempted. Chromium was unavailable, and the download retry approval was rejected, leaving 11 browser tests skipped.
+
+The existing 16-job snapshot remains unchanged. The incremental cache retains jobs for 30 days. Strict custom quota enforcement assumes one worker on persistent storage, since independent API consumers can spend the shared allowance concurrently.
 tokens used
-1,01,979
-## Task 9 — Build implemented
+1,37,496
+**Task 10 implemented.** Changes are uncommitted and ready for the bridge. No push performed.
 
-- Added a worker snapshot pipeline covering 11 curated boards across six sources.
-- Replaced the demo dashboard with `/jobs`, including search, filters, newest-first sorting and official application links.
-- Added explained skill matching and browser-persistent tracking.
-- Connected landing page counts to the snapshot.
-- Updated `EVIDENCE.md` Stage 3.
+- **Headcount** — Environment-only API key, incremental fetching, configurable 50,000-record monthly cap, usage tracking, link classification and ATS slug discovery. No paid-usage operations.
+- **Worker** — Merges both sources, deduplicates by company, title and city, reports filtering counts and writes the web snapshot.
+- **Storage** — SQLite memory/file implementation, Neon/Postgres adapter behind `DATABASE_URL`, and a [five-table SQL migration](packages/core/migrations/001_initial.sql).
+- **Documentation** — Updated [EVIDENCE.md](EVIDENCE.md), configuration instructions and decisions.
 
-**Live fetching was blocked.** DNS failed for all 11 boards, and network approval requests were rejected. The snapshot contains fixtures only. Public pages hide those fixtures and display an honest unavailable state.
+### Verification
 
-Generate the real snapshot with network access using:
+| Check | Result |
+|---|---|
+| Typecheck | Passed, 0 diagnostics |
+| Full tests | 65 total, 54 passed, 0 failed, 11 skipped |
+| Web build | Passed, 5/5 static pages |
+| Merge fixture | 13 returned → 9 eligible → 7 distinct |
 
-```bash
-npm run worker
-npm run build
-```
+**Live verification remains pending.** `HEADCOUNT_API_KEY` was absent, so no live Headcount request ran. No real database connection or migration was attempted. Chromium was unavailable, and the download retry approval was rejected, leaving 11 browser tests skipped.
 
-Vercel builds also attempt a live refresh automatically.
-
-| Verification | Result |
-|---|---:|
-| Typecheck | Passed |
-| Tests | 51 total |
-| Passed | 40 |
-| Failed | 0 |
-| Skipped — missing Chromium | 11 |
-| Web build | 5/5 pages |
-| Fixture listings after deduplication | 6 |
-| Live listings verified | 0 |
-
-Agent behavior is unchanged. No push performed.
+The existing 16-job snapshot remains unchanged. The incremental cache retains jobs for 30 days. Strict custom quota enforcement assumes one worker on persistent storage, since independent API consumers can spend the shared allowance concurrently.
