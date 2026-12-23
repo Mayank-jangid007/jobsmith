@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import type { CompanySlug, FetchResult, Job, SourceConnector } from "@jobsmith/core"
-import { filterStages } from "@jobsmith/core/eligibility"
+import { filterGlobalStages } from "@jobsmith/core/eligibility"
 import { locations, normalizeJob, optionalText, postingInfo, record, required } from "./connector.ts"
 import { classifyLink } from "./headcount-links.ts"
 
@@ -91,7 +91,7 @@ export function headcount(request: typeof fetch = fetch, pause = () => sleep(100
         return fail("Invalid Headcount page size")
       }
       const params = new URLSearchParams({
-        country: "IN", currentness: "current", stale: "false", posting_status: "listed",
+        currentness: "current", stale: "false", posting_status: "listed",
         title_advanced: "(developer OR programmer OR software OR SDE OR SWE OR frontend OR backend OR fullstack " +
           'OR "full stack" OR "mobile engineer" OR "web engineer") AND NOT (senior OR lead OR principal OR staff)',
         first_seen_since: window.since, first_seen_until: window.until,
@@ -148,7 +148,7 @@ export function headcount(request: typeof fetch = fetch, pause = () => sleep(100
           if (!body.data.length) return fail("Empty Headcount page with cursor")
           cursor = required(body.next_cursor, "cursor")
         }
-        const filtered = filterStages(jobs)
+        const filtered = filterGlobalStages(jobs)
         usage.india = filtered.india
         usage.developers = filtered.developers
         usage.discovered = boards.size

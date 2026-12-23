@@ -2,7 +2,7 @@
 
 [Jobsmith](https://jobsmith-roan.vercel.app) · [Browse developer jobs](https://jobsmith-roan.vercel.app/jobs)
 
-Jobsmith helps freshers and junior developers in India find jobs that match
+Jobsmith helps freshers and junior developers find India, remote and foreign jobs that match
 their resume. Each match shows which skills overlap and which are missing.
 
 Search by company, title or skill and filter by role, city and remote work.
@@ -15,7 +15,7 @@ again to undo it. Only the official posting link takes you to an application.
 | Plan | How it works |
 | --- | --- |
 | Free | Review explained matches and apply yourself on the company board. |
-| Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
+| Basic (₹299/30 days, payment pending KYC) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
 
 Basic costs ₹299 for 30 days. Razorpay checkout code and signature tests are ready; payment activation is pending KYC and keys, so no live checkout or paid entitlement is offered yet. Signed-in Basic users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
 
@@ -76,3 +76,5 @@ See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
 and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
 
 The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in parser and re-scores current jobs. Account saving and Basic need the migrations in `apps/web/drizzle/`; Gemini enrichment is optional through `GEMINI_API_KEY`.
+
+| Advance | Coming Soon. |

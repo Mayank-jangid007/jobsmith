@@ -565,3 +565,24 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   No payment was charged and no real job application was submitted.
 
 - Correction (2026-12-23) — Razorpay remains code/test flow only until KYC is completed and keys are configured. Production UI labels payment activation pending KYC and grants no paid entitlement without verified payment.
+
+### 2026-12-23 — Free plan completion, then Basic
+
+- Sequence — Free first, Basic second, Advance only Coming Soon.
+- Free result — Daily refresh now fetches official ATS boards, Headcount
+  Labs without an India-only country restriction, and Himalayas/Arbeitnow/
+  Remotive remote feeds; merges/dedupes and stores jobs in Neon with
+  snapshot fallback. India, remote and foreign junior/fresher developer
+  jobs are kept with region and work-authorization labels and an
+  India/Remote/Foreign/All filter; profile preference sets the default.
+  Senior and core-Java removals are counted in the global filter. Account
+  Save/Skip/Applied tracker, profile save and match reasons are wired.
+  Daily digest opt-in, Brevo sending code, cron route and digest logs are
+  implemented; no email is claimed sent without provider configuration.
+- Basic result — Queue/agent/proof flow from the previous change remains;
+  Razorpay is code/test flow only until KYC and keys.
+- Verification — Typecheck passed. Tests: 81 total, 70 passed, 0 failed,
+  11 skipped for missing local Chromium. Production build passed.
+- External blockers — Run migrations `0002_basic_plan.sql` and
+  `0003_free_plan.sql`; configure `CRON_SECRET`, `AGENT_WORKER_SECRET`,
+  Brevo `BREVO_API_KEY`/`DIGEST_FROM_EMAIL`, and Razorpay after KYC.

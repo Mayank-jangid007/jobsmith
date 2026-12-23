@@ -5,7 +5,7 @@ import { JobCredits } from "../credits"
 import type { Listing } from "@jobsmith/core"
 import {
   actions, dateLabel, defaults, explain, findJobs, parseSkills, readTracker, roles,
-  sourceNames, statuses, track, type Filters, type Status, type Tracker,
+  sourceNames, statuses, track, regionOf, authorizationLabel, type Filters, type Region, type Status, type Tracker,
 } from "./data.ts"
 
 const storageKey = "jobsmith.tracker.v1"
@@ -17,14 +17,27 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
   const [storageError, setStorageError] = useState(false)
 
   useEffect(() => {
+    fetch("/api/tracker").then(async response => {
+      if (!response.ok) return
+      const data = await response.json()
+      if (data.tracker) setTracker(current => ({ ...current, ...data.tracker }))
+    }).catch(() => {})
     try {
       setTracker(readTracker(localStorage.getItem(storageKey)))
       const profile = JSON.parse(localStorage.getItem("jobsmith.profile.v1") || "null")
       if (Array.isArray(profile?.skills) && profile.skills.length) setInput(profile.skills.join(", "))
+      const pref = [...(profile?.preferredCities ?? []), profile?.workAuthorization ?? ""].join(" ").toLowerCase()
+      if (/foreign|abroad|international/.test(pref)) setFilters(current => ({ ...current, region: "foreign" }))
+      else if (/remote/.test(pref)) setFilters(current => ({ ...current, region: "remote" }))
+      else if (/india/.test(pref)) setFilters(current => ({ ...current, region: "india" }))
     } catch { setStorageError(true) }
   }, [])
 
   function mark(id: string, status: Status) {
+    const job = jobs.find(item => item.id === id)
+    const nextStatus = tracker[id] === status ? "" : status
+    fetch("/api/tracker", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: id, status: nextStatus, company: job?.company, title: job?.title, applyUrl: job?.applyUrl }) }).catch(() => {})
     const next = track(tracker, id, status)
     setTracker(next)
     try { localStorage.setItem(storageKey, JSON.stringify(next)) }
@@ -51,6 +64,12 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
             onChange={event => filter({ role: event.target.value as Filters["role"] })}>
             <option value="">All roles</option>
             {Object.keys(roles).map(role => <option key={role}>{role}</option>)}
+          </select>
+        </label>
+        <label>Region
+          <select className="field" value={filters.region} onChange={event => filter({ region: event.target.value as Region })}>
+            <option value="all">All locations</option><option value="india">India</option>
+            <option value="remote">Remote</option><option value="foreign">Foreign</option>
           </select>
         </label>
         <label>City
@@ -96,7 +115,7 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
               ))}
             </div>
             <p className="text-sm text-neutral-400">
-              {storageError ? "Storage unavailable. Changes last until you reload." : "Saved in this browser for listed jobs."}
+              {storageError ? "Storage unavailable. Changes last until you reload." : "Saved to your account when signed in; otherwise in this browser."}
               {" "}Marking a job as applied never submits a form.
             </p>
           </section>
@@ -109,7 +128,7 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
           {!visible.length && (
             <p className="panel p-6 leading-7 text-neutral-300" role="status">
               {!available ? "We couldn’t load verified listings from company boards. Please check back after the next refresh."
-                : !jobs.length ? "No India developer openings met the junior criteria in the latest refresh."
+                : !jobs.length ? "No developer openings met the junior criteria in the latest refresh."
                 : "No jobs match these filters. Try a different city or clear the filters."}
             </p>
           )}
@@ -125,6 +144,7 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
                 <p className="mt-1 text-sm text-neutral-400">
                   {job.location}
                   {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
+                  {" · "}<span className="capitalize">{regionOf(job)}</span> · {authorizationLabel(job)}
                 </p>
                 <JobCredits job={job} />
                 <div className="my-5 text-sm leading-6">

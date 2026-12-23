@@ -2,6 +2,7 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import { getSessionSafe } from "../../auth"
 import { BasicPanel } from "./basic-panel"
+import { DigestToggle } from "./digest-toggle"
 
 export const dynamic = "force-dynamic"
 
@@ -22,6 +23,7 @@ export default async function Dashboard() {
         <Link href="/jobs" className="secondary px-5 py-3">Browse matched jobs</Link>
         <Link href="/#plans" className="secondary px-5 py-3">Compare plans</Link>
       </div>
+      <DigestToggle />
       <BasicPanel />
     </main>
   )

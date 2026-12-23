@@ -8,6 +8,8 @@ const plans = [
     features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker"] },
   { name: "Basic", price: "₹299", note: "for 30 days · payment activation pending KYC", cta: "View Basic in dashboard", href: "/dashboard",
     features: ["Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Stops and asks on unknown questions", "Proof for every application"] },
+  { name: "Advance", price: "—", note: "Coming Soon", cta: "Coming Soon", href: "/dashboard",
+    features: ["Resume tailored to each job", "Broader job sources", "Priority applications"] },
 ]
 
 const faqs = [
@@ -30,7 +32,7 @@ export default async function Home() {
       <section className="hero-glow">
         <div className="wrap grid items-center gap-12 py-16 sm:py-24 lg:grid-cols-[1.05fr_.95fr]">
           <div className="reveal">
-            <p className="label mb-6 flex items-center gap-3"><span className="h-px w-8 bg-emerald-400" />For fresher &amp; junior developers in India</p>
+            <p className="label mb-6 flex items-center gap-3"><span className="h-px w-8 bg-emerald-400" />For fresher &amp; junior developers — India, remote &amp; foreign</p>
             <h1 className="text-[clamp(3rem,7vw,5.8rem)] leading-[.98] font-semibold tracking-[-0.07em]">
               Resume ek baar.<br /><span className="text-neutral-500">Jobs roz apne aap.</span>
             </h1>
@@ -113,7 +115,7 @@ export default async function Home() {
           </article>
           <article className="feature-card">
             <strong className="text-4xl">{snapshot?.counts.returned.toLocaleString("en-IN") ?? "—"}</strong>
-            <p className="mt-2 text-neutral-400">postings read in the latest refresh, narrowed to {jobs.length} distinct India junior listings.</p>
+            <p className="mt-2 text-neutral-400">postings read in the latest refresh, narrowed to {jobs.length} distinct junior listings across India, remote and foreign locations.</p>
           </article>
           <article className="feature-card"><h3 className="font-semibold">Stop-and-ask agent</h3><p className="mt-2 leading-6 text-neutral-400">Unknown question, CAPTCHA, OTP or login wall means pause — never guess.</p></article>
           <article className="feature-card"><h3 className="font-semibold">Proof, not promises</h3><p className="mt-2 leading-6 text-neutral-400">Tracker states and application outcomes stay visible instead of disappearing into a portal.</p></article>
@@ -125,7 +127,7 @@ export default async function Home() {
         <div className="wrap">
           <p className="label">Plans</p>
           <h2 className="mt-3 text-4xl font-semibold tracking-tight">Start free. Upgrade when applying becomes the bottleneck.</h2>
-          <div className="mt-10 grid gap-4 lg:grid-cols-2">
+          <div className="mt-10 grid gap-4 lg:grid-cols-3">
             {plans.map(plan => (
               <article key={plan.name} className={`feature-card ${plan.name === "Basic" ? "border-emerald-400/60 bg-emerald-400/[0.04]" : ""}`}>
                 <div className="flex items-center justify-between">

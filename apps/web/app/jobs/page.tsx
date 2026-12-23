@@ -11,7 +11,7 @@ export default async function Jobs() {
   const feed = counts?.headcount
   return (
     <main className="wrap py-10">
-      <p className="label">Fresher &amp; junior · India</p>
+      <p className="label">Fresher &amp; junior · India, remote &amp; foreign</p>
       <h1 className="mt-3 text-4xl font-semibold tracking-tight">Developer jobs</h1>
       {snapshot && counts && (
         <details className="mt-3 max-w-3xl text-sm leading-6 text-neutral-400">

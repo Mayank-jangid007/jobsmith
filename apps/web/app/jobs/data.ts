@@ -2,7 +2,7 @@ import { match, type JobsSnapshot, type Listing } from "@jobsmith/core"
 
 export const sourceNames = {
   greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters",
-  headcount: "Headcount Labs", workable: "Workable", recruitee: "Recruitee",
+  headcount: "Headcount Labs", remote: "Remote feeds", workable: "Workable", recruitee: "Recruitee",
 }
 
 export function publicSnapshot(data: JobsSnapshot) {
@@ -58,15 +58,26 @@ export function explain(job: Listing, skills: string[]) {
   return match({ userId: "local", skills }, job)
 }
 
+export type Region = "all" | "india" | "remote" | "foreign"
+export function regionOf(job: Listing): Exclude<Region, "all"> {
+  if (/india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur/i.test(job.location)) return "india"
+  if (job.remote || /remote/i.test(job.location)) return "remote"
+  return "foreign"
+}
+export function authorizationLabel(job: Listing) {
+  const region = regionOf(job)
+  return region === "india" ? "India work authorization" : region === "remote" ? "Remote — check country eligibility" : "Foreign role — work authorization / sponsorship check required"
+}
 export interface Filters {
   query: string
+  region: Region
   role: keyof typeof roles | ""
   city: string
   remote: boolean
   status: Status | ""
 }
 
-export const defaults: Filters = { query: "", role: "", city: "", remote: false, status: "" }
+export const defaults: Filters = { query: "", region: "all", role: "", city: "", remote: false, status: "" }
 
 function normalize(value: string) {
   return value.toLowerCase().trim().replace(/\bbangalore\b/g, "bengaluru").replace(/\bgurgaon\b/g, "gurugram")
@@ -77,6 +88,7 @@ export function findJobs(jobs: readonly Listing[], filters: Filters, tracker: Tr
   const city = normalize(filters.city)
   return jobs.filter(job => {
     if (filters.status && tracker[job.id] !== filters.status) return false
+    if (filters.region !== "all" && regionOf(job) !== filters.region) return false
     if (filters.remote && !job.remote) return false
     if (filters.role && !roles[filters.role].test(job.title)) return false
     if (city && !normalize(job.location).includes(city)) return false

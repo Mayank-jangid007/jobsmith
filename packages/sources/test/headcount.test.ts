@@ -54,8 +54,8 @@ test("wrapped fields, public posting selection, seniority, country and rejected 
   const result = await run()
   assert.ok(result.ok)
   assert.deepEqual(result.usage, { records: 11, monthlyUsed: 31, cap: 50000, invalid: 4, loginWalls: 1,
-    directAts: 1, companySites: 5, india: 5, developers: 4, discovered: 1 })
-  assert.deepEqual([result.before, result.after], [11, 2])
+    directAts: 1, companySites: 5, india: 5, developers: 5, discovered: 1 })
+  assert.deepEqual([result.before, result.after], [11, 3])
   assert.deepEqual(result.boards, [{ source: "lever", company: "Example", slug: "example" }])
   assert.deepEqual(result.jobs[0], {
     source: "headcount", slug: "india", company: "Example", externalId: "1", title: "Software Engineer I",
@@ -68,7 +68,7 @@ test("wrapped fields, public posting selection, seniority, country and rejected 
   assert.deepEqual(calls.map(call => call.url.pathname), ["/v1/jobs/count", "/v1/jobs"])
   for (const { url, init } of calls) {
     assert.equal(url.origin, "https://api.headcountlabs.com")
-    assert.equal(url.searchParams.get("country"), "IN")
+    assert.equal(url.searchParams.get("country"), null)
     assert.ok((url.searchParams.get("title_advanced")?.length ?? Infinity) <= 200)
     assert.equal(url.searchParams.get("first_seen_since"), window.since)
     assert.equal(url.searchParams.get("first_seen_until"), window.until)

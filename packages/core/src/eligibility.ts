@@ -40,3 +40,33 @@ export function filterStages(input: readonly Job[]) {
   const developers = local.filter(job => isDeveloper(job.title))
   return { india: local.length, developers: developers.length, jobs: developers.filter(nonSenior) }
 }
+
+export type JobRegion = "india" | "remote" | "foreign"
+export function jobRegion(job: Pick<Job, "location" | "countries" | "remote">): JobRegion {
+  if (inIndia(job as Job)) return "india"
+  if (job.remote || /\bremote\b/i.test(job.location)) return "remote"
+  return "foreign"
+}
+export function workAuthorizationLabel(job: Pick<Job, "location" | "countries" | "remote">) {
+  const region = jobRegion(job)
+  return region === "india" ? "India work authorization"
+    : region === "remote" ? "Remote — check country eligibility"
+    : "Foreign role — work authorization / sponsorship check required"
+}
+const coreJava = /\bjava\b/i
+const modernStack = /\b(?:react|next\.js|node\.js|typescript|javascript|python|go|rust|flutter|android|ios)\b/i
+export function filterGlobalStages(input: readonly Job[]) {
+  const developers = input.filter(job => isDeveloper(job.title))
+  const junior = developers.filter(nonSenior)
+  const jobs = junior.filter(job => !(coreJava.test(job.title) && !modernStack.test(job.title + " " + job.description)))
+  return {
+    total: input.length,
+    india: input.filter(job => jobRegion(job) === "india").length,
+    remote: input.filter(job => jobRegion(job) === "remote").length,
+    foreign: input.filter(job => jobRegion(job) === "foreign").length,
+    developers: developers.length,
+    seniorRemoved: developers.length - junior.length,
+    coreJavaRemoved: junior.length - jobs.length,
+    jobs,
+  }
+}

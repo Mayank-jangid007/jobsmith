@@ -139,3 +139,26 @@ export const refreshRuns = pgTable("refresh_run", {
   stored: integer("stored").notNull().default(0), detail: text("detail"),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
 })
+
+export const trackerEntries = pgTable("tracker_entry", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  jobId: text("jobId").notNull(), status: text("status").notNull(),
+  company: text("company"), title: text("title"), applyUrl: text("applyUrl"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+}, table => [uniqueIndex("tracker_entry_user_job_unique").on(table.userId, table.jobId)])
+
+export const digestPreferences = pgTable("digest_preference", {
+  userId: text("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  lastSentAt: timestamp("lastSentAt", { mode: "date" }),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+})
+
+export const digestLogs = pgTable("digest_log", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: text("status").notNull(), jobCount: integer("jobCount").notNull().default(0), detail: text("detail"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+})
