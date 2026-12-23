@@ -8,7 +8,7 @@ export default function Terms() {
       <section><h2 className="text-xl font-semibold text-white">The service</h2><p className="mt-2">Jobsmith helps fresher and junior developers discover and track jobs from official company boards and approved sources. Job details belong to employers and may change or close without notice; always check the official posting.</p></section>
       <section><h2 className="text-xl font-semibold text-white">Your information</h2><p className="mt-2">You are responsible for reviewing parsed resume fields and application answers for accuracy. Do not submit information you do not have the right to use.</p></section>
       <section><h2 className="text-xl font-semibold text-white">Applications</h2><p className="mt-2">Basic auto-apply uses only information you supplied or approved. Jobsmith pauses on unknown questions, CAPTCHA, OTP and login walls and does not guarantee interviews or employment.</p></section>
-      <section><h2 className="text-xl font-semibold text-white">Plans</h2><p className="mt-2">Basic costs ₹299 for 30 days, allows up to 10 user-approved applications per day, and does not renew automatically.</p></section>
+      <section><h2 className="text-xl font-semibold text-white">Plans</h2><p className="mt-2">Basic costs ₹299 for 30 days, allows up to 10 user-approved applications per day, and does not renew automatically. Payment activation is pending Razorpay KYC; checkout is not live until keys are configured after KYC.</p></section>
       <section><h2 className="text-xl font-semibold text-white">Contact</h2><p className="mt-2">Questions: <a className="underline" href="mailto:mayankjangid0007@gmail.com">mayankjangid0007@gmail.com</a>.</p></section>
     </div>
   </main>

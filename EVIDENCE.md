@@ -563,3 +563,5 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   Neon; configure Razorpay keys/webhook after KYC, plus
   `AGENT_WORKER_SECRET` and `CRON_SECRET` in Vercel and the worker host.
   No payment was charged and no real job application was submitted.
+
+- Correction (2026-12-23) — Razorpay remains code/test flow only until KYC is completed and keys are configured. Production UI labels payment activation pending KYC and grants no paid entitlement without verified payment.

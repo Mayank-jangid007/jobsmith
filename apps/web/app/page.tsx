@@ -6,7 +6,7 @@ import { dateLabel, sourceNames } from "./jobs/data"
 const plans = [
   { name: "Free", price: "₹0", note: "forever", cta: "Browse jobs", href: "/jobs",
     features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker"] },
-  { name: "Basic", price: "₹299", note: "for 30 days", cta: "Upgrade in dashboard", href: "/dashboard",
+  { name: "Basic", price: "₹299", note: "for 30 days · payment activation pending KYC", cta: "View Basic in dashboard", href: "/dashboard",
     features: ["Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Stops and asks on unknown questions", "Proof for every application"] },
 ]
 
@@ -16,7 +16,7 @@ const faqs = [
   ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Basic applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
   ["How is my match score calculated?", "It is the share of skills detected in the job posting that also appear in your corrected profile. Every score shows matched and missing skills; it is not a hiring probability."],
   ["What happens to my resume?", "The uploaded file is read to extract text. When you save your profile to an account, the file is stored privately so Basic can upload it to approved forms. See the privacy policy for details."],
-  ["How does Basic work?", "Pay ₹299 for 30 days in your dashboard, approve a batch of official-form jobs, and Jobsmith queues them for the apply agent. It pauses for unknown questions, CAPTCHA, OTP or login walls and records proof or the stop reason."],
+  ["How does Basic work?", "Basic is ₹299 for 30 days. Payment activation is pending Razorpay KYC, so checkout is not live yet; the queue, agent and proof flow are built and tested. Once payment is activated, approve a batch of official-form jobs, and Jobsmith queues them for the apply agent. It pauses for unknown questions, CAPTCHA, OTP or login walls and records proof or the stop reason."],
 ]
 
 export default async function Home() {

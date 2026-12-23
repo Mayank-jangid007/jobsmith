@@ -98,12 +98,12 @@ export function BasicPanel() {
             <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
               {active
                 ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
-                : "Basic is ₹299 for 30 days: approved official-form applications with your saved resume, stop-and-ask on unknown questions, and proof for every run."}
+                : "Basic is ₹299 for 30 days. Payment activation is pending Razorpay KYC, so checkout is not live yet. Queue, agent and proof are ready for activation."}
             </p>
           </div>
           {!active && (
             <button className="primary px-5 py-3" disabled={busy || !state.checkoutConfigured} onClick={upgrade}>
-              {state.checkoutConfigured ? "Upgrade to Basic · ₹299" : "Checkout unavailable"}
+              {state.checkoutConfigured ? "Upgrade to Basic · ₹299" : "Payment pending KYC"}
             </button>
           )}
         </div>
