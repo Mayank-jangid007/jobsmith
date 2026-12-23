@@ -638,3 +638,24 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   11 skipped for missing local Chromium (CI installs it). Production
   build passed with 22 routes and no demo route. Secret scan of the
   diff was clean.
+
+## 2026-12-23 — Matched-first jobs and Basic agent selection (Debug/Refactor)
+
+- Prompt — After saving a resume profile, the jobs page showed every job
+  the same way in Free and Basic; the user could not see which jobs were
+  matched to them or where the agent-apply button was.
+- Result — With saved profile skills, /jobs now opens on "Matched for
+  you" (score > 0, best match first, match % with matched/missing
+  skills) with an "All jobs" toggle and honest counts. Every
+  official-form job card has a "Select for Basic agent" checkbox and a
+  sticky bar shows the selected count with "Queue agent apply" for
+  active Basic users. Signed-out and Free users see sign-in / activate
+  actions, and while checkout keys are absent the bar states plainly
+  that Basic payment activation is pending Razorpay KYC.
+- What was wrong — Headcount rows store slug "india", so the
+  official-board check rejected every Headcount direct-ATS form and the
+  agent could never queue them. The check now accepts a direct-ats link
+  on a known official board host (company-site and login-wall links
+  stay rejected), in both the server rule and the UI mirror.
+- Verification — Typecheck passed. Tests: 85 total, 74 passed, 0 failed,
+  11 skipped for missing local Chromium. Production build passed.

@@ -70,3 +70,22 @@ test("stored statuses survive reload, replacement and undo across board-local ID
   assert.deepEqual(readTracker("broken"), {})
   assert.deepEqual(readTracker('{"old":"unsupported"}'), {})
 })
+
+import { agentEligible, matchedJobs } from "../app/jobs/data.ts"
+
+test("matched-for-you keeps only overlapping jobs, best score first", () => {
+  const skills = parseSkills("React, SQL, Java")
+  const matched = matchedJobs(jobs, skills)
+  assert.deepEqual(matched.map(item => [item.job.id, item.score]), [[first.id, 67], [second.id, 50]])
+  assert.deepEqual(matched[0]?.matchedSkills, ["React", "SQL"])
+  assert.deepEqual(matched[0]?.missingSkills, ["C++"])
+  assert.deepEqual(matchedJobs(jobs, []), [])
+  assert.deepEqual(matchedJobs(jobs, ["rust"]), [])
+})
+
+test("Basic agent selection is limited to official ATS forms", () => {
+  assert.equal(agentEligible({ ...first, applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
+  assert.equal(agentEligible({ ...first, applyUrl: "https://example.com/jobs/1" }), false)
+  assert.equal(agentEligible({ ...first, source: "headcount", linkType: "login-wall", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), false)
+  assert.equal(agentEligible({ ...first, source: "headcount", linkType: "direct-ats", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
+})

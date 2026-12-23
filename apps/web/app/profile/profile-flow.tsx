@@ -64,7 +64,7 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(profile),
       })
       const data = await response.json()
-      setStatus(response.ok ? "Profile saved to your account. Job matches below are re-scored."
+      setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and select jobs for the Basic agent there."
         : `${data.error || "Could not save profile"}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
     finally { setBusy(false) }
@@ -148,14 +148,14 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
               {signedIn ? "Save profile" : "Save in browser"}
             </button>
             {!signedIn && <Link className="secondary px-5 py-3" href="/login">Sign in to save to account</Link>}
-            <Link className="secondary px-5 py-3" href="/jobs">See all jobs</Link>
+            <Link className="primary px-5 py-3" href="/jobs">See matched jobs</Link>
           </div>
         </section>
       </div>
 
       <aside className="panel p-6 lg:sticky lg:top-6">
         <p className="label">Re-scored matches</p>
-        <h2 className="mt-3 text-xl font-semibold">{profile.skills.length ? "Best current matches" : "Add skills to score jobs"}</h2>
+        <h2 className="mt-3 text-xl font-semibold">{profile.skills.length ? "Matched for you" : "Add skills to score jobs"}</h2>
         <div className="mt-5 grid gap-4">
           {matches.map(({ job, score, matchedSkills, missingSkills }) => (
             <article key={job.id} className="border-t border-neutral-800 pt-4">

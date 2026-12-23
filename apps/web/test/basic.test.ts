@@ -38,7 +38,11 @@ test("queue enforces entitlement, daily cap and duplicates", () => {
 test("only official ATS forms can enter Basic queue", () => {
   assert.equal(isOfficialBoardJob(job()), true)
   assert.equal(isOfficialBoardJob(job({ applyUrl: "https://acme.example/apply" })), false)
-  assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats" })), false)
+  // Headcount rows store slug "india"; a direct-ats link on an official
+  // board host is still an official form the agent may fill.
+  assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats" })), true)
+  assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "company-site" })), false)
+  assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats", applyUrl: "https://acme.example/apply" })), false)
 })
 
 test("refresh merge dedupes and prefers direct ATS", () => {

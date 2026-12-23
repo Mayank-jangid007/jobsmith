@@ -43,10 +43,18 @@ const officialHosts: Record<string, (slug: string) => string[]> = {
 
 export function isOfficialBoardJob(job: Pick<Listing, "source" | "slug" | "applyUrl" | "linkType">) {
   if (job.linkType === "login-wall" || job.linkType === "company-site") return false
-  const hosts = officialHosts[job.source]?.(job.slug)
   const url = URL.parse(job.applyUrl)
-  if (!hosts || !url || url.protocol !== "https:" || url.username || url.password || url.port) return false
-  if (!hosts.includes(url.hostname)) return false
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return false
+  // Headcount rows carry the aggregator as source; a direct-ats link is
+  // eligible when its host is a known official board. The slug check is
+  // skipped there because the stored slug is Headcount's, not the board's.
+  if (job.source === "headcount") {
+    if (job.linkType !== "direct-ats") return false
+    return Object.values(officialHosts).some(hosts => hosts(job.slug).includes(url.hostname))
+      || url.hostname.endsWith(".recruitee.com")
+  }
+  const hosts = officialHosts[job.source]?.(job.slug)
+  if (!hosts || !hosts.includes(url.hostname)) return false
   return job.source === "recruitee" || url.pathname.toLowerCase().includes(`/${job.slug.toLowerCase()}/`)
     || url.searchParams.get("for")?.toLowerCase() === job.slug.toLowerCase()
 }
