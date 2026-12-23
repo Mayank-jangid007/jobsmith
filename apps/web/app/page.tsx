@@ -24,7 +24,7 @@ const faqs = [
 export default async function Home() {
   const current = await currentJobs()
   const jobs = current.jobs
-  const snapshot = current.counts ? { generatedAt: current.refreshedAt ?? new Date().toISOString(), counts: current.counts, failedBoards: [] as string[] } : null
+  const { summary } = current
   const sources = [...new Set(jobs.map(job => sourceNames[job.source]))]
   const featured = jobs[0]
   return (
@@ -48,7 +48,7 @@ export default async function Home() {
 
           <section className="product-card reveal" aria-label="Current job preview">
             <div className="flex items-center justify-between border-b border-neutral-800 px-6 py-4">
-              <span className="label">Live snapshot</span>
+              <span className="label">Current listings</span>
               <span className="flex items-center gap-2 text-xs text-emerald-300"><span className="size-2 animate-pulse rounded-full bg-emerald-400" />{jobs.length} jobs</span>
             </div>
             {featured ? <>
@@ -60,13 +60,13 @@ export default async function Home() {
                 </div>
                 <JobCredits job={featured} />
                 <div className="mt-7 grid grid-cols-3 gap-3 text-center">
-                  {[[jobs.length, "jobs"], [snapshot?.counts.boardsFetched ?? 0, "boards"], [snapshot?.counts.sourcesFetched ?? 0, "sources"]].map(([count, label]) => (
+                  {[[summary.total, "jobs"], [summary.boards, "boards"], [summary.sources, "sources"]].map(([count, label]) => (
                     <div key={label} className="rounded-xl bg-neutral-900 px-2 py-4">
                       <strong className="block text-2xl">{count}</strong><span className="text-xs text-neutral-500">{label}</span>
                     </div>
                   ))}
                 </div>
-                <p className="mt-4 text-xs text-neutral-500">Refreshed {snapshot ? dateLabel(snapshot.generatedAt) : ""} · {snapshot?.failedBoards.length ?? 0} boards unavailable</p>
+                <p className="mt-4 text-xs text-neutral-500">Refreshed {current.refreshedAt ? dateLabel(current.refreshedAt) : "recently"} · {summary.india} India · {summary.remote} remote · {summary.foreign} foreign</p>
               </div>
               <div className="border-t border-neutral-800 px-6 py-4">
                 {jobs.slice(1, 3).map(job => (
@@ -114,8 +114,8 @@ export default async function Home() {
             <p className="mt-4 max-w-2xl leading-7 text-neutral-400">Senior roles are filtered out where the posting makes experience clear. Counts are shown at every filtering step, and uncertain postings tell you to check the official description.</p>
           </article>
           <article className="feature-card">
-            <strong className="text-4xl">{snapshot?.counts.returned.toLocaleString("en-IN") ?? "—"}</strong>
-            <p className="mt-2 text-neutral-400">postings read in the latest refresh, narrowed to {jobs.length} distinct junior listings across India, remote and foreign locations.</p>
+            <strong className="text-4xl">{summary.total.toLocaleString("en-IN")}</strong>
+            <p className="mt-2 text-neutral-400">distinct junior listings currently stored from official boards and approved feeds — {summary.india} in India, {summary.remote} remote and {summary.foreign} foreign.</p>
           </article>
           <article className="feature-card"><h3 className="font-semibold">Stop-and-ask agent</h3><p className="mt-2 leading-6 text-neutral-400">Unknown question, CAPTCHA, OTP or login wall means pause — never guess.</p></article>
           <article className="feature-card"><h3 className="font-semibold">Proof, not promises</h3><p className="mt-2 leading-6 text-neutral-400">Tracker states and application outcomes stay visible instead of disappearing into a portal.</p></article>

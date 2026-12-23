@@ -68,6 +68,22 @@ export function mergeListings(existing: readonly Listing[], incoming: readonly L
   return [...merged.values()].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
 }
 
+// Counts shown to users are always computed from the listings actually
+// being served, never carried over from an older snapshot.
+export function summarizeListings(jobs: readonly Listing[]) {
+  const region = (job: Listing) =>
+    /india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur/i.test(job.location)
+      ? "india" : job.remote || /remote/i.test(job.location) ? "remote" : "foreign"
+  return {
+    total: jobs.length,
+    india: jobs.filter(job => region(job) === "india").length,
+    remote: jobs.filter(job => region(job) === "remote").length,
+    foreign: jobs.filter(job => region(job) === "foreign").length,
+    sources: new Set(jobs.map(job => job.source)).size,
+    boards: new Set(jobs.map(job => `${job.source}/${job.slug}`)).size,
+  }
+}
+
 export function listingFromJob(job: Job): Listing {
   const { description: _description, countries: _countries, ...rest } = job
   return { ...rest, remote: Boolean(job.remote), id: `${job.source}/${job.slug}/${job.externalId}` }

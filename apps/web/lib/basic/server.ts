@@ -6,7 +6,7 @@ import { getDb } from "../db"
 import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
-import { isBasicActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision } from "./logic"
+import { isBasicActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision, summarizeListings } from "./logic"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
 
@@ -64,25 +64,27 @@ function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
 
 export async function currentJobs() {
   const fallback = snapshot?.jobs ?? []
+  const fromSnapshot = { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null, summary: summarizeListings(fallback) }
   const db = getDb()
-  if (!db) return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
+  if (!db) return fromSnapshot
   try {
     const rows = await db.select().from(jobsTable).where(eq(jobsTable.active, true))
       .orderBy(desc(jobsTable.postedAt)).limit(500)
     const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
-    if (!rows.length) {
-      return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
-    }
+    if (!rows.length) return fromSnapshot
     const merged = mergeListings(fallback, rows.map(rowToListing))
     return {
       jobs: merged,
       origin: "database" as const,
       refreshedAt: refresh?.createdAt?.toISOString() ?? snapshot?.generatedAt ?? null,
-      counts: snapshot?.counts ?? null,
+      // Database listings carry their own counts; the bundled snapshot
+      // funnel describes only the snapshot and must not label these jobs.
+      counts: null,
+      summary: summarizeListings(merged),
       refresh: refresh ?? null,
     }
   } catch {
-    return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
+    return fromSnapshot
   }
 }
 

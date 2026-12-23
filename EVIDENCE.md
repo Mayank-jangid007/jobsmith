@@ -606,3 +606,35 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   11 skipped for missing local Chromium; production build passed. New
   test proves the per-run record budget stops after whole pages and
   returns a resume cursor.
+
+### 2026-12-23 — Contest packaging and honest counts (final)
+
+- Live result — After the bounded refresh fix, five production refresh
+  runs completed without timeout (10–15s each) and the database held
+  **429 listings: 40 India, 56 remote, 333 foreign**, refreshed
+  23 December 2026. Sources: six official ATS board types, Headcount
+  Labs and Himalayas/Arbeitnow/Remotive remote feeds.
+- What was wrong — `/jobs` and the landing page labelled database
+  listings with the bundled snapshot's funnel (1,361 returned → 16
+  distinct), so the header contradicted the 429 jobs below it.
+- Fix — User-facing counts are now computed from the listings actually
+  served (`summarizeListings`: total, India/remote/foreign, sources,
+  boards). The snapshot funnel is shown only when the snapshot itself is
+  being served. The landing "Live snapshot" label became "Current
+  listings", and its refresh card shows region counts instead of stale
+  snapshot numbers. A test pins the summary counts.
+- Audit — User-facing copy was checked for demo/sample/fake/planned
+  claims. Remaining labels are honest limitations: Basic payment
+  activation pending Razorpay KYC, Advance Coming Soon, checkout
+  unavailable until keys exist. No demo route exists in production.
+- Status, stated plainly — Free is live: no-login browse, resume
+  upload/parse/correct, explained matches, account tracker, daily
+  refresh. Brevo digest is configured (account, verified sender, API
+  key installed); no digest email is claimed sent. Basic queue, agent
+  worker and proof flow are built and tested, but payment waits on
+  Razorpay KYC and the agent worker still needs an always-on host with
+  Chromium. Advance is not built.
+- Verification — Typecheck passed. Tests: 83 total, 72 passed, 0 failed,
+  11 skipped for missing local Chromium (CI installs it). Production
+  build passed with 22 routes and no demo route. Secret scan of the
+  diff was clean.

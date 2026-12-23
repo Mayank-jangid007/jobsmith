@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import test from "node:test"
 import {
-  isBasicActive, isOfficialBoardJob, mergeListings, queueDecision,
+  isBasicActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
   validateWorkerOutcome, verifyRazorpayCheckout, verifyRazorpayWebhook,
 } from "../lib/basic/logic.ts"
 import type { Listing } from "@jobsmith/core"
@@ -48,6 +48,15 @@ test("refresh merge dedupes and prefers direct ATS", () => {
   )
   assert.equal(merged.length, 1)
   assert.equal(merged[0]?.source, "lever")
+})
+
+test("listing summary counts the jobs actually served", () => {
+  const summary = summarizeListings([
+    job(),
+    job({ id: "headcount/x/2", source: "headcount", slug: "x", location: "Remote", remote: true }),
+    job({ id: "ashby/y/3", source: "ashby", slug: "y", location: "Berlin, Germany" }),
+  ])
+  assert.deepEqual(summary, { total: 3, india: 1, remote: 1, foreign: 1, sources: 3, boards: 3 })
 })
 
 test("worker completion requires proof or a real stop", () => {
