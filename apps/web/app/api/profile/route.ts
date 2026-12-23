@@ -24,7 +24,7 @@ export async function GET() {
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   try {
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1)
-    return NextResponse.json({ profile: profile ? sanitizeProfile(profile) : null })
+    const safe = profile ? sanitizeProfile(profile) : null; if (safe) delete safe.resumeData; return NextResponse.json({ profile: safe })
   } catch {
     return NextResponse.json({ error: "Profile storage migration is pending" }, { status: 503 })
   }
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   try {
     await db.insert(profiles).values({ userId, ...profile, updatedAt: new Date() })
       .onConflictDoUpdate({ target: profiles.userId, set: { ...profile, updatedAt: new Date() } })
-    return NextResponse.json({ ok: true, profile })
+    const safe = { ...profile }; delete safe.resumeData; return NextResponse.json({ ok: true, profile: safe })
   } catch {
     return NextResponse.json({ error: "Profile storage migration is pending" }, { status: 503 })
   }

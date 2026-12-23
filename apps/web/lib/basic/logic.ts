@@ -1,0 +1,125 @@
+import { createHmac, timingSafeEqual } from "node:crypto"
+import type { Job, Listing } from "@jobsmith/core"
+
+export const BASIC_PRICE_PAISE = 29900
+export const BASIC_DAILY_CAP = 10
+
+export interface EntitlementRow {
+  plan: string
+  status: string
+  currentPeriodEnd?: Date | string | null
+}
+
+export function isBasicActive(row: EntitlementRow | null | undefined, now = new Date()) {
+  if (!row || row.plan !== "basic" || row.status !== "active") return false
+  if (!row.currentPeriodEnd) return true
+  return new Date(row.currentPeriodEnd).getTime() > now.getTime()
+}
+
+export function verifyHmacSha256(payload: string, signature: string, secret: string) {
+  if (!payload || !signature || !secret) return false
+  const expected = createHmac("sha256", secret).update(payload).digest("hex")
+  const a = Buffer.from(expected)
+  const b = Buffer.from(signature.trim().toLowerCase())
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+export function verifyRazorpayCheckout(orderId: string, paymentId: string, signature: string, secret: string) {
+  return verifyHmacSha256(`${orderId}|${paymentId}`, signature, secret)
+}
+
+export function verifyRazorpayWebhook(rawBody: string, signature: string, secret: string) {
+  return verifyHmacSha256(rawBody, signature, secret)
+}
+
+const officialHosts: Record<string, (slug: string) => string[]> = {
+  greenhouse: () => ["boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"],
+  lever: () => ["jobs.lever.co", "jobs.eu.lever.co"],
+  ashby: () => ["jobs.ashbyhq.com"],
+  workable: () => ["apply.workable.com"],
+  smartrecruiters: () => ["jobs.smartrecruiters.com"],
+  recruitee: slug => [`${slug.toLowerCase()}.recruitee.com`],
+}
+
+export function isOfficialBoardJob(job: Pick<Listing, "source" | "slug" | "applyUrl" | "linkType">) {
+  if (job.linkType === "login-wall" || job.linkType === "company-site") return false
+  const hosts = officialHosts[job.source]?.(job.slug)
+  const url = URL.parse(job.applyUrl)
+  if (!hosts || !url || url.protocol !== "https:" || url.username || url.password || url.port) return false
+  if (!hosts.includes(url.hostname)) return false
+  return job.source === "recruitee" || url.pathname.toLowerCase().includes(`/${job.slug.toLowerCase()}/`)
+    || url.searchParams.get("for")?.toLowerCase() === job.slug.toLowerCase()
+}
+
+export function jobKey(job: Pick<Listing, "company" | "title" | "location">) {
+  return [job.company, job.title, job.location]
+    .map(value => value.toLowerCase().replace(/\bbangalore\b/g, "bengaluru").replace(/[^a-z0-9]+/g, " ").trim())
+    .join("|")
+}
+
+export function mergeListings(existing: readonly Listing[], incoming: readonly Listing[]) {
+  const merged = new Map<string, Listing>()
+  for (const job of [...existing, ...incoming]) {
+    const key = jobKey(job)
+    const current = merged.get(key)
+    const direct = (item: Listing) => item.source !== "headcount" || item.linkType === "direct-ats"
+    if (!current || (direct(job) && !direct(current))) merged.set(key, job)
+  }
+  return [...merged.values()].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+}
+
+export function listingFromJob(job: Job): Listing {
+  const { description: _description, countries: _countries, ...rest } = job
+  return { ...rest, remote: Boolean(job.remote), id: `${job.source}/${job.slug}/${job.externalId}` }
+}
+
+export function queueDecision(input: {
+  entitled: boolean
+  requested: number
+  usedToday: number
+  alreadyQueued: number
+}) {
+  if (!input.entitled) return { allowed: false, reason: "Basic plan is not active", capacity: 0 }
+  const capacity = Math.max(0, BASIC_DAILY_CAP - input.usedToday)
+  if (!input.requested) return { allowed: false, reason: "Select at least one job", capacity }
+  if (input.requested - input.alreadyQueued > capacity) {
+    return { allowed: false, reason: `Basic allows ${BASIC_DAILY_CAP} applications per day; ${capacity} remain today`, capacity }
+  }
+  return { allowed: true, reason: "Queued", capacity }
+}
+
+export type WorkerOutcome =
+  | { state: "submitted"; confirmation: string }
+  | { state: "paused"; pending: { kind: string; text: string; options?: string[] } }
+  | { state: "failed" | "unconfirmed"; reason: string }
+
+export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
+  if (!value || typeof value !== "object") return null
+  const outcome = value as Record<string, unknown>
+  if (outcome.state === "submitted" && typeof outcome.confirmation === "string" && outcome.confirmation.trim()) {
+    return { state: "submitted", confirmation: outcome.confirmation.trim().slice(0, 2000) }
+  }
+  if (outcome.state === "paused" && outcome.pending && typeof outcome.pending === "object") {
+    const pending = outcome.pending as Record<string, unknown>
+    if (typeof pending.kind === "string" && typeof pending.text === "string" && pending.text.trim()) {
+      return { state: "paused", pending: {
+        kind: pending.kind.slice(0, 40), text: pending.text.trim().slice(0, 2000),
+        ...(Array.isArray(pending.options)
+          ? { options: pending.options.filter((item): item is string => typeof item === "string").slice(0, 30) }
+          : {}),
+      } }
+    }
+  }
+  if ((outcome.state === "failed" || outcome.state === "unconfirmed")
+    && typeof outcome.reason === "string" && outcome.reason.trim()) {
+    return { state: outcome.state, reason: outcome.reason.trim().slice(0, 2000) }
+  }
+  return null
+}
+
+export function secretMatches(provided: string | null, expected: string | undefined) {
+  if (!provided || !expected) return false
+  const a = Buffer.from(provided)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}

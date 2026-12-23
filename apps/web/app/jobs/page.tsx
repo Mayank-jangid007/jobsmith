@@ -1,10 +1,12 @@
-import { snapshot } from "../snapshot"
+import { currentJobs } from "../../lib/basic/server"
 import { dateLabel } from "./data"
 import { JobBoard } from "./board"
 
 export const metadata = { title: "Developer jobs in India · Jobsmith" }
 
-export default function Jobs() {
+export default async function Jobs() {
+  const current = await currentJobs()
+  const snapshot = current.counts ? { generatedAt: current.refreshedAt ?? new Date().toISOString(), counts: current.counts, failedBoards: [] as string[], jobs: current.jobs } : null
   const counts = snapshot?.counts
   const feed = counts?.headcount
   return (
@@ -14,7 +16,7 @@ export default function Jobs() {
       {snapshot && counts && (
         <details className="mt-3 max-w-3xl text-sm leading-6 text-neutral-400">
           <summary className="cursor-pointer hover:text-white">
-            Refreshed {dateLabel(snapshot.generatedAt)} · {counts.boardsFetched} of {counts.boardsAttempted} boards
+            Refreshed {dateLabel(snapshot.generatedAt)} · {current.origin} · {counts.boardsFetched} of {counts.boardsAttempted} boards
             {" · "}{counts.sourcesFetched} sources · How we filtered
           </summary>
           <p className="mt-2">
@@ -34,7 +36,7 @@ export default function Jobs() {
           {snapshot.failedBoards.length > 0 && <p>Unavailable boards — {snapshot.failedBoards.join(", ")}</p>}
         </details>
       )}
-      <JobBoard jobs={snapshot?.jobs ?? []} available={Boolean(snapshot)} />
+      <JobBoard jobs={current.jobs} available={current.jobs.length > 0} />
     </main>
   )
 }

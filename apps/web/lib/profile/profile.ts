@@ -17,6 +17,8 @@ export interface CandidateProfile {
   workAuthorization: string
   resumeFileName: string
   resumeText: string
+  resumeData?: string
+  resumeMediaType?: string
 }
 
 export const emptyProfile: CandidateProfile = {
@@ -151,6 +153,8 @@ export function sanitizeProfile(input: unknown): CandidateProfile {
     expectedCtc: text("expectedCtc", 80), availability: text("availability", 80) || "Immediate",
     workAuthorization: text("workAuthorization", 120) || "India",
     resumeFileName: text("resumeFileName", 240), resumeText: text("resumeText", 60000),
+    resumeData: typeof value.resumeData === "string" && value.resumeData.length <= 7000000 ? value.resumeData : undefined,
+    resumeMediaType: text("resumeMediaType", 120) || undefined,
   }
 }
 

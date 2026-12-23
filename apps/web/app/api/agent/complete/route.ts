@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server"
+import { and, eq } from "drizzle-orm"
+import { secretMatches, validateWorkerOutcome } from "../../../../lib/basic/logic"
+import { applicationRuns } from "../../../../lib/basic/server"
+import { getDb } from "../../../../lib/db"
+export const runtime = "nodejs"
+export async function POST(request: Request) {
+  if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
+  const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
+  const outcome = validateWorkerOutcome(body.outcome)
+  if (!runId || !workerId || !outcome) return NextResponse.json({ error: "Valid runId, workerId and outcome with proof are required" }, { status: 400 })
+  const status = outcome.state === "submitted" ? "submitted" : outcome.state
+  const [updated] = await db.update(applicationRuns).set({
+    status,
+    proof: outcome as unknown as Record<string, unknown>,
+    stopReason: outcome.state === "paused" ? outcome.pending.kind : outcome.state === "submitted" ? null : outcome.reason,
+    pendingQuestion: outcome.state === "paused" ? outcome.pending.text : null,
+    submittedAt: outcome.state === "submitted" ? new Date() : null,
+    updatedAt: new Date(),
+  }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId), eq(applicationRuns.status, "claimed"))).returning()
+  if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
+  return NextResponse.json({ ok: true, run: updated })
+}

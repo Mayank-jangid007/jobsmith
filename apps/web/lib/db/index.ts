@@ -6,7 +6,7 @@ let cached: NeonHttpDatabase<typeof schema> | null = null
 
 /**
  * Lazy database handle. Returns null when DATABASE_URL is not set so the
- * site still builds and renders (demo, landing) before Neon is connected;
+ * site still builds and renders before Neon is connected;
  * auth actions then report that sign-in is not configured yet.
  */
 export function getDb(): NeonHttpDatabase<typeof schema> | null {

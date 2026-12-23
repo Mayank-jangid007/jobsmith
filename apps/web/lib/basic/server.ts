@@ -1,0 +1,147 @@
+import { and, desc, eq, gte, inArray } from "drizzle-orm"
+import type { Listing } from "@jobsmith/core"
+import { getSessionSafe } from "../../auth"
+import { snapshot } from "../../app/snapshot"
+import { getDb } from "../db"
+import {
+  applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
+} from "../db/schema"
+import { isBasicActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision } from "./logic"
+
+export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
+
+export async function currentUser() {
+  const session = await getSessionSafe()
+  if (!session?.user) return null
+  if (session.user.id) return { id: session.user.id, email: session.user.email ?? "", name: session.user.name ?? "" }
+  const db = getDb()
+  if (!db || !session.user.email) return null
+  const [user] = await db.select({ id: users.id, email: users.email, name: users.name })
+    .from(users).where(eq(users.email, session.user.email)).limit(1)
+  return user ? { id: user.id, email: user.email ?? "", name: user.name ?? "" } : null
+}
+
+export async function entitlementFor(userId: string) {
+  const db = getDb()
+  if (!db) return { plan: "free" as const, active: false, status: "inactive", currentPeriodEnd: null as Date | null, migrationPending: false }
+  try {
+    const [row] = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId)).limit(1)
+    const active = isBasicActive(row)
+    return {
+      plan: active ? "basic" as const : "free" as const,
+      active,
+      status: row?.status ?? "inactive",
+      currentPeriodEnd: row?.currentPeriodEnd ?? null,
+      migrationPending: false,
+    }
+  } catch {
+    return { plan: "free" as const, active: false, status: "inactive", currentPeriodEnd: null, migrationPending: true }
+  }
+}
+
+export async function activateBasic(userId: string, providerPaymentId: string) {
+  const db = getDb()
+  if (!db) throw new Error("Database is not configured")
+  const end = new Date(Date.now() + 30 * 86_400_000)
+  await db.insert(subscriptions).values({
+    userId, plan: "basic", status: "active", provider: "razorpay",
+    providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date(),
+  }).onConflictDoUpdate({
+    target: subscriptions.userId,
+    set: { plan: "basic", status: "active", providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date() },
+  })
+  return end
+}
+
+function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
+  return {
+    id: row.id, source: row.source as Listing["source"], externalId: row.externalId, slug: row.slug,
+    company: row.company, title: row.title, location: row.location, remote: row.remote,
+    postedAt: row.postedAt ?? undefined, applyUrl: row.applyUrl,
+    linkType: row.linkType as Listing["linkType"], skills: row.skills,
+  }
+}
+
+export async function currentJobs() {
+  const fallback = snapshot?.jobs ?? []
+  const db = getDb()
+  if (!db) return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
+  try {
+    const rows = await db.select().from(jobsTable).where(eq(jobsTable.active, true))
+      .orderBy(desc(jobsTable.postedAt)).limit(500)
+    const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
+    if (!rows.length) {
+      return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
+    }
+    const merged = mergeListings(fallback, rows.map(rowToListing))
+    return {
+      jobs: merged,
+      origin: "database" as const,
+      refreshedAt: refresh?.createdAt?.toISOString() ?? snapshot?.generatedAt ?? null,
+      counts: snapshot?.counts ?? null,
+      refresh: refresh ?? null,
+    }
+  } catch {
+    return { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null }
+  }
+}
+
+export async function enqueueJobs(userId: string, jobIds: string[]) {
+  const db = getDb()
+  if (!db) throw new Error("Database is not configured")
+  const entitlement = await entitlementFor(userId)
+  const { jobs: available } = await currentJobs()
+  const selected = [...new Map(jobIds.map(id => [id, available.find(job => job.id === id)] as const)).values()]
+    .filter((job): job is Listing => Boolean(job))
+  if (selected.length !== new Set(jobIds).size) throw new Error("One or more selected jobs are no longer available")
+  const ineligible = selected.filter(job => !isOfficialBoardJob(job))
+  if (ineligible.length) throw new Error("Basic applies only on official ATS forms; remove company-site or login-wall jobs")
+  const keys = selected.map(jobKey)
+  const existing = keys.length
+    ? await db.select().from(applicationRuns)
+      .where(and(eq(applicationRuns.userId, userId), inArray(applicationRuns.jobKey, keys)))
+    : []
+  const start = new Date(); start.setHours(0, 0, 0, 0)
+  const today = await db.select({ id: applicationRuns.id }).from(applicationRuns)
+    .where(and(eq(applicationRuns.userId, userId), gte(applicationRuns.createdAt, start)))
+  const decision = queueDecision({
+    entitled: entitlement.active, requested: selected.length,
+    usedToday: today.length, alreadyQueued: existing.length,
+  })
+  if (!decision.allowed) throw new Error(decision.reason)
+  const existingKeys = new Set(existing.map(run => run.jobKey))
+  const fresh = selected.filter(job => !existingKeys.has(jobKey(job)))
+  if (fresh.length) {
+    await db.insert(applicationRuns).values(fresh.map(job => ({
+      userId, jobKey: jobKey(job), jobId: job.id, source: job.source, slug: job.slug,
+      externalId: job.externalId, company: job.company, title: job.title, location: job.location,
+      applyUrl: job.applyUrl, skills: [...job.skills], status: "queued", updatedAt: new Date(),
+    }))).onConflictDoNothing()
+  }
+  // A paused run the user answered is re-queued by the answer endpoint; other
+  // existing runs stay as proof and are never duplicated.
+  return { queued: fresh.length, duplicates: existing.length, capacity: decision.capacity }
+}
+
+export async function storeJobs(listings: Listing[]) {
+  const db = getDb()
+  if (!db) throw new Error("Database is not configured")
+  for (const job of listings) {
+    await db.insert(jobsTable).values({
+      id: job.id, source: job.source, externalId: job.externalId, slug: job.slug, company: job.company,
+      title: job.title, location: job.location, remote: job.remote, postedAt: job.postedAt ?? null,
+      applyUrl: job.applyUrl, linkType: job.linkType ?? null, skills: [...job.skills],
+      description: "", active: true, lastSeenAt: new Date(),
+    }).onConflictDoUpdate({
+      target: jobsTable.id,
+      set: {
+        company: job.company, title: job.title, location: job.location, remote: job.remote,
+        postedAt: job.postedAt ?? null, applyUrl: job.applyUrl, linkType: job.linkType ?? null,
+        skills: [...job.skills], active: true, lastSeenAt: new Date(),
+      },
+    })
+  }
+  return listings.length
+}
+
+export { listingFromJob }

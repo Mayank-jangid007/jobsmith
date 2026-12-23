@@ -34,7 +34,8 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) return NextResponse.json({ error: "Choose a resume file" }, { status: 400 })
   if (file.size > 5 * 1024 * 1024) return NextResponse.json({ error: "Resume must be 5 MB or smaller" }, { status: 413 })
   try {
-    const text = extractResumeText(Buffer.from(await file.arrayBuffer()), file.name)
+    const bytes = Buffer.from(await file.arrayBuffer())
+    const text = extractResumeText(bytes, file.name)
     if (text.replace(/\s/g, "").length < 40) {
       return NextResponse.json({ error: "We could not read enough text. Try a text-based PDF, DOCX or TXT, or enter skills manually." }, { status: 422 })
     }
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
       headline: ai?.headline || local.headline,
       summary: ai?.summary || local.summary,
       skills: uniqueSkills([...local.skills, ...(ai?.skills ?? [])]),
+      resumeData: bytes.toString("base64"), resumeMediaType: file.type || "application/octet-stream",
     })
     return NextResponse.json({ profile, parser: ai ? "gemini+local" : "local" })
   } catch (error) {

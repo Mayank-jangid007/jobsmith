@@ -16,11 +16,8 @@ again to undo it. Only the official posting link takes you to an application.
 | --- | --- |
 | Free | Review explained matches and apply yourself on the company board. |
 | Basic (paid) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
-| Advance (planned) | Adds a resume tailored to each job. |
 
-The Basic agent runs separately from the dashboard. It pauses for an unknown
-question, CAPTCHA, OTP or login wall. It never guesses or asks for portal
-passwords.
+Basic costs ₹299 for 30 days through Razorpay checkout. Signed-in Basic users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
 
 ## Run locally
 
@@ -41,9 +38,7 @@ Labs. The worker needs network access. It prints filter counts and exits 1
 if any board fails. A partial run can still publish listings. See
 [refresh behavior](apps/worker/README.md).
 
-The website reads the bundled snapshot at build time. Run `npm run build`
-again after a refresh. If only the offline fixture file is present, the
-website reports that listings are unavailable and hides test jobs and counts.
+The website reads refreshed jobs from Neon and falls back to the last verified bundled snapshot. Vercel Cron calls `/api/cron/refresh-jobs` daily; it uses Headcount Labs, merges and dedupes listings, and stores refresh counts.
 
 The last local run skipped 11 browser tests because Chromium was unavailable.
 [Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
@@ -80,4 +75,4 @@ See [quota and storage settings](apps/worker/README.md#headcount-labs).
 See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
 and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
 
-The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in parser and re-scores current jobs. Account saving needs the profile migration in `apps/web/drizzle/`; Gemini enrichment is optional through `GEMINI_API_KEY`.
+The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in parser and re-scores current jobs. Account saving and Basic need the migrations in `apps/web/drizzle/`; Gemini enrichment is optional through `GEMINI_API_KEY`.

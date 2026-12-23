@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
 import { getSessionSafe } from "../../auth"
+import { BasicPanel } from "./basic-panel"
 
 export const dynamic = "force-dynamic"
 
@@ -21,6 +22,7 @@ export default async function Dashboard() {
         <Link href="/jobs" className="secondary px-5 py-3">Browse matched jobs</Link>
         <Link href="/#plans" className="secondary px-5 py-3">Compare plans</Link>
       </div>
+      <BasicPanel />
     </main>
   )
 }

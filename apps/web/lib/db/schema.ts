@@ -1,5 +1,5 @@
 import {
-  pgTable, text, timestamp, primaryKey, integer, jsonb, real,
+  pgTable, text, timestamp, primaryKey, integer, jsonb, real, boolean, uniqueIndex, index,
 } from "drizzle-orm/pg-core"
 import type { AdapterAccountType } from "next-auth/adapters"
 
@@ -61,6 +61,81 @@ export const profiles = pgTable("profile", {
   workMode: text("workMode"), expectedCtc: text("expectedCtc"),
   availability: text("availability"), workAuthorization: text("workAuthorization"),
   resumeFileName: text("resumeFileName"), resumeText: text("resumeText"),
+  resumeData: text("resumeData"), resumeMediaType: text("resumeMediaType"),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+})
+
+export const subscriptions = pgTable("subscription", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  plan: text("plan").notNull().default("basic"),
+  status: text("status").notNull().default("inactive"),
+  provider: text("provider").notNull().default("razorpay"),
+  providerCustomerId: text("providerCustomerId"),
+  providerSubscriptionId: text("providerSubscriptionId"),
+  currentPeriodEnd: timestamp("currentPeriodEnd", { mode: "date" }),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+})
+
+export const billingOrders = pgTable("billing_order", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  providerOrderId: text("providerOrderId").notNull().unique(),
+  providerPaymentId: text("providerPaymentId"),
+  amountPaise: integer("amountPaise").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  status: text("status").notNull().default("created"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+})
+
+export const jobs = pgTable("job", {
+  id: text("id").primaryKey(),
+  source: text("source").notNull(), externalId: text("externalId").notNull(), slug: text("slug").notNull(),
+  company: text("company").notNull(), title: text("title").notNull(), location: text("location").notNull(),
+  remote: boolean("remote").notNull().default(false), postedAt: text("postedAt"),
+  applyUrl: text("applyUrl").notNull(), linkType: text("linkType"),
+  skills: jsonb("skills").$type<string[]>().notNull().default([]),
+  description: text("description").notNull().default(""),
+  active: boolean("active").notNull().default(true),
+  firstSeenAt: timestamp("firstSeenAt", { mode: "date" }).defaultNow(),
+  lastSeenAt: timestamp("lastSeenAt", { mode: "date" }).defaultNow(),
+}, table => [index("job_active_posted_idx").on(table.active, table.postedAt)])
+
+export const applicationRuns = pgTable("application_run", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  jobKey: text("jobKey").notNull(),
+  jobId: text("jobId").notNull(), source: text("source").notNull(), slug: text("slug").notNull(),
+  externalId: text("externalId").notNull(), company: text("company").notNull(), title: text("title").notNull(),
+  location: text("location").notNull(), applyUrl: text("applyUrl").notNull(),
+  skills: jsonb("skills").$type<string[]>().notNull().default([]),
+  status: text("status").notNull().default("queued"),
+  stopReason: text("stopReason"), pendingQuestion: text("pendingQuestion"),
+  proof: jsonb("proof").$type<Record<string, unknown> | null>(),
+  claimedBy: text("claimedBy"), claimedAt: timestamp("claimedAt", { mode: "date" }),
+  submittedAt: timestamp("submittedAt", { mode: "date" }),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+}, table => [
+  uniqueIndex("application_run_user_job_unique").on(table.userId, table.jobKey),
+  index("application_run_status_created_idx").on(table.status, table.createdAt),
+])
+
+export const savedAnswers = pgTable("saved_answer", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  question: text("question").notNull(), value: text("value").notNull(),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+}, table => [uniqueIndex("saved_answer_user_question_unique").on(table.userId, table.question)])
+
+export const refreshRuns = pgTable("refresh_run", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  source: text("source").notNull(), status: text("status").notNull(),
+  returned: integer("returned").notNull().default(0), eligible: integer("eligible").notNull().default(0),
+  stored: integer("stored").notNull().default(0), detail: text("detail"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
 })

@@ -1,0 +1,58 @@
+import assert from "node:assert/strict"
+import { createHmac } from "node:crypto"
+import test from "node:test"
+import {
+  isBasicActive, isOfficialBoardJob, mergeListings, queueDecision,
+  validateWorkerOutcome, verifyRazorpayCheckout, verifyRazorpayWebhook,
+} from "../lib/basic/logic.ts"
+import type { Listing } from "@jobsmith/core"
+
+const job = (change: Partial<Listing> = {}): Listing => ({
+  id: "lever/acme/1", source: "lever", slug: "acme", externalId: "1", company: "Acme",
+  title: "Frontend Developer", location: "Bengaluru", remote: false, skills: ["React"],
+  applyUrl: "https://jobs.lever.co/acme/1/apply", ...change,
+})
+
+test("Basic entitlement requires active unexpired Basic", () => {
+  assert.equal(isBasicActive({ plan: "basic", status: "active", currentPeriodEnd: new Date(Date.now() + 1000) }), true)
+  assert.equal(isBasicActive({ plan: "basic", status: "active", currentPeriodEnd: new Date(Date.now() - 1000) }), false)
+  assert.equal(isBasicActive({ plan: "free", status: "active" }), false)
+})
+
+test("Razorpay checkout and webhook signatures verify", () => {
+  const checkout = createHmac("sha256", "secret").update("order_1|pay_1").digest("hex")
+  assert.equal(verifyRazorpayCheckout("order_1", "pay_1", checkout, "secret"), true)
+  assert.equal(verifyRazorpayCheckout("order_1", "pay_2", checkout, "secret"), false)
+  const body = JSON.stringify({ event: "payment.captured" })
+  const webhook = createHmac("sha256", "hook").update(body).digest("hex")
+  assert.equal(verifyRazorpayWebhook(body, webhook, "hook"), true)
+  assert.equal(verifyRazorpayWebhook(body + " ", webhook, "hook"), false)
+})
+
+test("queue enforces entitlement, daily cap and duplicates", () => {
+  assert.equal(queueDecision({ entitled: false, requested: 1, usedToday: 0, alreadyQueued: 0 }).allowed, false)
+  assert.equal(queueDecision({ entitled: true, requested: 3, usedToday: 8, alreadyQueued: 0 }).allowed, false)
+  assert.equal(queueDecision({ entitled: true, requested: 3, usedToday: 8, alreadyQueued: 1 }).allowed, true)
+})
+
+test("only official ATS forms can enter Basic queue", () => {
+  assert.equal(isOfficialBoardJob(job()), true)
+  assert.equal(isOfficialBoardJob(job({ applyUrl: "https://acme.example/apply" })), false)
+  assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats" })), false)
+})
+
+test("refresh merge dedupes and prefers direct ATS", () => {
+  const merged = mergeListings(
+    [job({ id: "headcount/india/9", source: "headcount", slug: "india", linkType: "company-site" })],
+    [job()],
+  )
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0]?.source, "lever")
+})
+
+test("worker completion requires proof or a real stop", () => {
+  assert.equal(validateWorkerOutcome({ state: "submitted", confirmation: "" }), null)
+  assert.deepEqual(validateWorkerOutcome({ state: "submitted", confirmation: "Application received" }),
+    { state: "submitted", confirmation: "Application received" })
+  assert.equal(validateWorkerOutcome({ state: "paused", pending: { kind: "captcha", text: "Verify you are human" } })?.state, "paused")
+})

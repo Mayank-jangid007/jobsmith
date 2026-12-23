@@ -531,3 +531,35 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   account profile saving works in production. Gemini is optional and not
   configured by this change. Basic checkout/auto-apply connection and
   Advance remain planned.
+
+### 2026-12-23 — Basic plan, payment, queue and live refresh
+
+- Prompt summary — User ordered the complete Basic setup with no demo or
+  planned product claims: every shipped path must be real, with only
+  genuinely external blockers named plainly.
+- Model and reasoning — Codex, high reasoning.
+- Result — Removed the demo route and Advance/planned pricing from the
+  product UI. Added Neon schema and migration `0002_basic_plan.sql` for
+  subscriptions, billing orders, stored jobs, application runs, saved
+  answers and refresh runs; account-saved resume files for Basic uploads.
+  Razorpay order creation, checkout signature verification, webhook
+  verification and 30-day entitlement activation are implemented with
+  env-name-only secrets. Dashboard shows plan state, checkout, approved
+  batch selection (10/day), queue status, stop reasons, answer-and-requeue
+  and proof. Queue APIs enforce signed-in entitlement, official ATS forms,
+  duplicate protection and the daily cap. Agent claim/complete endpoints
+  require a shared secret and proof; `apps/agent/src/queue-worker.ts`
+  claims work, runs the Playwright engine with the saved resume/profile/
+  answers, pauses on unknown/CAPTCHA/OTP/login, and posts the outcome.
+  Daily Vercel Cron refresh uses Headcount Labs, merges/dedupes with the
+  verified snapshot, stores jobs and refresh counts in Neon; `/jobs` and
+  the landing read database jobs with snapshot fallback.
+- Verification — Typecheck passed. Tests: 79 total, 68 passed, 0 failed,
+  11 skipped for missing local Chromium. Production build passed with
+  15 generated pages/routes and no demo route. New tests cover entitlement
+  expiry, Razorpay signatures, queue cap/duplicates, official-form gating,
+  refresh dedupe and proof-required completion.
+- Remaining external blockers — Run migration `0002_basic_plan.sql` in
+  Neon; configure Razorpay keys/webhook after KYC, plus
+  `AGENT_WORKER_SECRET` and `CRON_SECRET` in Vercel and the worker host.
+  No payment was charged and no real job application was submitted.

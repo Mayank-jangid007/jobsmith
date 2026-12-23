@@ -1,28 +1,28 @@
 import Link from "next/link"
 import { JobCredits } from "./credits"
-import { snapshot } from "./snapshot"
+import { currentJobs } from "../lib/basic/server"
 import { dateLabel, sourceNames } from "./jobs/data"
 
 const plans = [
   { name: "Free", price: "₹0", note: "forever", cta: "Browse jobs", href: "/jobs",
     features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker"] },
-  { name: "Basic", price: "₹299", note: "planned / month", cta: "Build your profile", href: "/profile",
-    features: ["Auto-apply with your uploaded resume", "Official company forms only", "Stops and asks on unknown questions", "Proof for every application"] },
-  { name: "Advance", price: "₹699", note: "planned / month", cta: "Coming Soon", href: "/profile",
-    features: ["Resume tailored to each job", "Broader job sources", "Priority applications", "Everything in Basic"] },
+  { name: "Basic", price: "₹299", note: "for 30 days", cta: "Upgrade in dashboard", href: "/dashboard",
+    features: ["Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Stops and asks on unknown questions", "Proof for every application"] },
 ]
 
 const faqs = [
   ["Do I need to log in to browse jobs?", "No. Search, filters, job details and official apply links are open. Login is needed only to save your profile to an account or use paid auto-apply."],
-  ["Where do the jobs come from?", "Official company boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee, with Headcount Labs as an additional approved source when its refresh is enabled."],
+  ["Where do the jobs come from?", "Official company boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee, with Headcount Labs as an additional approved source through the daily refresh."],
   ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Basic applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
   ["How is my match score calculated?", "It is the share of skills detected in the job posting that also appear in your corrected profile. Every score shows matched and missing skills; it is not a hiring probability."],
-  ["What happens to my resume?", "The uploaded file is read to extract text and is not stored as a file. Parsed profile fields are saved only when you choose to save them. See the privacy policy for details."],
-  ["Is Basic available to buy today?", "Not yet. The profile and matching flow is live; paid auto-apply and payments are still being connected, so prices shown are planned prices, not a checkout offer."],
+  ["What happens to my resume?", "The uploaded file is read to extract text. When you save your profile to an account, the file is stored privately so Basic can upload it to approved forms. See the privacy policy for details."],
+  ["How does Basic work?", "Pay ₹299 for 30 days in your dashboard, approve a batch of official-form jobs, and Jobsmith queues them for the apply agent. It pauses for unknown questions, CAPTCHA, OTP or login walls and records proof or the stop reason."],
 ]
 
-export default function Home() {
-  const jobs = snapshot?.jobs ?? []
+export default async function Home() {
+  const current = await currentJobs()
+  const jobs = current.jobs
+  const snapshot = current.counts ? { generatedAt: current.refreshedAt ?? new Date().toISOString(), counts: current.counts, failedBoards: [] as string[] } : null
   const sources = [...new Set(jobs.map(job => sourceNames[job.source]))]
   const featured = jobs[0]
   return (
@@ -93,7 +93,7 @@ export default function Home() {
           {[
             ["01", "Upload or type skills", "PDF, DOCX, TXT or manual skills. You see and correct every parsed field."],
             ["02", "See explained matches", "Each current job is re-scored with matched skills, missing skills and its official link."],
-            ["03", "Apply with control", "Apply yourself free. Basic will fill official forms and stop whenever it needs your answer."],
+            ["03", "Apply with control", "Apply yourself free. Basic fills official forms and stop whenever it needs your answer."],
           ].map(([number, title, detail]) => (
             <article key={number} className="feature-card">
               <span className="font-mono text-sm text-emerald-300">{number}</span>
@@ -117,7 +117,7 @@ export default function Home() {
           </article>
           <article className="feature-card"><h3 className="font-semibold">Stop-and-ask agent</h3><p className="mt-2 leading-6 text-neutral-400">Unknown question, CAPTCHA, OTP or login wall means pause — never guess.</p></article>
           <article className="feature-card"><h3 className="font-semibold">Proof, not promises</h3><p className="mt-2 leading-6 text-neutral-400">Tracker states and application outcomes stay visible instead of disappearing into a portal.</p></article>
-          <article className="feature-card"><h3 className="font-semibold">Your data stays yours</h3><p className="mt-2 leading-6 text-neutral-400">No Naukri, LinkedIn or Internshala passwords. Resume files are parsed, not stored as files.</p></article>
+          <article className="feature-card"><h3 className="font-semibold">Your data stays yours</h3><p className="mt-2 leading-6 text-neutral-400">No Naukri, LinkedIn or Internshala passwords. Account-saved resumes are stored privately for applications you approve.</p></article>
         </div>
       </section>
 
@@ -125,12 +125,12 @@ export default function Home() {
         <div className="wrap">
           <p className="label">Plans</p>
           <h2 className="mt-3 text-4xl font-semibold tracking-tight">Start free. Upgrade when applying becomes the bottleneck.</h2>
-          <div className="mt-10 grid gap-4 lg:grid-cols-3">
+          <div className="mt-10 grid gap-4 lg:grid-cols-2">
             {plans.map(plan => (
               <article key={plan.name} className={`feature-card ${plan.name === "Basic" ? "border-emerald-400/60 bg-emerald-400/[0.04]" : ""}`}>
                 <div className="flex items-center justify-between">
                   <h3 className="text-xl font-semibold">{plan.name}</h3>
-                  {plan.name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-1 text-xs">{plan.name === "Advance" ? "Coming Soon" : "Planned"}</span>}
+
                 </div>
                 <p className="mt-6"><strong className="text-4xl tracking-tight">{plan.price}</strong> <span className="text-sm text-neutral-500">{plan.note}</span></p>
                 <ul className="mt-6 grid gap-3 text-sm leading-6 text-neutral-300">
