@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { snapshot } from "./snapshot"
 import { HeadcountCredit } from "./credits"
+import { getSessionSafe, signOut } from "../auth"
 import "./globals.css"
 
 export const metadata = {
@@ -8,7 +9,8 @@ export const metadata = {
   description: "Explore skill matches for fresher and junior developers on official company boards.",
 }
 
-export default function Layout({ children }: { children: React.ReactNode }) {
+export default async function Layout({ children }: { children: React.ReactNode }) {
+  const session = await getSessionSafe()
   return (
     <html lang="en">
       <body>
@@ -23,6 +25,25 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
             <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
             <Link href="/jobs" className="secondary px-3 py-2">Jobs <span aria-hidden="true">↗</span></Link>
+            {session?.user ? (
+              <>
+                <Link href="/dashboard" className="flex items-center gap-2 text-neutral-300 hover:text-white">
+                  {session.user.image && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={session.user.image} alt="" width={24} height={24} className="rounded-full" />
+                  )}
+                  <span className="hidden max-w-32 truncate sm:block">{session.user.name ?? session.user.email}</span>
+                </Link>
+                <form action={async () => { "use server"; await signOut({ redirectTo: "/" }) }}>
+                  <button className="text-neutral-400 hover:text-white" type="submit">Log out</button>
+                </form>
+              </>
+            ) : (
+              <>
+                <Link href="/login" className="text-neutral-400 hover:text-white">Log in</Link>
+                <Link href="/signup" className="primary px-3 py-2">Sign up</Link>
+              </>
+            )}
           </nav>
         </header>
         {children}

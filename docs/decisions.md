@@ -32,3 +32,10 @@ Postgres connection. This driver has no runtime dependencies. A server-only
 core export shares bound queries and a portable SQL schema between the two.
 The SQL migration is a deployment artifact. Only local SQLite initializes
 its schema automatically. No new paid service is required.
+
+## Authentication and database (2026-12-22)
+
+Auth.js (next-auth v5) for Google, GitHub and email/password sign-in, with
+Drizzle ORM on Neon Postgres (free tier). Chosen because both fit Next.js
+without a paid auth service; passwords are bcrypt-hashed and OAuth secrets
+live only in environment variables.

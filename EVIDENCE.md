@@ -470,3 +470,38 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Hosted status — No push or green run verified. The bridge push will
   trigger the proving run on Ubuntu 24.04, including the full install
   and real Chromium fixtures.
+
+### 2026-12-22 — Authentication: Google, GitHub and email sign-in
+
+- Prompt summary — Mayank ordered real-software authentication: Google and
+  GitHub login/signup plus email/password, protected dashboard, logout.
+- Model and reasoning — Codex, high reasoning.
+- Result — Auth.js (next-auth v5) with Google/GitHub OAuth (enabled only
+  when their env keys exist) and credentials sign-in; passwords bcrypt-hashed
+  (cost 12), never stored plain. Drizzle ORM schema for Neon Postgres
+  (user with passwordHash, account, session, verificationToken) with a
+  generated migration; the DB handle is lazy, so the site builds and renders
+  before DATABASE_URL is set. New /login, /signup and protected /dashboard
+  pages; header shows session name/avatar and log out, or log in/sign up.
+  apps/web/.env.example lists AUTH_SECRET, AUTH_GOOGLE_ID/SECRET,
+  AUTH_GITHUB_ID/SECRET and DATABASE_URL with no values.
+- Verification — Typecheck exit 0. Tests 47 total, 36 passed, 0 failed,
+  11 skipped (Chromium fixtures); 3 new auth tests cover signup/login
+  validation, email normalization and bcrypt hash/verify. Production build
+  passed with no auth env set; routes /, /demo, /login, /signup, /dashboard
+  and /api/auth/[...nextauth]. Local smoke: /, /login, /signup returned 200
+  and /dashboard redirected 307 to /login without a session.
+- Remaining — Owner must create the Google and GitHub OAuth apps and a Neon
+  database, set the env vars in Vercel, and run the migration before real
+  sign-in works in production.
+
+- Integration check (2026-12-23) — Authentication was integrated onto the
+  real-jobs and Headcount worker mainline, preserving public no-login
+  browsing on `/` and `/jobs`, the Headcount credit, and the protected
+  `/dashboard`. Typecheck passed. Tests: 68 total, 57 passed, 0 failed,
+  11 skipped for missing local Chromium. Production web build passed with
+  no auth/database environment values, producing `/`, `/jobs`, `/login`,
+  `/signup`, `/dashboard`, `/demo` and `/api/auth/[...nextauth]`.
+  Remaining before real sign-in is verified: install `AUTH_SECRET`, create
+  and install the Google/GitHub OAuth credentials, and run the auth
+  migration against the Neon `jobsmith` database.
