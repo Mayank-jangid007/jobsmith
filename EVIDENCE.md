@@ -586,3 +586,23 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - External blockers — Run migrations `0002_basic_plan.sql` and
   `0003_free_plan.sql`; configure `CRON_SECRET`, `AGENT_WORKER_SECRET`,
   Brevo `BREVO_API_KEY`/`DIGEST_FROM_EMAIL`, and Razorpay after KYC.
+
+### 2026-12-23 — Refresh timeout fix (debug stage)
+
+- What was wrong — The live refresh never finished, so production kept
+  showing the 16-job snapshot. `limit: 250` was only the Headcount page
+  size: the connector paginated the entire 30-day window, the 11 ATS
+  boards and 3 remote feeds ran one after another, and jobs were written
+  to Neon one row per round trip, all inside a 60-second function.
+- Fix — Headcount runs are bounded to 200 records (two 100-record pages)
+  with the resume cursor persisted in the refresh-run detail, so each run
+  continues where the last stopped and later runs only read new postings.
+  ATS boards, remote feeds and Headcount now run in parallel with
+  per-source timeouts (12s/15s/35s), each source group is stored as soon
+  as it lands (partial progress survives a failing source), and job
+  upserts are batched 50 rows per statement. Region counts
+  (India/Remote/Foreign) are reported in the refresh summary.
+- Verification — Typecheck passed; tests 82 total, 71 passed, 0 failed,
+  11 skipped for missing local Chromium; production build passed. New
+  test proves the per-run record budget stops after whole pages and
+  returns a resume cursor.

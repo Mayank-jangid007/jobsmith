@@ -8,7 +8,10 @@ export interface HeadcountWindow {
   since: string
   until: string
   cursor?: string
+  /** Page size (records per request), not a total budget. */
   limit?: number
+  /** Hard cap on records charged in this run; the walk resumes by cursor. */
+  maxRecords?: number
 }
 
 function counters() {
@@ -90,6 +93,10 @@ export function headcount(request: typeof fetch = fetch, pause = () => sleep(100
       if (window.limit !== undefined && (!Number.isInteger(window.limit) || window.limit < 1 || window.limit > 250)) {
         return fail("Invalid Headcount page size")
       }
+      if (window.maxRecords !== undefined
+        && (!Number.isInteger(window.maxRecords) || window.maxRecords < 1 || window.maxRecords > 1000)) {
+        return fail("Invalid Headcount record budget")
+      }
       const params = new URLSearchParams({
         currentness: "current", stale: "false", posting_status: "listed",
         title_advanced: "(developer OR programmer OR software OR SDE OR SWE OR frontend OR backend OR fullstack " +
@@ -97,7 +104,7 @@ export function headcount(request: typeof fetch = fetch, pause = () => sleep(100
         first_seen_since: window.since, first_seen_until: window.until,
       })
       const get = (path: string) => request("https://api.headcountlabs.com/v1/jobs" + path + "?" + params, {
-        headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(30_000),
+        headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(12_000),
       })
       const jobs: Job[] = []
       let cursor = window.cursor
@@ -109,16 +116,22 @@ export function headcount(request: typeof fetch = fetch, pause = () => sleep(100
         await count.body?.cancel()
         usage.monthlyUsed = readNumber(count, "Used")
         let remaining = Math.min(usage.cap - usage.monthlyUsed, readNumber(count, "Remaining"))
-        limit ??= Math.min(250, remaining)
+        // Cursors require a fixed page size, so the run budget is spent in
+        // whole pages: stop before a page would exceed maxRecords and hand
+        // back a resume cursor instead of walking the whole window.
+        const budget = window.maxRecords ?? Number.POSITIVE_INFINITY
+        limit ??= Math.min(250, remaining, budget)
         const seen = new Set<string>()
-        while (limit > 0 && limit <= remaining) {
+        let firstPage = true
+        while (limit > 0 && limit <= remaining && usage.records + limit <= budget) {
           params.set("limit", String(limit))
           if (cursor) {
             if (seen.has(cursor)) return fail("Repeated Headcount cursor")
             seen.add(cursor)
             params.set("cursor", cursor)
           }
-          await pause()
+          if (!firstPage) await pause()
+          firstPage = false
           const response = await get("")
           if (!response.ok) return fail("Headcount HTTP " + response.status, response)
           const charged = readNumber(response, "Charged")

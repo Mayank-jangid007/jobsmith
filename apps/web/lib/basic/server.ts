@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm"
 import type { Listing } from "@jobsmith/core"
 import { getSessionSafe } from "../../auth"
 import { snapshot } from "../../app/snapshot"
@@ -126,22 +126,29 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
 export async function storeJobs(listings: Listing[]) {
   const db = getDb()
   if (!db) throw new Error("Database is not configured")
-  for (const job of listings) {
-    await db.insert(jobsTable).values({
+  // One upsert per chunk instead of one round trip per job; a repeated id
+  // inside a single statement would break ON CONFLICT, so dedupe first.
+  const unique = [...new Map(listings.map(job => [job.id, job])).values()]
+  const now = new Date()
+  for (let start = 0; start < unique.length; start += 50) {
+    const chunk = unique.slice(start, start + 50)
+    await db.insert(jobsTable).values(chunk.map(job => ({
       id: job.id, source: job.source, externalId: job.externalId, slug: job.slug, company: job.company,
       title: job.title, location: job.location, remote: job.remote, postedAt: job.postedAt ?? null,
       applyUrl: job.applyUrl, linkType: job.linkType ?? null, skills: [...job.skills],
-      description: "", active: true, lastSeenAt: new Date(),
-    }).onConflictDoUpdate({
+      description: "", active: true, lastSeenAt: now,
+    }))).onConflictDoUpdate({
       target: jobsTable.id,
       set: {
-        company: job.company, title: job.title, location: job.location, remote: job.remote,
-        postedAt: job.postedAt ?? null, applyUrl: job.applyUrl, linkType: job.linkType ?? null,
-        skills: [...job.skills], active: true, lastSeenAt: new Date(),
+        company: sql`excluded."company"`, title: sql`excluded."title"`,
+        location: sql`excluded."location"`, remote: sql`excluded."remote"`,
+        postedAt: sql`excluded."postedAt"`, applyUrl: sql`excluded."applyUrl"`,
+        linkType: sql`excluded."linkType"`, skills: sql`excluded."skills"`,
+        active: true, lastSeenAt: now,
       },
     })
   }
-  return listings.length
+  return unique.length
 }
 
 export { listingFromJob }

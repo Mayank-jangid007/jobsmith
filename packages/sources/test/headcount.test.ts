@@ -138,6 +138,20 @@ test("opaque cursors retain page size and account usage can halt a walk before i
   assert.deepEqual(f.calls.slice(1).map(c => c.url.searchParams.get("limit")), ["250", "250"])
 })
 
+test("a per-run record budget stops after whole pages and returns a resume cursor", async () => {
+  const calls: URL[] = []
+  const pages = [page(0), page(100, Array.from({ length: 100 }, (_, i) => ({ ...job, job_id: String(i) })), "next-page")]
+  const connector = headcount(async url => {
+    calls.push(new URL(String(url)))
+    return pages.shift() ?? new Response(null, { status: 500 })
+  }, async () => {})
+  const result = await connector.fetchJobs({ ...window, limit: 100, maxRecords: 150 })
+  assert.ok(result.ok && result.stopped)
+  assert.equal(result.usage.records, 100)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(result.resume, { ...window, cursor: "next-page", limit: 100, maxRecords: 150 })
+})
+
 test("HTTP errors expose retry guidance without echoing secrets or retrying", async () => {
   const f = fixture(page(5), new Response("fixture", { status: 429, headers: { "retry-after": "30" } }))
   const result = await f.run()

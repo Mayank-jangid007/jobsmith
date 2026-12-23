@@ -94,7 +94,7 @@ export function connector(api: BoardApi, request: typeof fetch): SourceConnector
       }
       try {
         const rows: unknown[] = []
-        const signal = AbortSignal.timeout(15_000)
+        const signal = AbortSignal.timeout(10_000)
         while (true) {
           const response = await request(api.url(board.slug, rows.length), { signal, redirect: "error" })
           if (!response.ok) return connectorFailure({ response })

@@ -57,19 +57,20 @@ const feeds = [
 ] as const
 
 export async function fetchRemoteJobs(request: typeof fetch = fetch): Promise<RemoteResult> {
-  const all: Job[] = []
-  const feedResults: RemoteResult["feeds"] = []
-  for (const [name, url] of feeds) {
+  // Feeds run in parallel with a short timeout so one slow feed cannot
+  // stall the whole refresh.
+  const settled = await Promise.all(feeds.map(async ([name, url]) => {
     try {
-      const response = await request(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) })
+      const response = await request(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const jobs = parseRemoteFeed(name, await response.json())
-      all.push(...jobs)
-      feedResults.push({ name, returned: jobs.length })
+      return { jobs, feed: { name, returned: jobs.length } }
     } catch (error) {
-      feedResults.push({ name, returned: 0, error: error instanceof Error ? error.message : "failed" })
+      return { jobs: [] as Job[], feed: { name, returned: 0, error: error instanceof Error ? error.message : "failed" } }
     }
-  }
+  }))
+  const all = settled.flatMap(item => item.jobs)
+  const feedResults = settled.map(item => item.feed)
   const filtered = filterGlobalStages(all)
   return {
     ok: feedResults.some(feed => !feed.error),
