@@ -79,3 +79,5 @@ See [quota and storage settings](apps/worker/README.md#headcount-labs).
 
 See the [eight-stage evidence pack](EVIDENCE.md), [project plan](docs/PLAN.md)
 and [coding rules](AGENTS.md) for the GeeksforGeeks x OpenAI Build with Codex challenge.
+
+The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in parser and re-scores current jobs. Account saving needs the profile migration in `apps/web/drizzle/`; Gemini enrichment is optional through `GEMINI_API_KEY`.

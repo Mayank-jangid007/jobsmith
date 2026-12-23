@@ -505,3 +505,29 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   Remaining before real sign-in is verified: install `AUTH_SECRET`, create
   and install the Google/GitHub OAuth credentials, and run the auth
   migration against the Neon `jobsmith` database.
+
+### 2026-12-23 — Landing, resume profile and privacy pages
+
+- Prompt summary — Integrate the researched landing and resume profile flow
+  into the real website without demo claims; preserve no-login job browsing,
+  authentication and the real jobs snapshot.
+- Model and reasoning — Codex, high reasoning.
+- Result — Dark landing with current snapshot counts, source marquee,
+  how-it-works, features, planned pricing, FAQ and final CTA. `/profile`
+  accepts PDF, DOCX or TXT up to 5 MB, extracts text on the server, parses
+  contact, headline, experience, skills, links and education with a built-in
+  parser, optionally enriches through Gemini only when `GEMINI_API_KEY` is
+  configured, and lets the user correct every field before adding target
+  roles, cities, work mode, CTC, availability and work authorization.
+  Current jobs are re-scored with matched and missing skills. Signed-in
+  profiles save to a new Neon `profile` table; browser-local saving remains
+  the fallback. Added `/privacy` and `/terms`; `/demo` redirects to `/jobs`.
+- Verification — Typecheck passed. Tests: 73 total, 62 passed, 0 failed,
+  11 skipped for missing local Chromium. Production build passed with
+  9 generated pages and profile API routes. Local smoke returned 200 for
+  `/`, `/privacy`, `/terms`, `/profile`, `/jobs` and `/login`; `/demo`
+  returned 308 to `/jobs`; a TXT resume parse returned the expected profile.
+- Remaining — Run migration `0001_next_may_parker.sql` against Neon before
+  account profile saving works in production. Gemini is optional and not
+  configured by this change. Basic checkout/auto-apply connection and
+  Advance remain planned.

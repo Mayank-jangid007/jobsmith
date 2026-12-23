@@ -22,7 +22,8 @@ export default async function Layout({ children }: { children: React.ReactNode }
               </svg>
               Jobsmith
             </Link>
-            <Link href="/#how" className="hidden text-neutral-400 hover:text-white sm:block">How it works</Link>
+            <Link href="/profile" className="hidden text-neutral-400 hover:text-white sm:block">Profile</Link>
+            <Link href="/#how" className="hidden text-neutral-400 hover:text-white lg:block">How it works</Link>
             <Link href="/#plans" className="text-neutral-400 hover:text-white">Plans</Link>
             <Link href="/jobs" className="secondary px-3 py-2">Jobs <span aria-hidden="true">↗</span></Link>
             {session?.user ? (
@@ -47,6 +48,15 @@ export default async function Layout({ children }: { children: React.ReactNode }
           </nav>
         </header>
         {children}
+        <footer className="border-t border-neutral-800 py-10 text-sm text-neutral-500">
+          <div className="wrap flex flex-wrap gap-x-6 gap-y-3">
+            <span className="mr-auto text-neutral-300">Jobsmith — official-board jobs for India&apos;s junior developers.</span>
+            <Link className="hover:text-white" href="/jobs">Jobs</Link>
+            <Link className="hover:text-white" href="/profile">Profile</Link>
+            <Link className="hover:text-white" href="/privacy">Privacy</Link>
+            <Link className="hover:text-white" href="/terms">Terms</Link>
+          </div>
+        </footer>
         {snapshot?.counts.headcount && <HeadcountCredit />}
       </body>
     </html>

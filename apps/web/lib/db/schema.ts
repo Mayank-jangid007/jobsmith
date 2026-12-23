@@ -1,5 +1,5 @@
 import {
-  pgTable, text, timestamp, primaryKey, integer,
+  pgTable, text, timestamp, primaryKey, integer, jsonb, real,
 } from "drizzle-orm/pg-core"
 import type { AdapterAccountType } from "next-auth/adapters"
 
@@ -47,3 +47,20 @@ export const verificationTokens = pgTable(
   },
   (vt) => [primaryKey({ columns: [vt.identifier, vt.token] })],
 )
+
+export const profiles = pgTable("profile", {
+  userId: text("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name"), headline: text("headline"), email: text("email"),
+  phone: text("phone"), location: text("location"),
+  yearsExperience: real("yearsExperience"),
+  skills: jsonb("skills").$type<string[]>().notNull().default([]),
+  links: jsonb("links").$type<string[]>().notNull().default([]),
+  summary: text("summary"), education: text("education"),
+  targetRoles: jsonb("targetRoles").$type<string[]>().notNull().default([]),
+  preferredCities: jsonb("preferredCities").$type<string[]>().notNull().default([]),
+  workMode: text("workMode"), expectedCtc: text("expectedCtc"),
+  availability: text("availability"), workAuthorization: text("workAuthorization"),
+  resumeFileName: text("resumeFileName"), resumeText: text("resumeText"),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
+  updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
+})

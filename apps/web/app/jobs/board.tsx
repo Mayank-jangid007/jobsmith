@@ -17,8 +17,11 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
   const [storageError, setStorageError] = useState(false)
 
   useEffect(() => {
-    try { setTracker(readTracker(localStorage.getItem(storageKey))) }
-    catch { setStorageError(true) }
+    try {
+      setTracker(readTracker(localStorage.getItem(storageKey)))
+      const profile = JSON.parse(localStorage.getItem("jobsmith.profile.v1") || "null")
+      if (Array.isArray(profile?.skills) && profile.skills.length) setInput(profile.skills.join(", "))
+    } catch { setStorageError(true) }
   }, [])
 
   function mark(id: string, status: Status) {

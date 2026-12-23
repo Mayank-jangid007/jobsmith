@@ -1,86 +1,168 @@
 import Link from "next/link"
 import { JobCredits } from "./credits"
-import { Stack } from "./stack"
 import { snapshot } from "./snapshot"
-import { dateLabel } from "./jobs/data"
+import { dateLabel, sourceNames } from "./jobs/data"
 
 const plans = [
-  ["Free", "See which skills match each role and which are missing. Apply yourself on the official board."],
-  ["Basic", "The agent uses your uploaded resume to fill out official forms and tracks each application with proof."],
-  ["Advance", "Get a tailored version of your resume for each role, along with everything in Basic."],
+  { name: "Free", price: "₹0", note: "forever", cta: "Browse jobs", href: "/jobs",
+    features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker"] },
+  { name: "Basic", price: "₹299", note: "planned / month", cta: "Build your profile", href: "/profile",
+    features: ["Auto-apply with your uploaded resume", "Official company forms only", "Stops and asks on unknown questions", "Proof for every application"] },
+  { name: "Advance", price: "₹699", note: "planned / month", cta: "Coming Soon", href: "/profile",
+    features: ["Resume tailored to each job", "Broader job sources", "Priority applications", "Everything in Basic"] },
+]
+
+const faqs = [
+  ["Do I need to log in to browse jobs?", "No. Search, filters, job details and official apply links are open. Login is needed only to save your profile to an account or use paid auto-apply."],
+  ["Where do the jobs come from?", "Official company boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee, with Headcount Labs as an additional approved source when its refresh is enabled."],
+  ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Basic applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
+  ["How is my match score calculated?", "It is the share of skills detected in the job posting that also appear in your corrected profile. Every score shows matched and missing skills; it is not a hiring probability."],
+  ["What happens to my resume?", "The uploaded file is read to extract text and is not stored as a file. Parsed profile fields are saved only when you choose to save them. See the privacy policy for details."],
+  ["Is Basic available to buy today?", "Not yet. The profile and matching flow is live; paid auto-apply and payments are still being connected, so prices shown are planned prices, not a checkout offer."],
 ]
 
 export default function Home() {
+  const jobs = snapshot?.jobs ?? []
+  const sources = [...new Set(jobs.map(job => sourceNames[job.source]))]
+  const featured = jobs[0]
   return (
-    <main className="wrap">
-      <section className="grid items-center gap-4 py-10 sm:py-14 lg:grid-cols-[1.15fr_1fr]">
-        <div>
-          <p className="label mb-6 flex items-center gap-3"><span className="h-px w-7 bg-neutral-500"/>For junior developers in India</p>
-          <h1 className="text-[clamp(2.5rem,5.5vw,4.65rem)] leading-[1.04] font-semibold tracking-[-0.065em]">
-            Developer jobs,<br/>matched to you.
-          </h1>
-          <p className="mt-6 max-w-md text-lg leading-7 text-neutral-400">
-            Find fresher and junior roles on official company boards. Add your skills to see what matches and what’s missing before you apply.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-5">
-            <Link href="/jobs" className="primary gap-4 px-5 py-3 text-base">
-              Browse jobs
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M2 9h14m-6-6 6 6-6 6"/></svg>
-            </Link>
-            <span className="text-sm text-neutral-400">No login required</span>
-          </div>
-        </div>
-        {snapshot?.jobs.length ? (
-          <section className="panel px-6 py-5">
-            <h2 className="label mb-4">Latest openings</h2>
-            {snapshot.jobs.slice(0, 3).map(job => (
-              <div key={job.id} className="border-t border-neutral-800 py-4">
-                <a className="group block" href={job.applyUrl} target="_blank" rel="noopener noreferrer">
-                  <p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-                  <p className="mt-1 font-medium group-hover:underline">{job.title} ↗</p>
-                </a>
-                <JobCredits job={job} />
-              </div>
-            ))}
-            <Link className="text-sm text-neutral-300 hover:underline" href="/jobs">See all {snapshot.jobs.length} jobs →</Link>
-          </section>
-        ) : <Stack/>}
-      </section>
-      <section className="border-y border-neutral-800 py-7 text-sm text-neutral-400">
-        {snapshot ? (
-          <>
-            <div className="grid gap-4 sm:grid-cols-3">
-              {[[snapshot.jobs.length, "Jobs listed"], [snapshot.counts.boardsFetched, "Boards read"],
-                [snapshot.counts.sourcesFetched, "Sources reached"]].map(([count, label]) => (
-                <p key={label} className="flex items-center gap-4">
-                  <strong className="text-4xl font-medium tracking-tighter text-white">{count}</strong>{label}
-                </p>
-              ))}
+    <main>
+      <section className="hero-glow">
+        <div className="wrap grid items-center gap-12 py-16 sm:py-24 lg:grid-cols-[1.05fr_.95fr]">
+          <div className="reveal">
+            <p className="label mb-6 flex items-center gap-3"><span className="h-px w-8 bg-emerald-400" />For fresher &amp; junior developers in India</p>
+            <h1 className="text-[clamp(3rem,7vw,5.8rem)] leading-[.98] font-semibold tracking-[-0.07em]">
+              Resume ek baar.<br /><span className="text-neutral-500">Jobs roz apne aap.</span>
+            </h1>
+            <p className="mt-7 max-w-xl text-lg leading-8 text-neutral-400">
+              Upload your resume, correct what Jobsmith reads, and see real openings from official company boards scored against your skills — with the reason for every match.
+            </p>
+            <div className="mt-9 flex flex-wrap gap-3">
+              <Link href="/profile" className="primary px-6 py-3.5 text-base">Upload resume →</Link>
+              <Link href="/jobs" className="secondary px-6 py-3.5 text-base">Browse jobs, no login</Link>
             </div>
-            <p className="mt-4">Refreshed {dateLabel(snapshot.generatedAt)} · {snapshot.failedBoards.length} of {snapshot.counts.boardsAttempted} boards unavailable</p>
-          </>
-        ) : <p>Job listings are unavailable until we can refresh the company boards.</p>}
+            <p className="mt-5 text-sm text-neutral-500">No portal passwords · No invented answers · Official forms only</p>
+          </div>
+
+          <section className="product-card reveal" aria-label="Current job preview">
+            <div className="flex items-center justify-between border-b border-neutral-800 px-6 py-4">
+              <span className="label">Live snapshot</span>
+              <span className="flex items-center gap-2 text-xs text-emerald-300"><span className="size-2 animate-pulse rounded-full bg-emerald-400" />{jobs.length} jobs</span>
+            </div>
+            {featured ? <>
+              <div className="px-6 py-6">
+                <p className="text-sm text-neutral-400">{featured.company} · {featured.location}</p>
+                <h2 className="mt-2 text-2xl font-semibold tracking-tight">{featured.title}</h2>
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {featured.skills.map(skill => <span key={skill} className="skill-chip">{skill}</span>)}
+                </div>
+                <JobCredits job={featured} />
+                <div className="mt-7 grid grid-cols-3 gap-3 text-center">
+                  {[[jobs.length, "jobs"], [snapshot?.counts.boardsFetched ?? 0, "boards"], [snapshot?.counts.sourcesFetched ?? 0, "sources"]].map(([count, label]) => (
+                    <div key={label} className="rounded-xl bg-neutral-900 px-2 py-4">
+                      <strong className="block text-2xl">{count}</strong><span className="text-xs text-neutral-500">{label}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-4 text-xs text-neutral-500">Refreshed {snapshot ? dateLabel(snapshot.generatedAt) : ""} · {snapshot?.failedBoards.length ?? 0} boards unavailable</p>
+              </div>
+              <div className="border-t border-neutral-800 px-6 py-4">
+                {jobs.slice(1, 3).map(job => (
+                  <a key={job.id} href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="flex justify-between gap-4 py-2 text-sm hover:text-emerald-300">
+                    <span>{job.company} — {job.title}</span><span aria-hidden="true">↗</span>
+                  </a>
+                ))}
+              </div>
+            </> : <p className="px-6 py-10 text-neutral-400">Verified listings are unavailable until the next board refresh.</p>}
+          </section>
+        </div>
       </section>
-      <section id="plans" className="py-16">
-        <h2 className="text-3xl font-semibold tracking-tight">Compare plans</h2>
-        <div className="mt-7 grid gap-4 md:grid-cols-3">
-          {plans.map(([name, detail]) => (
-            <article key={name} className="panel p-6">
-              <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight">{name}
-                {name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs font-normal tracking-normal text-neutral-300">{name === "Basic" ? "Paid" : "Coming Soon"}</span>}
-              </h3>
-              <p className="mt-4 leading-6 text-neutral-400">{detail}</p>
+
+      <section className="overflow-hidden border-y border-neutral-800 py-5" aria-label="Job sources">
+        <div className="marquee text-sm text-neutral-500">
+          {[...sources, "Greenhouse", "Lever", "Ashby", "Workable", "SmartRecruiters", "Recruitee", "Headcount Labs",
+            ...sources, "Greenhouse", "Lever", "Ashby", "Workable", "SmartRecruiters", "Recruitee", "Headcount Labs"]
+            .map((source, index) => <span key={`${source}-${index}`}>{source}<i>✦</i></span>)}
+        </div>
+      </section>
+
+      <section id="how" className="wrap py-20">
+        <p className="label">How it works</p>
+        <h2 className="mt-3 text-4xl font-semibold tracking-tight">Three steps. No job-portal maze.</h2>
+        <div className="mt-10 grid gap-4 md:grid-cols-3">
+          {[
+            ["01", "Upload or type skills", "PDF, DOCX, TXT or manual skills. You see and correct every parsed field."],
+            ["02", "See explained matches", "Each current job is re-scored with matched skills, missing skills and its official link."],
+            ["03", "Apply with control", "Apply yourself free. Basic will fill official forms and stop whenever it needs your answer."],
+          ].map(([number, title, detail]) => (
+            <article key={number} className="feature-card">
+              <span className="font-mono text-sm text-emerald-300">{number}</span>
+              <h3 className="mt-8 text-xl font-semibold">{title}</h3>
+              <p className="mt-3 leading-7 text-neutral-400">{detail}</p>
             </article>
           ))}
         </div>
       </section>
-      <section id="how" className="border-t border-neutral-800 py-14">
-        <h2 className="text-3xl font-semibold tracking-tight">How it works</h2>
-        <p className="mt-5 max-w-2xl leading-7 text-neutral-400">
-          Enter the skills on your resume, check the match breakdown and choose where to apply.
-          Applications go only to official company boards. Jobsmith never asks for portal passwords.
-          If the agent encounters an unknown question, CAPTCHA, OTP or login screen, it stops and asks you for help.
-        </p>
+
+      <section className="wrap pb-20">
+        <div className="grid gap-4 md:grid-cols-3">
+          <article className="feature-card md:col-span-2">
+            <p className="label">Why Jobsmith</p>
+            <h2 className="mt-4 text-3xl font-semibold tracking-tight">Built for the first job, not every job.</h2>
+            <p className="mt-4 max-w-2xl leading-7 text-neutral-400">Senior roles are filtered out where the posting makes experience clear. Counts are shown at every filtering step, and uncertain postings tell you to check the official description.</p>
+          </article>
+          <article className="feature-card">
+            <strong className="text-4xl">{snapshot?.counts.returned.toLocaleString("en-IN") ?? "—"}</strong>
+            <p className="mt-2 text-neutral-400">postings read in the latest refresh, narrowed to {jobs.length} distinct India junior listings.</p>
+          </article>
+          <article className="feature-card"><h3 className="font-semibold">Stop-and-ask agent</h3><p className="mt-2 leading-6 text-neutral-400">Unknown question, CAPTCHA, OTP or login wall means pause — never guess.</p></article>
+          <article className="feature-card"><h3 className="font-semibold">Proof, not promises</h3><p className="mt-2 leading-6 text-neutral-400">Tracker states and application outcomes stay visible instead of disappearing into a portal.</p></article>
+          <article className="feature-card"><h3 className="font-semibold">Your data stays yours</h3><p className="mt-2 leading-6 text-neutral-400">No Naukri, LinkedIn or Internshala passwords. Resume files are parsed, not stored as files.</p></article>
+        </div>
+      </section>
+
+      <section id="plans" className="border-y border-neutral-800 py-20">
+        <div className="wrap">
+          <p className="label">Plans</p>
+          <h2 className="mt-3 text-4xl font-semibold tracking-tight">Start free. Upgrade when applying becomes the bottleneck.</h2>
+          <div className="mt-10 grid gap-4 lg:grid-cols-3">
+            {plans.map(plan => (
+              <article key={plan.name} className={`feature-card ${plan.name === "Basic" ? "border-emerald-400/60 bg-emerald-400/[0.04]" : ""}`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xl font-semibold">{plan.name}</h3>
+                  {plan.name !== "Free" && <span className="rounded-full border border-neutral-700 px-2 py-1 text-xs">{plan.name === "Advance" ? "Coming Soon" : "Planned"}</span>}
+                </div>
+                <p className="mt-6"><strong className="text-4xl tracking-tight">{plan.price}</strong> <span className="text-sm text-neutral-500">{plan.note}</span></p>
+                <ul className="mt-6 grid gap-3 text-sm leading-6 text-neutral-300">
+                  {plan.features.map(feature => <li key={feature}>✓&nbsp; {feature}</li>)}
+                </ul>
+                <Link href={plan.href} className={`${plan.name === "Basic" ? "primary" : "secondary"} mt-8 w-full py-3`}>{plan.cta}</Link>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="wrap grid gap-10 py-20 lg:grid-cols-[.8fr_1.2fr]">
+        <div><p className="label">FAQ</p><h2 className="mt-3 text-4xl font-semibold tracking-tight">Straight answers.</h2></div>
+        <div className="divide-y divide-neutral-800 border-y border-neutral-800">
+          {faqs.map(([question, answer]) => (
+            <details key={question} className="group py-5">
+              <summary className="cursor-pointer list-none font-medium marker:hidden">{question}<span className="float-right text-neutral-500 group-open:rotate-45">+</span></summary>
+              <p className="mt-3 max-w-2xl leading-7 text-neutral-400">{answer}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section className="wrap pb-24">
+        <div className="rounded-3xl border border-neutral-800 bg-neutral-950 px-6 py-14 text-center sm:px-12">
+          <h2 className="text-4xl font-semibold tracking-tight">Your next application should start with a match you understand.</h2>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link href="/profile" className="primary px-6 py-3.5">Build my profile</Link>
+            <Link href="/jobs" className="secondary px-6 py-3.5">See {jobs.length} current jobs</Link>
+          </div>
+        </div>
       </section>
     </main>
   )
