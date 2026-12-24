@@ -80,7 +80,7 @@ export function mergeListings(existing: readonly Listing[], incoming: readonly L
 // being served, never carried over from an older snapshot.
 export function summarizeListings(jobs: readonly Listing[]) {
   const region = (job: Listing) =>
-    /india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur/i.test(job.location)
+    /\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur|kochi|cochin|trivandrum|thiruvananthapuram|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|tiruchirappalli|trichy|madurai|jodhpur|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat|rajasthan|west bengal|madhya pradesh|andhra pradesh|punjab|odisha)\b|^\s*(?:remote\s*[-/]\s*)?IN\s*$/i.test(job.location)
       ? "india" : job.remote || /remote/i.test(job.location) ? "remote" : "foreign"
   return {
     total: jobs.length,

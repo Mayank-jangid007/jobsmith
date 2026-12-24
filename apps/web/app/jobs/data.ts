@@ -60,7 +60,7 @@ export function explain(job: Listing, skills: string[]) {
 
 export type Region = "all" | "india" | "remote" | "foreign"
 export function regionOf(job: Listing): Exclude<Region, "all"> {
-  if (/india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur/i.test(job.location)) return "india"
+  if (/\b(?:india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|jaipur|kochi|cochin|trivandrum|thiruvananthapuram|chandigarh|indore|coimbatore|bhubaneswar|mysuru|mysore|nagpur|lucknow|surat|mohali|vadodara|visakhapatnam|tiruchirappalli|trichy|madurai|jodhpur|karnataka|maharashtra|tamil nadu|telangana|kerala|uttar pradesh|haryana|gujarat|rajasthan|west bengal|madhya pradesh|andhra pradesh|punjab|odisha)\b|^\s*(?:remote\s*[-/]\s*)?IN\s*$/i.test(job.location)) return "india"
   if (job.remote || /remote/i.test(job.location)) return "remote"
   return "foreign"
 }
