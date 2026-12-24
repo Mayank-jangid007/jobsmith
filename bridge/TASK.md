@@ -1,31 +1,35 @@
-# Task 10 — Headcount source and database-ready worker
-Reasoning-Effort: high
+# Task 11 — Agent worker deployment readiness
+Reasoning-Effort: medium
 
 Read AGENTS.md, docs/PLAN.md and EVIDENCE.md first. Follow AGENTS.md.
-Stage: Build. One large task, one big change.
+Stage: Build/Test/Debug. One large task, one big change. Do not push; bridge pushes.
 
-Context: Headcount Labs free account is ready (100,000 records/month,
-no card, paid usage OFF). The API key exists but is NOT in the repo
-and must never be committed. Neon Postgres signup is pending the
-user's password, so build the interface now, wire the real connection
-later.
+Context: Free and Basic code are live. Oracle Always Free account setup is
+pending the user's card verification, and Razorpay payment is pending KYC.
+Build everything needed so the agent worker can be installed on the Oracle
+Ubuntu ARM server the moment it exists. No demo behaviour, no fake apply,
+no real application submission in tests.
 
-1. Headcount connector in packages/sources: reads HEADCOUNT_API_KEY
-   from environment only. Fetches India junior/fresher developer jobs,
-   new-only where the API allows, counts records used, hard-stops
-   before exceeding a configurable monthly cap (default well under
-   100,000), never enables paid usage. Apply links classified:
-   direct ATS vs company site vs login wall. Extract ATS slugs from
-   apply links to grow the board list. Fixture tests; live test only
-   if the key is present in env, otherwise state that plainly.
-2. Worker merge: ATS snapshot + Headcount jobs merged, deduped by
-   company+title+city, every step counted, snapshot JSON written for
-   the web app as before.
-3. Database-ready layer: packages/core storage interface with an
-   in-memory/file implementation now and a Neon/Postgres
-   implementation behind DATABASE_URL env (no connection string in
-   repo). Tables: jobs, users, profiles, applications, tracker.
-   Migration SQL file included, not run against any real database.
-4. Tests for connector parsing, cap stop, dedupe merge and storage
-   interface. Typecheck, full tests, web build, exact numbers.
-   Update EVIDENCE.md. Do not push; bridge pushes.
+1. Deployment assets for apps/agent queue worker: an install script for
+   Ubuntu ARM (Node, Chromium/Playwright dependencies, clone/update repo,
+   environment file template with names only), a systemd service unit with
+   restart policy and resource limits, and a README section with exact
+   install, start, stop, logs and update commands.
+2. Health check: worker heartbeat/status output that proves it is polling
+   the queue, last claim time and last outcome, without exposing secrets
+   or user data. Fail loudly when AGENT_WORKER_SECRET or the queue URL is
+   missing.
+3. Six-user concurrency guardrails: at most 6 user browser contexts at
+   once, per-user tab limit, queue fairness so one user cannot starve
+   others, memory/timeout limits per run, and clean shutdown that releases
+   claims. Prove limits with tests using fake jobs, not real sites.
+4. Controlled-form real test harness: a local test form page (name, email,
+   phone, resume upload, one unknown question, confirmation page) and an
+   end-to-end test that runs the real Playwright engine against it,
+   pauses on the unknown question, resumes after an answer, submits only
+   to the local form and records proof. Skip cleanly only when Chromium
+   is genuinely unavailable, with the reason printed.
+5. Update EVIDENCE.md truthfully: what was built, exact test counts,
+   what still needs Oracle (host) and Razorpay KYC (payment). Never claim
+   the agent is running in production or that a real application was sent.
+6. Typecheck, full tests and web build with exact numbers in RESULT.md.
