@@ -10,8 +10,20 @@ Each stage ran npm run typecheck, npm test and npm run build. The sandbox blocke
 
 92 tests, 80 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.
 
-Plan audit across 134 project files excluding bridge and RESULT history found 0 whole-word retired premium tier or ₹699/69900 price matches. The previous subscription key appears only in the data migration. Razorpay's HTTP authorization scheme is unchanged.
+Plan audit across 134 project files excluding bridge and RESULT history found 0 whole-word retired premium tier or former price matches. The previous subscription key appears only in the data migration. Razorpay's HTTP authorization scheme is unchanged.
 
 ## Task 13 — New today in Asia/Kolkata
 
 96 tests, 84 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.
+
+## Task 12 follow-up — Keep only Free and Paid and enforce launch restrictions
+
+Root TypeScript passed. Web typecheck failed with 37 diagnostics from missing dependencies and their types. The web build failed with 5 unresolved drizzle-orm imports and generated 0 routes. Full suite ran 97 tests, 85 passed, 0 failed and 12 skipped because Chromium is absent.
+
+The Task 11 baseline already included both plans and the subscription migration. Aligned plan copy with the 25 December decision and gated payment callbacks and re-queueing. The tracked-file audit excluding bridge/RESULT.md found 0 retired premium names or prices. The old subscription key remains only in migration SQL. Automatic approval failed for dependency installation, Chromium and Git staging. Follow-up commits use a separate local clone.
+
+## Task 13 follow-up — Show New on jobs first seen today in Asia/Kolkata
+
+Root TypeScript passed. Web typecheck failed with 37 diagnostics from missing dependencies and their types. The web build failed with 5 unresolved drizzle-orm imports and generated 0 routes. Full suite ran 99 tests, 87 passed, 0 failed and 12 skipped because Chromium is absent.
+
+The profile matches still used snapshot-only data. They now use current listings and share the jobs board and detail view’s midnight rollover. Snapshot dates are discarded at import. The existing firstSeenAt insert default and refresh conflict handling remain unchanged. All 13 jobs tests passed separately in UTC, America/Los_Angeles and Asia/Kolkata, including the year boundary.

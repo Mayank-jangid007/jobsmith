@@ -64,7 +64,7 @@ function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
 }
 
 export async function currentJobs() {
-  const fallback: Listing[] = (snapshot?.jobs ?? []).map(({ firstSeenAt: _ignored, ...job }) => job)
+  const fallback: Listing[] = snapshot?.jobs ?? []
   const fromSnapshot = { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null, summary: summarizeListings(fallback) }
   const db = getDb()
   if (!db) return fromSnapshot

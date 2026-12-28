@@ -54,4 +54,4 @@ tree under cgroup limits without granting the worker root privileges.
 Free includes matches, tracker and daily digest. Paid adds up to 10 approved
 official applications per day using the uploaded resume. Preserve the
 30-day nonrenewing access period at ₹299/month. Preserve status and expiry
-during migration. Keep checkout and agent queueing disabled by default.
+during migration. Payment activation awaits Razorpay KYC. Agent queueing awaits the Oracle host. Enforce readiness on order creation, payment verification and webhooks. Recheck Paid access before resuming a paused application.

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { newJobIds } from "./data"
+import { newJobIds, nextIndiaMidnight } from "./data"
 
 export function useListingTime(initialNow: number) {
   const [now, setNow] = useState(initialNow)
@@ -12,11 +12,7 @@ export function useListingTime(initialNow: number) {
       clearTimeout(timer)
       const current = Date.now()
       setNow(current)
-      // Midnight in India is 18:30 UTC. Recheck on return from a sleeping tab.
-      const midnight = new Date(current)
-      midnight.setUTCHours(18, 30, 0, 0)
-      if (midnight.getTime() <= current) midnight.setUTCDate(midnight.getUTCDate() + 1)
-      timer = setTimeout(refresh, midnight.getTime() - current)
+      timer = setTimeout(refresh, nextIndiaMidnight(current) - current)
     }
     refresh()
     document.addEventListener("visibilitychange", refresh)

@@ -19,6 +19,15 @@ test("Paid entitlement requires active unexpired Paid", () => {
   assert.equal(isPaidActive({ plan: "free", status: "active" }), false)
 })
 
+test("Paid has one monthly price and stops at ten approvals per day", async () => {
+  const { PAID_PRICE_PAISE, PAID_DAILY_CAP } = await import("../lib/paid/logic.ts")
+  assert.equal(PAID_PRICE_PAISE, 29900)
+  assert.equal(PAID_DAILY_CAP, 10)
+  assert.equal(queueDecision({ entitled: true, requested: 1, usedToday: 10, alreadyQueued: 0 }).allowed, false)
+  assert.equal(isPaidActive({ plan: "unknown", status: "active" }), false)
+  assert.equal(isPaidActive({ plan: "paid", status: "inactive" }), false)
+})
+
 test("Razorpay checkout and webhook signatures verify", () => {
   const checkout = createHmac("sha256", "secret").update("order_1|pay_1").digest("hex")
   assert.equal(verifyRazorpayCheckout("order_1", "pay_1", checkout, "secret"), true)
@@ -84,6 +93,7 @@ test("payment keys alone cannot open checkout or queueing", async () => {
   const env = { RAZORPAY_KEY_ID: "id", RAZORPAY_KEY_SECRET: "key", RAZORPAY_WEBHOOK_SECRET: "hook" }
   assert.equal(checkoutReady(env), false)
   assert.equal(queueReady(env), false)
+  assert.equal(checkoutReady({ ...env, RAZORPAY_KYC_APPROVED: "true" }), false)
   const ready = { ...env, AGENT_QUEUE_ENABLED: "true", AGENT_WORKER_SECRET: "worker" }
   assert.equal(queueReady(ready), true)
   assert.equal(checkoutReady(ready), false)

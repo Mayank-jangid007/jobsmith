@@ -127,3 +127,22 @@ test("a direct source replacing a duplicate preserves the earliest first-seen da
   assert.equal(job?.source, first.source)
   assert.equal(job?.firstSeenAt, first.postedAt)
 })
+
+test("a snapshot cannot supply a first-seen date even when the field is present", async () => {
+  const { newJobIds } = await import("../app/jobs/data.ts")
+  const firstSeenAt = "2026-12-25T00:01:00+05:30"
+  const snapshot = publicSnapshot({ ...data as JobsSnapshot, origin: "live", jobs: [{ ...first, firstSeenAt }] })
+  assert.ok(snapshot)
+  assert.equal(snapshot.jobs.length, 1)
+  assert.equal(newJobIds(snapshot.jobs, Date.parse(firstSeenAt)).size, 0)
+})
+
+test("an open list rolls over exactly at Kolkata midnight across years", async () => {
+  const { newJobIds, nextIndiaMidnight } = await import("../app/jobs/data.ts")
+  const midnight = Date.parse("2027-01-01T00:00:00+05:30")
+  const matches = [{ ...first, firstSeenAt: new Date(midnight - 1).toISOString() }]
+  assert.equal(nextIndiaMidnight(midnight - 1), midnight)
+  assert.equal(nextIndiaMidnight(midnight), midnight + 86_400_000)
+  assert.equal(newJobIds(matches, midnight - 1).size, 1)
+  assert.equal(newJobIds(matches, midnight).size, 0)
+})

@@ -3,7 +3,7 @@ import { getSessionSafe } from "../../auth"
 import { getDb } from "../../lib/db"
 import { profiles, users } from "../../lib/db/schema"
 import { sanitizeProfile, type CandidateProfile } from "../../lib/profile/profile"
-import { snapshot } from "../snapshot"
+import { currentJobs } from "../../lib/paid/server"
 import { ProfileFlow } from "./profile-flow"
 
 export const metadata = { title: "Your profile · Jobsmith" }
@@ -27,7 +27,7 @@ async function savedProfile(): Promise<{ signedIn: boolean; profile: CandidatePr
 }
 
 export default async function ProfilePage() {
-  const { signedIn, profile } = await savedProfile()
+  const [{ signedIn, profile }, { jobs }] = await Promise.all([savedProfile(), currentJobs()])
   return (
     <main className="wrap py-12">
       <p className="label">Resume profile</p>
@@ -35,7 +35,7 @@ export default async function ProfilePage() {
       <p className="mt-4 max-w-2xl leading-7 text-neutral-400">
         Browse without login. Upload a resume or enter skills, correct the details, then see every current job re-scored with matched and missing skills.
       </p>
-      <div className="mt-9"><ProfileFlow jobs={snapshot?.jobs ?? []} signedIn={signedIn} initialProfile={profile} /></div>
+      <div className="mt-9"><ProfileFlow jobs={jobs} initialNow={Date.now()} signedIn={signedIn} initialProfile={profile} /></div>
     </main>
   )
 }

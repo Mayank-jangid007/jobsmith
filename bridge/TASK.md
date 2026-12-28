@@ -2,7 +2,7 @@
 Reasoning-Effort: medium
 
 Owner decision 25 Dec 2026: Jobsmith has exactly TWO plans now — Free and
-Paid. There is no Basic tier and no Advance tier anywhere. Do this after
+Paid. Remove all former tier names. Do this after
 Task 11 above, as its own separate large product-named commit.
 
 1. Paid plan is ₹299/month and includes everything paid: matched jobs,
@@ -11,15 +11,14 @@ Task 11 above, as its own separate large product-named commit.
    on unknown question/CAPTCHA/OTP/login, proof and tracker. Free stays
    ₹0 with matched jobs, tracker and daily digest.
 2. Change every surface: landing pricing cards and FAQ, dashboard plan
-   panel, jobs page labels ("Select for Basic agent" becomes Paid-agent
+   panel, jobs page labels (use Paid-agent
    wording), profile/jobs sticky bar, README.md, EVIDENCE.md,
    docs/PLAN.md, docs/decisions.md, privacy and terms pages, and any
-   code identifiers/comments/user-facing strings that say Basic or
-   Advance. Rename internal plan identifiers to free/paid where safe;
+   code identifiers/comments/user-facing strings that refer to retired tiers. Rename internal plan identifiers to free/paid where safe;
    keep DB compatibility (existing entitlement rows) — migrate or map
    old values, never break stored data.
-3. No ₹699 and no Advance tier/price anywhere in the repo (grep to
-   prove zero hits outside bridge/RESULT history). Advance features —
+3. No retired tier or price anywhere in the repo (grep to
+   prove zero hits outside bridge/RESULT history). Future features —
    per-JD tailored resume, LinkedIn browser extension, priority apply —
    are NOT built: mention them only as "coming later inside the same
    Paid plan", never as live, never as a separate plan.

@@ -7,7 +7,7 @@ const plans = [
   { name: "Free", price: "₹0", note: "forever", cta: "Browse jobs", href: "/jobs",
     features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker", "Daily email digest"] },
   { name: "Paid", price: "₹299", note: "/month · payment pending Razorpay KYC", cta: "View Paid in dashboard", href: "/dashboard",
-    features: ["Everything in Free", "Queueing awaits the Oracle host", "Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Pauses for unknown questions, CAPTCHA, OTP or login", "Proof for every application"] },
+    features: ["Everything in Free", "Queueing awaits the Oracle host", "Up to 10 approved applications a day", "Auto-apply with your uploaded resume", "Official ATS forms only", "Pauses for unknown questions, CAPTCHA, OTP or login", "Proof in your tracker"] },
 ]
 
 const faqs = [
@@ -16,6 +16,7 @@ const faqs = [
   ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Paid applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
   ["How is my match score calculated?", "It is the share of skills detected in the job posting that also appear in your corrected profile. Every score shows matched and missing skills; it is not a hiring probability."],
   ["What happens to my resume?", "The uploaded file is read to extract text. When you save your profile to an account, the file is stored privately so Paid can upload it to approved forms. See the privacy policy for details."],
+  ["What comes with Free?", "For ₹0 you get resume-matched jobs, an application tracker and a daily email digest."],
   ["How does Paid work?", "Paid costs ₹299/month. Payment activation awaits Razorpay KYC and queueing awaits the Oracle host. Once live, approve up to 10 applications per day. The agent uses your uploaded resume on official company forms, pauses for missing answers, CAPTCHA, OTP or login, and records proof in your tracker."],
 ]
 

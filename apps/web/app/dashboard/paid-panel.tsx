@@ -99,7 +99,7 @@ export function PaidPanel() {
             <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
               {active
                 ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
-                : "Paid is ₹299/month with matches, your uploaded resume, up to 10 approved applications a day, pauses for missing answers or verification, and proof in your tracker."}
+                : "Free (₹0) includes matches, your tracker and a daily digest. Paid (₹299/month) adds up to 10 applications a day on official company forms with your approval and uploaded resume. The agent pauses for unknown questions, CAPTCHA, OTP or login and saves proof in your tracker."}
             </p>
             {!state.checkoutConfigured && <p>Payment activation is pending Razorpay KYC.</p>}
             {!state.queueReady && <p>Agent queueing awaits the Oracle host.</p>}
@@ -144,7 +144,7 @@ export function PaidPanel() {
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location}</p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
+              {active && state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <input className="field mt-0 flex-1" placeholder="Your answer" value={answers[run.id] ?? ""}
                     onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />

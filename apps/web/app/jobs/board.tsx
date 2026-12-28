@@ -260,7 +260,7 @@ export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], ava
             {paid === null ? "Checking your plan…"
               : !paid.queueReady ? "Agent queueing awaits the Oracle host. Payment activation is pending Razorpay KYC."
               : !paid.signedIn ? "Sign in, save your profile, then queue agent applications."
-              : paid.active ? "The agent fills official forms with your saved resume and pauses for unknown questions, CAPTCHA, OTP or login."
+              : paid.active ? "The agent fills approved official forms with your uploaded resume and pauses for unknown questions, CAPTCHA, OTP or login."
               : paid.checkoutConfigured ? "Paid is ₹299/month. Activate it in your dashboard to queue agent applications."
               : "Payment activation is pending Razorpay KYC."}
           </span>
@@ -276,7 +276,7 @@ export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], ava
               ? <a className="primary px-5 py-3" href="/dashboard">{paid.checkoutConfigured ? "Activate Paid" : "Paid · payment pending KYC"}</a>
               : (
                 <button className="primary px-5 py-3" disabled={!paid?.queueReady || queueBusy || !selected.length} onClick={queueSelected}>
-                  {queueBusy ? "Queueing…" : `Queue agent apply (${selected.length})`}
+                  {queueBusy ? "Queueing…" : `Approve and queue (${selected.length})`}
                 </button>
               )}
         </div>

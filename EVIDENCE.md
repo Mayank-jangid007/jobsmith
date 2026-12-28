@@ -680,3 +680,15 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Result — The existing job.firstSeenAt insert default survives refresh upserts. No new column or backfill was needed. The filtered view counts the same IDs that receive badges. Added linked job details, midnight rollover and visibility checks.
 - Debug — Snapshot-first merging could hide a stored date. Database rows now take precedence on ties and duplicate sources retain the earliest known timestamp. Snapshot-only, missing and future dates do not earn badges. Tested the 23:59/00:01 IST boundary, expiry, filters and duplicates.
 - Verification — 96 tests, 84 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.
+
+## 2026-12-28 — Task 12 follow-up · Keep only Free and Paid and enforce launch restrictions
+
+- Prompt — Keep only Free and Paid and enforce launch restrictions. Model GPT-6 Codex, requested reasoning medium.
+- Findings and changes — The Task 11 baseline already included both plans and the subscription migration. Aligned plan copy with the 25 December decision and gated payment callbacks and re-queueing. The tracked-file audit excluding bridge/RESULT.md found 0 retired premium names or prices. The old subscription key remains only in migration SQL. Automatic approval failed for dependency installation, Chromium and Git staging. Follow-up commits use a separate local clone.
+- Verification — Root TypeScript passed. Web typecheck failed with 37 diagnostics from missing dependencies and their types. The web build failed with 5 unresolved drizzle-orm imports and generated 0 routes. Full suite ran 97 tests, 85 passed, 0 failed and 12 skipped because Chromium is absent.
+
+## 2026-12-28 — Task 13 follow-up · Show New on jobs first seen today in Asia/Kolkata
+
+- Prompt — Show New on jobs first seen today in Asia/Kolkata. Model GPT-6 Codex, requested reasoning medium.
+- Findings and changes — The profile matches still used snapshot-only data. They now use current listings and share the jobs board and detail view’s midnight rollover. Snapshot dates are discarded at import. The existing firstSeenAt insert default and refresh conflict handling remain unchanged. All 13 jobs tests passed separately in UTC, America/Los_Angeles and Asia/Kolkata, including the year boundary.
+- Verification — Root TypeScript passed. Web typecheck failed with 37 diagnostics from missing dependencies and their types. The web build failed with 5 unresolved drizzle-orm imports and generated 0 routes. Full suite ran 99 tests, 87 passed, 0 failed and 12 skipped because Chromium is absent.

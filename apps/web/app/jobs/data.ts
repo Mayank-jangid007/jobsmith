@@ -6,7 +6,9 @@ export const sourceNames = {
 }
 
 export function publicSnapshot(data: JobsSnapshot) {
-  return data.origin === "live" ? data : null
+  if (data.origin !== "live") return null
+  // Only the database can establish when Jobsmith first saw a listing.
+  return { ...data, jobs: data.jobs.map(({ firstSeenAt: _ignored, ...job }) => job) }
 }
 
 export function dateLabel(date: string) {
@@ -140,6 +142,14 @@ export function agentEligible(job: Pick<Listing, "source" | "slug" | "applyUrl" 
 const indiaDay = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
 })
+
+// Asia/Kolkata midnight occurs at 18:30 UTC, independent of the browser zone.
+export function nextIndiaMidnight(now: number) {
+  const midnight = new Date(now)
+  midnight.setUTCHours(18, 30, 0, 0)
+  if (midnight.getTime() <= now) midnight.setUTCDate(midnight.getUTCDate() + 1)
+  return midnight.getTime()
+}
 
 export function newJobIds(visible: readonly Listing[], now: number) {
   const today = indiaDay.format(now)

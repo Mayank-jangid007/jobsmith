@@ -26,6 +26,7 @@ export async function PATCH(request: Request) {
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   if (!queueReady()) return NextResponse.json({ error: "Queueing awaits the Oracle host" }, { status: 503 })
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body.runId ?? ""), answer = String(body.answer ?? "").trim()
   if (!runId || !answer) return NextResponse.json({ error: "Answer is required" }, { status: 400 })
   const [run] = await db.select().from(applicationRuns).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)

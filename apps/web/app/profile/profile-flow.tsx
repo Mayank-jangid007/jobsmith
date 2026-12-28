@@ -1,5 +1,7 @@
 "use client"
 
+import { NewBadge, useListingTime } from "../jobs/new-badge"
+import { newJobIds } from "../jobs/data"
 import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
 import type { Listing } from "@jobsmith/core"
@@ -9,8 +11,8 @@ import {
 
 const storageKey = "jobsmith.profile.v1"
 
-export function ProfileFlow({ jobs, signedIn, initialProfile }: {
-  jobs: Listing[]; signedIn: boolean; initialProfile: CandidateProfile | null
+export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
+  jobs: Listing[]; initialNow: number; signedIn: boolean; initialProfile: CandidateProfile | null
 }) {
   const [profile, setProfile] = useState<CandidateProfile>(initialProfile ?? emptyProfile)
   const [manualSkills, setManualSkills] = useState("")
@@ -29,6 +31,9 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
     .filter(item => item.job.skills.length)
     .sort((a, b) => b.score - a.score || (b.job.postedAt ?? "").localeCompare(a.job.postedAt ?? ""))
     .slice(0, 6), [jobs, profile.skills])
+
+  const now = useListingTime(initialNow)
+  const fresh = newJobIds(matches.map(item => item.job), now)
 
   function update(change: Partial<CandidateProfile>) {
     setProfile(current => ({ ...current, ...change }))
@@ -155,13 +160,15 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
 
       <aside className="panel p-6 lg:sticky lg:top-6">
         <p className="label">Re-scored matches</p>
+        <p className="mt-2 text-sm text-neutral-400">Free includes matches, a tracker and a daily digest. Paid (₹299/month) adds approved auto-apply. Payment awaits Razorpay KYC and queueing awaits the Oracle host.</p>
         <h2 className="mt-3 text-xl font-semibold">{profile.skills.length ? "Matched for you" : "Add skills to score jobs"}</h2>
         <div className="mt-5 grid gap-4">
           {matches.map(({ job, score, matchedSkills, missingSkills }) => (
             <article key={job.id} className="border-t border-neutral-800 pt-4">
               <div className="flex items-start justify-between gap-3">
                 <div><p className="text-sm text-neutral-400">{job.company} · {job.location}</p>
-                  <h3 className="mt-1 font-medium leading-6">{job.title}</h3></div>
+                  <h3 className="mt-1 font-medium leading-6"><Link prefetch={false} className="hover:underline" href={{ pathname: "/jobs/detail", query: { id: job.id } }}>{job.title}</Link>
+                    {fresh.has(job.id) && <NewBadge />}</h3></div>
                 <strong className="text-emerald-300">{profile.skills.length ? `${score}%` : "—"}</strong>
               </div>
               {profile.skills.length > 0 && <p className="mt-2 text-sm leading-6 text-neutral-400">
