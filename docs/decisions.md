@@ -51,7 +51,9 @@ tree under cgroup limits without granting the worker root privileges.
 
 ### 2026-12-25 — Free and Paid only
 
-Free includes matches, tracker and daily digest. Paid adds up to 10 approved
+Free (₹0) includes matches, tracker and daily digest. Paid adds up to 10 approved
 official applications per day using the uploaded resume. Preserve the
 30-day nonrenewing access period at ₹299/month. Preserve status and expiry
-during migration. Payment activation awaits Razorpay KYC. Agent queueing awaits the Oracle host. Enforce readiness on order creation, payment verification and webhooks. Recheck Paid access before resuming a paused application.
+during migration. Only the two known historical product keys map to Paid.
+The agent pauses and asks on unknown questions, CAPTCHA, OTP or login
+and saves proof in the tracker. Payment activation awaits Razorpay KYC. Agent queueing awaits the Oracle host. Enforce readiness on order creation, payment verification and webhooks. Recheck Paid access before resuming a paused application.

@@ -151,13 +151,12 @@ export function nextIndiaMidnight(now: number) {
   return midnight.getTime()
 }
 
+export function isNewToday(job: Pick<Listing, "firstSeenAt">, now: number) {
+  if (!job.firstSeenAt) return false
+  const seen = Date.parse(job.firstSeenAt)
+  return seen <= now && indiaDay.format(seen) === indiaDay.format(now)
+}
+
 export function newJobIds(visible: readonly Listing[], now: number) {
-  const today = indiaDay.format(now)
-  const ids = new Set<string>()
-  for (const job of visible) {
-    if (!job.firstSeenAt) continue
-    const seen = Date.parse(job.firstSeenAt)
-    if (seen <= now && indiaDay.format(seen) === today) ids.add(job.id)
-  }
-  return ids
+  return new Set(visible.filter(job => isNewToday(job, now)).map(job => job.id))
 }

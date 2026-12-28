@@ -160,7 +160,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
 
       <aside className="panel p-6 lg:sticky lg:top-6">
         <p className="label">Re-scored matches</p>
-        <p className="mt-2 text-sm text-neutral-400">Free includes matches, a tracker and a daily digest. Paid (₹299/month) adds approved auto-apply. Payment awaits Razorpay KYC and queueing awaits the Oracle host.</p>
+        <p className="mt-2 text-sm text-neutral-400">Free (₹0) includes matches, a tracker and a daily digest. With Paid (₹299/month), you can approve up to 10 applications a day using your uploaded resume. Payment awaits Razorpay KYC and queueing awaits the Oracle host.</p>
         <h2 className="mt-3 text-xl font-semibold">{profile.skills.length ? "Matched for you" : "Add skills to score jobs"}</h2>
         <div className="mt-5 grid gap-4">
           {matches.map(({ job, score, matchedSkills, missingSkills }) => (

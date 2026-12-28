@@ -95,7 +95,7 @@ export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], ava
     [skill.toLowerCase(), skill] as const))).values()].sort()
   return (
     <>
-      <p className="mt-3 font-semibold text-emerald-300" aria-live="polite">{fresh.size} new today</p>
+      <p className="mt-3 font-semibold text-emerald-300" aria-live="polite">{fresh.size} new today <span className="text-sm font-normal text-neutral-400">(IST)</span></p>
       <div className="mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
         <label>Search
           <input className="field" type="search" value={filters.query} placeholder="Role, company, skill or source"
@@ -258,7 +258,7 @@ export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], ava
           <strong>{selected.length} selected</strong> for Paid agent
           <span className="block text-neutral-400">
             {paid === null ? "Checking your plan…"
-              : !paid.queueReady ? "Agent queueing awaits the Oracle host. Payment activation is pending Razorpay KYC."
+              : !paid.queueReady ? "Paid · ₹299/month · Up to 10 approved applications a day. Queueing awaits the Oracle host. Payment activation is pending Razorpay KYC."
               : !paid.signedIn ? "Sign in, save your profile, then queue agent applications."
               : paid.active ? "The agent fills approved official forms with your uploaded resume and pauses for unknown questions, CAPTCHA, OTP or login."
               : paid.checkoutConfigured ? "Paid is ₹299/month. Activate it in your dashboard to queue agent applications."

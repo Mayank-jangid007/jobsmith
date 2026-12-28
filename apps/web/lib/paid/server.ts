@@ -6,7 +6,7 @@ import { getDb } from "../db"
 import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
-import { isPaidActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision, summarizeListings } from "./logic"
+import { isPaidActive, isOfficialBoardJob, jobKey, listingFromJob, mergeStoredListings, queueDecision, summarizeListings } from "./logic"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
 
@@ -73,7 +73,7 @@ export async function currentJobs() {
       .orderBy(desc(jobsTable.postedAt)).limit(500)
     const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
     if (!rows.length) return fromSnapshot
-    const merged = mergeListings(rows.map(rowToListing), fallback)
+    const merged = mergeStoredListings(rows.map(rowToListing), fallback)
     return {
       jobs: merged,
       origin: "database" as const,

@@ -35,7 +35,7 @@ official posting link takes you to an application.
 | Plan | How it works |
 | --- | --- |
 | Free | ₹0 with explained matches, tracker, daily digest and manual applications. |
-| Paid (₹299/month, payment pending Razorpay KYC) | Once queueing is live, the agent will use your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
+| Paid (₹299/month, payment pending Razorpay KYC) | Includes everything in Free. Once queueing is live, the agent will use your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
 
 Paid costs ₹299/month for 30 days of access. Queueing awaits the Oracle host. Razorpay checkout code and signature tests are ready; payment activation is pending KYC and keys, so no live checkout or paid entitlement is offered yet. Signed-in Paid users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
 

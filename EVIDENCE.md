@@ -692,3 +692,17 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Prompt — Show New on jobs first seen today in Asia/Kolkata. Model GPT-6 Codex, requested reasoning medium.
 - Findings and changes — The profile matches still used snapshot-only data. They now use current listings and share the jobs board and detail view’s midnight rollover. Snapshot dates are discarded at import. The existing firstSeenAt insert default and refresh conflict handling remain unchanged. All 13 jobs tests passed separately in UTC, America/Los_Angeles and Asia/Kolkata, including the year boundary.
 - Verification — Root TypeScript passed. Web typecheck failed with 37 diagnostics from missing dependencies and their types. The web build failed with 5 unresolved drizzle-orm imports and generated 0 routes. Full suite ran 99 tests, 87 passed, 0 failed and 12 skipped because Chromium is absent.
+
+## 2026-12-28 — Task 12 · Jobsmith subscription compatibility
+
+- Prompt — Enforce the 25 December decision for Free at ₹0 and Paid at ₹299/month. GPT-6 Codex, requested reasoning medium.
+- The checkout already included two plans. Clarified approval, launch limits and proof across the product, applied PlanGate to web entitlement checks and delegated Razorpay HTTP authentication to Node.
+- The prior web migration handled only one historical key. Migration 0005 maps both exact IDs without changing status or expiry, including after 0004. A local SQLite simulation with PostgreSQL encoding functions emulated checked five rows twice. No production migration or payment ran.
+- Verification — 99 tests, 87 passed, 0 failed, 12 skipped for absent Chromium. Root typecheck passed. Web typecheck failed with 37 diagnostics. Build failed on 5 missing drizzle-orm imports before generating routes. Automatic approval rejected dependency restoration, browser installation and staging here. Separate commits use a local clone.
+
+## 2026-12-28 — Task 13 · Jobsmith arrivals in India
+
+- Prompt — Show New on jobs first seen today and count only visible arrivals in Asia/Kolkata. GPT-6 Codex, requested reasoning medium.
+- The existing database insert default and refresh conflict list already preserve firstSeenAt. Reused them without a migration. The job list, profile matches and details share a local-date check. Restored pages refresh the clock, and the header identifies IST.
+- A changed title or location could show a stale snapshot row with the same ID and badge. Prefer stored IDs before merging. Compare duplicate timestamps as instants because offsets can reverse string ordering.
+- Verification — 102 tests, 90 passed, 0 failed, 12 skipped for missing Chromium. All 16 jobs tests passed separately in UTC, America/Los_Angeles and Asia/Kolkata. Root typecheck passed. Web typecheck failed with the same 37 diagnostics. Build failed with 5 unresolved drizzle-orm imports and generated 0 routes.

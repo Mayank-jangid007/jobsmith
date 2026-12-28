@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import type { Job, Listing } from "@jobsmith/core"
+import { planGate, type Job, type Listing } from "@jobsmith/core"
 
 export const PAID_PRICE_PAISE = 29900
 export const PAID_DAILY_CAP = 10
@@ -11,7 +11,8 @@ export interface EntitlementRow {
 }
 
 export function isPaidActive(row: EntitlementRow | null | undefined, now = new Date()) {
-  if (!row || row.plan !== "paid" || row.status !== "active") return false
+  if (!row || row.plan !== "paid") return false
+  if (!planGate({ plan: row.plan, active: row.status === "active" }, "autoApply").allowed) return false
   if (!row.currentPeriodEnd) return true
   return new Date(row.currentPeriodEnd).getTime() > now.getTime()
 }
@@ -65,6 +66,13 @@ export function jobKey(job: Pick<Listing, "company" | "title" | "location">) {
     .join("|")
 }
 
+// A title or location edit can change the dedupe key without changing the ID.
+// Never render a stale snapshot copy alongside its database row.
+export function mergeStoredListings(stored: readonly Listing[], snapshot: readonly Listing[]) {
+  const storedIds = new Set(stored.map(job => job.id))
+  return mergeListings(stored, snapshot.filter(job => !storedIds.has(job.id)))
+}
+
 export function mergeListings(existing: readonly Listing[], incoming: readonly Listing[]) {
   const merged = new Map<string, Listing>()
   for (const job of [...existing, ...incoming]) {
@@ -77,7 +85,9 @@ export function mergeListings(existing: readonly Listing[], incoming: readonly L
     }
     const preferred = direct(job) && !direct(current) ? job : current
     // Changing preferred sources must not make a previously seen job look new.
-    const earliest = [current.firstSeenAt, job.firstSeenAt].filter((date): date is string => !!date).sort()[0]
+    const earliest = [current.firstSeenAt, job.firstSeenAt]
+      .filter((date): date is string => !!date && Number.isFinite(Date.parse(date)))
+      .sort((a, b) => Date.parse(a) - Date.parse(b))[0]
     merged.set(key, earliest ? { ...preferred, firstSeenAt: earliest } : preferred)
   }
   return [...merged.values()].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))

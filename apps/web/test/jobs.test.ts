@@ -146,3 +146,37 @@ test("an open list rolls over exactly at Kolkata midnight across years", async (
   assert.equal(newJobIds(matches, midnight - 1).size, 1)
   assert.equal(newJobIds(matches, midnight).size, 0)
 })
+
+test("renamed database jobs cannot give a stale snapshot copy a second badge", async () => {
+  const { mergeStoredListings } = await import("../lib/paid/logic.ts")
+  const { newJobIds, isNewToday } = await import("../app/jobs/data.ts")
+  const now = Date.parse("2026-12-25T00:01:00+05:30")
+  const live = { ...first, title: "Junior UI Developer", firstSeenAt: new Date(now).toISOString() }
+  const visible = mergeStoredListings([live], [first, second])
+  assert.equal(visible.length, 2)
+  assert.equal(visible.find(job => job.id === first.id)?.title, live.title)
+  assert.equal(newJobIds(visible, now).size, 1)
+  assert.deepEqual(visible.filter(job => isNewToday(job, now)), [live])
+})
+
+test("duplicate timestamps compare instants across offsets before checking the IST date", async () => {
+  const { mergeListings } = await import("../lib/paid/logic.ts")
+  const { isNewToday } = await import("../app/jobs/data.ts")
+  const yesterday = { ...first, firstSeenAt: "2026-12-24T23:59:00+05:30" }
+  const today = { ...first, id: "duplicate", firstSeenAt: "2026-12-24T18:31:00Z" }
+  const [merged] = mergeListings([today], [yesterday])
+  assert.ok(merged)
+  assert.equal(merged.firstSeenAt, yesterday.firstSeenAt)
+  assert.equal(isNewToday(merged, Date.parse(today.firstSeenAt)), false)
+})
+
+test("detail and list agree at the first and last millisecond of an IST day", async () => {
+  const { isNewToday, newJobIds } = await import("../app/jobs/data.ts")
+  const job = { ...first, firstSeenAt: "2026-12-25T00:00:00.000+05:30" }
+  const start = Date.parse(job.firstSeenAt)
+  for (const delta of [-1, 0, 86_399_999, 86_400_000]) {
+    const expected = delta >= 0 && delta < 86_400_000
+    assert.equal(isNewToday(job, start + delta), expected)
+    assert.equal(newJobIds([job], start + delta).has(job.id), expected)
+  }
+})

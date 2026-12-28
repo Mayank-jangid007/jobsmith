@@ -105,8 +105,8 @@ export function PaidPanel() {
             {!state.queueReady && <p>Agent queueing awaits the Oracle host.</p>}
           </div>
           {!active && state.checkoutConfigured && (
-            <button className="primary px-5 py-3" disabled={busy || !state.checkoutConfigured} onClick={upgrade}>
-              {state.checkoutConfigured ? "Upgrade to Paid · ₹299" : "Payment pending KYC"}
+            <button className="primary px-5 py-3" disabled={busy} onClick={upgrade}>
+              Upgrade to Paid · ₹299/month
             </button>
           )}
         </div>
