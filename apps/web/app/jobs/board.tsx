@@ -1,16 +1,19 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
+import { NewBadge, useListingTime } from "./new-badge"
 import { JobCredits } from "../credits"
 import type { Listing } from "@jobsmith/core"
 import {
-  actions, agentEligible, dateLabel, defaults, explain, findJobs, matchedJobs, parseSkills, readTracker, roles,
+  actions, agentEligible, newJobIds, dateLabel, defaults, explain, findJobs, matchedJobs, parseSkills, readTracker, roles,
   sourceNames, statuses, track, regionOf, authorizationLabel, type Filters, type Region, type Status, type Tracker,
 } from "./data.ts"
 
 const storageKey = "jobsmith.tracker.v1"
 
-export function JobBoard({ jobs, available }: { jobs: Listing[], available: boolean }) {
+export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], available: boolean; initialNow: number }) {
+  const now = useListingTime(initialNow)
   const [filters, setFilters] = useState(defaults)
   const [input, setInput] = useState("")
   const [tracker, setTracker] = useState<Tracker>({})
@@ -18,7 +21,7 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
   const [view, setView] = useState<"matched" | "all">("all")
   const [viewChosen, setViewChosen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const [basic, setBasic] = useState<{ signedIn: boolean; active: boolean; checkoutConfigured: boolean } | null>(null)
+  const [paid, setPaid] = useState<{ signedIn: boolean; active: boolean; queueReady: boolean; checkoutConfigured: boolean } | null>(null)
   const [queueMessage, setQueueMessage] = useState("")
   const [queueBusy, setQueueBusy] = useState(false)
 
@@ -29,11 +32,11 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
       if (Array.isArray(data.profile?.skills) && data.profile.skills.length)
         setInput(current => current || data.profile.skills.join(", "))
     }).catch(() => {})
-    fetch("/api/basic/queue").then(async response => {
-      if (!response.ok) { setBasic({ signedIn: false, active: false, checkoutConfigured: false }); return }
+    fetch("/api/paid/queue").then(async response => {
+      if (!response.ok) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutConfigured: false }); return }
       const data = await response.json()
-      setBasic({ signedIn: true, active: Boolean(data.entitlement?.active), checkoutConfigured: Boolean(data.checkoutConfigured) })
-    }).catch(() => setBasic({ signedIn: false, active: false, checkoutConfigured: false }))
+      setPaid({ signedIn: true, active: Boolean(data.entitlement?.active), queueReady: Boolean(data.queueReady), checkoutConfigured: Boolean(data.checkoutConfigured) })
+    }).catch(() => setPaid({ signedIn: false, active: false, queueReady: false, checkoutConfigured: false }))
     fetch("/api/tracker").then(async response => {
       if (!response.ok) return
       const data = await response.json()
@@ -68,13 +71,13 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
   async function queueSelected() {
     setQueueBusy(true); setQueueMessage("")
     try {
-      const response = await fetch("/api/basic/queue", {
+      const response = await fetch("/api/paid/queue", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ jobIds: selected }),
       })
       const data = await response.json()
       setQueueMessage(response.ok
-        ? `${data.queued} application(s) queued for the Basic agent. ${data.duplicates} duplicate(s) skipped. Track proof in your dashboard.`
+        ? `${data.queued} application(s) queued for the Paid agent. ${data.duplicates} duplicate(s) skipped. Track proof in your dashboard.`
         : data.error || "Could not queue applications")
       if (response.ok) setSelected([])
     } catch { setQueueMessage("Could not reach the queue. Nothing was submitted.") }
@@ -87,10 +90,12 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
   // After a resume/profile save, matched jobs come first; All jobs is one tap away.
   const effectiveView = viewChosen ? view : skills.length ? "matched" : "all"
   const visible = effectiveView === "matched" ? matched.map(item => item.job) : filtered
+  const fresh = newJobIds(visible, now)
   const suggestions = [...new Map(jobs.flatMap(job => job.skills.map(skill =>
     [skill.toLowerCase(), skill] as const))).values()].sort()
   return (
     <>
+      <p className="mt-3 font-semibold text-emerald-300" aria-live="polite">{fresh.size} new today</p>
       <div className="mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
         <label>Search
           <input className="field" type="search" value={filters.query} placeholder="Role, company, skill or source"
@@ -200,7 +205,10 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
                   <span className="font-medium text-white">{job.company}</span>
                   <span>{sourceNames[job.source]} · {job.postedAt ? dateLabel(job.postedAt) : "Date unavailable"}</span>
                 </div>
-                <h2 className="mt-3 text-xl font-semibold tracking-tight">{job.title}</h2>
+                <h2 className="mt-3 text-xl font-semibold tracking-tight">
+                  <Link prefetch={false} className="hover:underline" href={{ pathname: "/jobs/detail", query: { id: job.id } }}>{job.title}</Link>
+                  {fresh.has(job.id) && <NewBadge />}
+                </h2>
                 <p className="mt-1 text-sm text-neutral-400">
                   {job.location}
                   {job.remote && !/\bremote\b/i.test(job.location) && " · Remote"}
@@ -231,10 +239,10 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
                       <input type="checkbox" className="size-4 accent-emerald-400" checked={selected.includes(job.id)}
                         onChange={event => setSelected(current => event.target.checked
                           ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))} />
-                      Select for Basic agent
+                      Select for Paid agent
                     </label>
                   ) : (
-                    <span className="text-xs text-neutral-500">Basic agent: official-form jobs only</span>
+                    <span className="text-xs text-neutral-500">Paid agent: official-form jobs only</span>
                   )}
                   <a className="primary w-full sm:ml-auto sm:w-auto" href={job.applyUrl} target="_blank" rel="noopener noreferrer">
                     Apply on company site <span aria-hidden="true">↗</span>
@@ -247,13 +255,14 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
       </div>
       <div className="sticky bottom-4 z-10 mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-700 bg-neutral-900/95 p-4 shadow-2xl">
         <p className="text-sm" aria-live="polite">
-          <strong>{selected.length} selected</strong> for Basic agent
+          <strong>{selected.length} selected</strong> for Paid agent
           <span className="block text-neutral-400">
-            {basic === null ? "Checking your plan…"
-              : !basic.signedIn ? "Sign in, save your profile, then queue agent applications."
-              : basic.active ? "The agent fills official forms with your saved resume and pauses for unknown questions, CAPTCHA or OTP."
-              : basic.checkoutConfigured ? "Basic is ₹299 for 30 days. Activate it in your dashboard to queue agent applications."
-              : "Basic payment activation is pending Razorpay KYC, so agent queueing is not live yet. Your selection is ready for activation."}
+            {paid === null ? "Checking your plan…"
+              : !paid.queueReady ? "Agent queueing awaits the Oracle host. Payment activation is pending Razorpay KYC."
+              : !paid.signedIn ? "Sign in, save your profile, then queue agent applications."
+              : paid.active ? "The agent fills official forms with your saved resume and pauses for unknown questions, CAPTCHA, OTP or login."
+              : paid.checkoutConfigured ? "Paid is ₹299/month. Activate it in your dashboard to queue agent applications."
+              : "Payment activation is pending Razorpay KYC."}
           </span>
         </p>
         {queueMessage && <p className="w-full text-sm text-emerald-300" role="status">{queueMessage}</p>}
@@ -261,12 +270,12 @@ export function JobBoard({ jobs, available }: { jobs: Listing[], available: bool
           {selected.length > 0 && (
             <button className="secondary px-4 py-2" onClick={() => setSelected([])}>Clear</button>
           )}
-          {!basic?.signedIn && basic !== null
-            ? <a className="primary px-5 py-3" href="/login">Sign in for Basic agent</a>
-            : basic && !basic.active
-              ? <a className="primary px-5 py-3" href="/dashboard">{basic.checkoutConfigured ? "Activate Basic" : "Basic · payment pending KYC"}</a>
+          {!paid?.signedIn && paid !== null
+            ? <a className="primary px-5 py-3" href="/login">Sign in for Paid agent</a>
+            : paid && !paid.active
+              ? <a className="primary px-5 py-3" href="/dashboard">{paid.checkoutConfigured ? "Activate Paid" : "Paid · payment pending KYC"}</a>
               : (
-                <button className="primary px-5 py-3" disabled={queueBusy || !selected.length} onClick={queueSelected}>
+                <button className="primary px-5 py-3" disabled={!paid?.queueReady || queueBusy || !selected.length} onClick={queueSelected}>
                   {queueBusy ? "Queueing…" : `Queue agent apply (${selected.length})`}
                 </button>
               )}

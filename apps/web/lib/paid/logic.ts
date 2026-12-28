@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import type { Job, Listing } from "@jobsmith/core"
 
-export const BASIC_PRICE_PAISE = 29900
-export const BASIC_DAILY_CAP = 10
+export const PAID_PRICE_PAISE = 29900
+export const PAID_DAILY_CAP = 10
 
 export interface EntitlementRow {
   plan: string
@@ -10,8 +10,8 @@ export interface EntitlementRow {
   currentPeriodEnd?: Date | string | null
 }
 
-export function isBasicActive(row: EntitlementRow | null | undefined, now = new Date()) {
-  if (!row || row.plan !== "basic" || row.status !== "active") return false
+export function isPaidActive(row: EntitlementRow | null | undefined, now = new Date()) {
+  if (!row || row.plan !== "paid" || row.status !== "active") return false
   if (!row.currentPeriodEnd) return true
   return new Date(row.currentPeriodEnd).getTime() > now.getTime()
 }
@@ -71,7 +71,14 @@ export function mergeListings(existing: readonly Listing[], incoming: readonly L
     const key = jobKey(job)
     const current = merged.get(key)
     const direct = (item: Listing) => item.source !== "headcount" || item.linkType === "direct-ats"
-    if (!current || (direct(job) && !direct(current))) merged.set(key, job)
+    if (!current) {
+      merged.set(key, job)
+      continue
+    }
+    const preferred = direct(job) && !direct(current) ? job : current
+    // Changing preferred sources must not make a previously seen job look new.
+    const earliest = [current.firstSeenAt, job.firstSeenAt].filter((date): date is string => !!date).sort()[0]
+    merged.set(key, earliest ? { ...preferred, firstSeenAt: earliest } : preferred)
   }
   return [...merged.values()].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
 }
@@ -103,11 +110,11 @@ export function queueDecision(input: {
   usedToday: number
   alreadyQueued: number
 }) {
-  if (!input.entitled) return { allowed: false, reason: "Basic plan is not active", capacity: 0 }
-  const capacity = Math.max(0, BASIC_DAILY_CAP - input.usedToday)
+  if (!input.entitled) return { allowed: false, reason: "Paid plan is not active", capacity: 0 }
+  const capacity = Math.max(0, PAID_DAILY_CAP - input.usedToday)
   if (!input.requested) return { allowed: false, reason: "Select at least one job", capacity }
   if (input.requested - input.alreadyQueued > capacity) {
-    return { allowed: false, reason: `Basic allows ${BASIC_DAILY_CAP} applications per day; ${capacity} remain today`, capacity }
+    return { allowed: false, reason: `Paid allows ${PAID_DAILY_CAP} applications per day; ${capacity} remain today`, capacity }
   }
   return { allowed: true, reason: "Queued", capacity }
 }
@@ -146,4 +153,10 @@ export function secretMatches(provided: string | null, expected: string | undefi
   const a = Buffer.from(provided)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+// Pick the oldest job of the least recently served eligible user.
+export function nextUserJob<T extends { userId: string; last: Date | null }>(rows: T[], busy: string[]) {
+  return rows.filter(row => !busy.includes(row.userId))
+    .sort((a, b) => (a.last?.getTime() ?? 0) - (b.last?.getTime() ?? 0))[0]
 }

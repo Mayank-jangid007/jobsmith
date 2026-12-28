@@ -117,7 +117,7 @@ const officialHosts: Record<string, (slug: string) => string[]> = {
   recruitee: slug => [`${slug.toLowerCase()}.recruitee.com`],
 }
 
-// Mirror of the server rule: the Basic agent only fills official ATS
+// Mirror of the server rule: the Paid agent only fills official ATS
 // forms, never company-site or login-wall links.
 export function agentEligible(job: Pick<Listing, "source" | "slug" | "applyUrl" | "linkType">) {
   if (job.linkType === "login-wall" || job.linkType === "company-site") return false
@@ -135,4 +135,19 @@ export function agentEligible(job: Pick<Listing, "source" | "slug" | "applyUrl" 
   if (!hosts || !hosts.includes(url.hostname)) return false
   return job.source === "recruitee" || url.pathname.toLowerCase().includes(`/${job.slug.toLowerCase()}/`)
     || url.searchParams.get("for")?.toLowerCase() === job.slug.toLowerCase()
+}
+
+const indiaDay = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+})
+
+export function newJobIds(visible: readonly Listing[], now: number) {
+  const today = indiaDay.format(now)
+  const ids = new Set<string>()
+  for (const job of visible) {
+    if (!job.firstSeenAt) continue
+    const seen = Date.parse(job.firstSeenAt)
+    if (seen <= now && indiaDay.format(seen) === today) ids.add(job.id)
+  }
+  return ids
 }

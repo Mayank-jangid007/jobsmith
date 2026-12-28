@@ -14,9 +14,9 @@ interpretation.
   SmartRecruiters and Recruitee. Stage 1 also identifies Headcount Labs
   and remote feeds. Enable each API or feed only after checking its terms
   and approval. Remote feeds supplement Free. Apply only on official forms.
-- Free shows matches for manual application. Paid Basic uses the uploaded
-  resume. Future Advance can tailor a PDF and add cover-letter retrieval
-  through providers. Every match shows matched and missing skills. Report
+- Free (₹0) includes matches, tracker and daily digest. Paid (₹299/month)
+  adds up to 10 approved applications per day on official forms with the
+  uploaded resume, pause-and-ask safeguards and tracked proof. Payment awaits Razorpay KYC. Queueing awaits the Oracle host. Every match shows matched and missing skills. Report
   input and output counts whenever a filter narrows a list.
 
 ## Lifecycle
@@ -28,7 +28,7 @@ interpretation.
 | Build | Implement the worker, website and apply agent in that order, starting with the shared contracts each needs. |
 | Test | Exercise connectors, filter counts, match explanations, plan gates and application states with fixtures. Load test the integrated flow before deployment. |
 | Debug | Reproduce failures with redacted page text or synthetic fixtures, isolate the failing step and add a regression test. |
-| Refactor | Remove duplicated logic behind the contracts and rerun the same tests for Basic and future Advance providers. |
+| Refactor | Remove duplicated logic behind the contracts and rerun the same tests for provider changes. |
 | Deploy | Validate migrations, storage access and quotas in staging. Smoke test with submissions disabled and verify rollback before enabling paid runs. |
 | Automate | Schedule refreshes and eligible applications with rate limits, bounded retries and alerts for stalled runs or exhausted quotas. |
 
@@ -51,7 +51,7 @@ interpretation.
 ## Module contracts
 
 The composition layer selects providers from the plan decision. The engine
-receives the same interfaces for Basic and Advance.
+receives the same interfaces for each provider.
 
 | Contract | Inputs | Outputs | Must never do |
 | --- | --- | --- | --- |

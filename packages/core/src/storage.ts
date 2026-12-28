@@ -80,7 +80,30 @@ function repository(query: Query, close: Storage["close"]): Storage {
 
 export function localStorage(path = ":memory:"): Storage {
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true })
-  db.exec(readFileSync(new URL("../migrations/001_initial.sql", import.meta.url), "utf8"))
+  const schema = readFileSync(new URL("../migrations/001_initial.sql", import.meta.url), "utf8")
+  db.exec(schema)
+  const definition = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'users'").get()
+  // SQLite cannot alter a CHECK constraint. Rebuild only the old three-value schema.
+  if (/plan IN \('free', '[a-z]+', '[a-z]+'\)/.test(String(definition?.sql))) {
+    try {
+      db.exec(`PRAGMA foreign_keys = OFF;
+        BEGIN IMMEDIATE;
+        CREATE TABLE replacement_users (
+          id TEXT PRIMARY KEY NOT NULL, auth_subject TEXT NOT NULL UNIQUE,
+          plan TEXT NOT NULL CHECK (plan IN ('free', 'paid')), active BOOLEAN NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO replacement_users SELECT id, auth_subject,
+          CASE WHEN plan = 'free' THEN 'free' ELSE 'paid' END, active, created_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE replacement_users RENAME TO users;
+        COMMIT;
+        PRAGMA foreign_keys = ON;`)
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  }
   return repository(async (sql, args) => db.prepare(sql.replace(/\$\d+/g, "?")).all(...args),
     async () => db.close())
 }

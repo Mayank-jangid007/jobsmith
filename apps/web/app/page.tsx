@@ -1,24 +1,22 @@
 import Link from "next/link"
 import { JobCredits } from "./credits"
-import { currentJobs } from "../lib/basic/server"
+import { currentJobs } from "../lib/paid/server"
 import { dateLabel, sourceNames } from "./jobs/data"
 
 const plans = [
   { name: "Free", price: "₹0", note: "forever", cta: "Browse jobs", href: "/jobs",
-    features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker"] },
-  { name: "Basic", price: "₹299", note: "for 30 days · payment activation pending KYC", cta: "View Basic in dashboard", href: "/dashboard",
-    features: ["Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Stops and asks on unknown questions", "Proof for every application"] },
-  { name: "Advance", price: "—", note: "Coming Soon", cta: "Coming Soon", href: "/dashboard",
-    features: ["Resume tailored to each job", "Broader job sources", "Priority applications"] },
+    features: ["Matched fresher & junior jobs", "Matched and missing skills", "Official apply links", "Save, skip and applied tracker", "Daily email digest"] },
+  { name: "Paid", price: "₹299", note: "/month · payment pending Razorpay KYC", cta: "View Paid in dashboard", href: "/dashboard",
+    features: ["Everything in Free", "Queueing awaits the Oracle host", "Up to 10 approved applications a day", "Auto-apply with your saved resume", "Official ATS forms only", "Pauses for unknown questions, CAPTCHA, OTP or login", "Proof for every application"] },
 ]
 
 const faqs = [
   ["Do I need to log in to browse jobs?", "No. Search, filters, job details and official apply links are open. Login is needed only to save your profile to an account or use paid auto-apply."],
   ["Where do the jobs come from?", "Official company boards on Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee, with Headcount Labs as an additional approved source through the daily refresh."],
-  ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Basic applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
+  ["Will Jobsmith ask for my Naukri or LinkedIn password?", "Never. Paid applies only on official company forms. If a form needs login, OTP, CAPTCHA or an answer we do not have, it stops and asks you."],
   ["How is my match score calculated?", "It is the share of skills detected in the job posting that also appear in your corrected profile. Every score shows matched and missing skills; it is not a hiring probability."],
-  ["What happens to my resume?", "The uploaded file is read to extract text. When you save your profile to an account, the file is stored privately so Basic can upload it to approved forms. See the privacy policy for details."],
-  ["How does Basic work?", "Basic is ₹299 for 30 days. Payment activation is pending Razorpay KYC, so checkout is not live yet; the queue, agent and proof flow are built and tested. Once payment is activated, approve a batch of official-form jobs, and Jobsmith queues them for the apply agent. It pauses for unknown questions, CAPTCHA, OTP or login walls and records proof or the stop reason."],
+  ["What happens to my resume?", "The uploaded file is read to extract text. When you save your profile to an account, the file is stored privately so Paid can upload it to approved forms. See the privacy policy for details."],
+  ["How does Paid work?", "Paid costs ₹299/month. Payment activation awaits Razorpay KYC and queueing awaits the Oracle host. Once live, approve up to 10 applications per day. The agent uses your uploaded resume on official company forms, pauses for missing answers, CAPTCHA, OTP or login, and records proof in your tracker."],
 ]
 
 export default async function Home() {
@@ -95,7 +93,7 @@ export default async function Home() {
           {[
             ["01", "Upload or type skills", "PDF, DOCX, TXT or manual skills. You see and correct every parsed field."],
             ["02", "See explained matches", "Each current job is re-scored with matched skills, missing skills and its official link."],
-            ["03", "Apply with control", "Apply yourself free. Basic fills official forms and stop whenever it needs your answer."],
+            ["03", "Apply with control", "Apply yourself free. The Paid agent will ask before applying and pause when it needs your help."],
           ].map(([number, title, detail]) => (
             <article key={number} className="feature-card">
               <span className="font-mono text-sm text-emerald-300">{number}</span>
@@ -127,9 +125,9 @@ export default async function Home() {
         <div className="wrap">
           <p className="label">Plans</p>
           <h2 className="mt-3 text-4xl font-semibold tracking-tight">Start free. Upgrade when applying becomes the bottleneck.</h2>
-          <div className="mt-10 grid gap-4 lg:grid-cols-3">
+          <div className="mt-10 grid gap-4 lg:grid-cols-2">
             {plans.map(plan => (
-              <article key={plan.name} className={`feature-card ${plan.name === "Basic" ? "border-emerald-400/60 bg-emerald-400/[0.04]" : ""}`}>
+              <article key={plan.name} className={`feature-card ${plan.name === "Paid" ? "border-emerald-400/60 bg-emerald-400/[0.04]" : ""}`}>
                 <div className="flex items-center justify-between">
                   <h3 className="text-xl font-semibold">{plan.name}</h3>
 
@@ -138,7 +136,7 @@ export default async function Home() {
                 <ul className="mt-6 grid gap-3 text-sm leading-6 text-neutral-300">
                   {plan.features.map(feature => <li key={feature}>✓&nbsp; {feature}</li>)}
                 </ul>
-                <Link href={plan.href} className={`${plan.name === "Basic" ? "primary" : "secondary"} mt-8 w-full py-3`}>{plan.cta}</Link>
+                <Link href={plan.href} className={`${plan.name === "Paid" ? "primary" : "secondary"} mt-8 w-full py-3`}>{plan.cta}</Link>
               </article>
             ))}
           </div>

@@ -10,6 +10,7 @@ interface Run {
 }
 interface State {
   entitlement: { plan: string; active: boolean; currentPeriodEnd?: string | null }
+  queueReady: boolean
   checkoutConfigured: boolean
   runs: Run[]
   jobs: Listing[]
@@ -17,7 +18,7 @@ interface State {
 
 declare global { interface Window { Razorpay?: new (options: Record<string, unknown>) => { open: () => void } } }
 
-export function BasicPanel() {
+export function PaidPanel() {
   const [state, setState] = useState<State | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -25,10 +26,10 @@ export function BasicPanel() {
   const [busy, setBusy] = useState(false)
 
   async function load() {
-    const response = await fetch("/api/basic/queue")
+    const response = await fetch("/api/paid/queue")
     const data = await response.json()
     if (response.ok) setState(data)
-    else setMessage(data.error || "Could not load Basic")
+    else setMessage(data.error || "Could not load Paid")
   }
   useEffect(() => { void load() }, [])
 
@@ -48,14 +49,14 @@ export function BasicPanel() {
       }
       new window.Razorpay!({
         key: order.keyId, amount: order.amount, currency: order.currency, order_id: order.orderId,
-        name: "Jobsmith Basic", description: "30 days of Basic auto-apply",
+        name: "Jobsmith Paid", description: "30 days of Paid auto-apply",
         prefill: { name: order.name, email: order.email },
         handler: async (payment: Record<string, string>) => {
           const verify = await fetch("/api/billing/verify", {
             method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payment),
           })
           const result = await verify.json()
-          setMessage(verify.ok ? "Basic is active for 30 days." : result.error || "Payment verification failed")
+          setMessage(verify.ok ? "Paid is active for 30 days." : result.error || "Payment verification failed")
           await load(); setBusy(false)
         },
         modal: { ondismiss: () => setBusy(false) },
@@ -67,7 +68,7 @@ export function BasicPanel() {
 
   async function queue() {
     setBusy(true)
-    const response = await fetch("/api/basic/queue", {
+    const response = await fetch("/api/paid/queue", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobIds: selected }),
     })
     const data = await response.json()
@@ -77,7 +78,7 @@ export function BasicPanel() {
   }
 
   async function answer(run: Run) {
-    const response = await fetch("/api/basic/queue", {
+    const response = await fetch("/api/paid/queue", {
       method: "PATCH", headers: { "content-type": "application/json" },
       body: JSON.stringify({ runId: run.id, answer: answers[run.id] }),
     })
@@ -86,31 +87,33 @@ export function BasicPanel() {
     await load()
   }
 
-  if (!state) return <section className="panel mt-10 p-6">Loading Basic…{message && <p className="mt-2 text-sm text-red-300">{message}</p>}</section>
+  if (!state) return <section className="panel mt-10 p-6">Loading Paid…{message && <p className="mt-2 text-sm text-red-300">{message}</p>}</section>
   const active = state.entitlement.active
   return (
     <section className="mt-10 grid gap-6">
       <div className="panel p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="label">Basic auto-apply</p>
-            <h2 className="mt-2 text-2xl font-semibold">{active ? "Basic is active" : "Free plan"}</h2>
+            <p className="label">Paid auto-apply</p>
+            <h2 className="mt-2 text-2xl font-semibold">{active ? "Paid is active" : "Free plan"}</h2>
             <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
               {active
                 ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
-                : "Basic is ₹299 for 30 days. Payment activation is pending Razorpay KYC, so checkout is not live yet. Queue, agent and proof are ready for activation."}
+                : "Paid is ₹299/month with matches, your uploaded resume, up to 10 approved applications a day, pauses for missing answers or verification, and proof in your tracker."}
             </p>
+            {!state.checkoutConfigured && <p>Payment activation is pending Razorpay KYC.</p>}
+            {!state.queueReady && <p>Agent queueing awaits the Oracle host.</p>}
           </div>
-          {!active && (
+          {!active && state.checkoutConfigured && (
             <button className="primary px-5 py-3" disabled={busy || !state.checkoutConfigured} onClick={upgrade}>
-              {state.checkoutConfigured ? "Upgrade to Basic · ₹299" : "Payment pending KYC"}
+              {state.checkoutConfigured ? "Upgrade to Paid · ₹299" : "Payment pending KYC"}
             </button>
           )}
         </div>
         {message && <p className="mt-4 text-sm text-emerald-300" role="status">{message}</p>}
       </div>
 
-      {active && (
+      {active && state.queueReady && (
         <div className="panel p-6">
           <h2 className="text-xl font-semibold">Approve applications</h2>
           <p className="mt-2 text-sm leading-6 text-neutral-400">Only official ATS forms are listed. Select a batch; nothing is submitted without this approval.</p>
@@ -141,7 +144,7 @@ export function BasicPanel() {
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location}</p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {run.status === "paused" && run.pendingQuestion && (
+              {state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <input className="field mt-0 flex-1" placeholder="Your answer" value={answers[run.id] ?? ""}
                     onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />
@@ -150,7 +153,7 @@ export function BasicPanel() {
               )}
             </article>
           ))}
-          {!state.runs.length && <p className="text-neutral-400">No Basic applications yet.</p>}
+          {!state.runs.length && <p className="text-neutral-400">No Paid applications yet.</p>}
         </div>
       </div>
     </section>

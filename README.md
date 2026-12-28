@@ -34,11 +34,10 @@ official posting link takes you to an application.
 
 | Plan | How it works |
 | --- | --- |
-| Free | Review explained matches and apply yourself on the company board. |
-| Basic (₹299/30 days, payment pending KYC) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
-| Advance | Coming Soon — per-job tailored resume, broader sources, priority. Not built yet. |
+| Free | ₹0 with explained matches, tracker, daily digest and manual applications. |
+| Paid (₹299/month, payment pending KYC) | The agent uses your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
 
-Basic costs ₹299 for 30 days. Razorpay checkout code and signature tests are ready; payment activation is pending KYC and keys, so no live checkout or paid entitlement is offered yet. Signed-in Basic users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
+Paid costs ₹299/month for 30 days of access. Queueing awaits the Oracle host. Razorpay checkout code and signature tests are ready; payment activation is pending KYC and keys, so no live checkout or paid entitlement is offered yet. Signed-in Paid users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
 
 ## Run locally
 
@@ -74,11 +73,10 @@ system dependencies before running the tests and building the web app.
 | `apps/agent` | Playwright form filling in isolated browser contexts, with duplicate protection and SQLite tracking |
 | `packages/core` | Shared job and profile types, skill matching and plan checks |
 | `packages/sources` | Six public ATS connectors and optional Headcount Labs |
-| `packages/resume` | ResumeProvider supplies the uploaded resume for Basic |
+| `packages/resume` | ResumeProvider supplies the uploaded resume for Paid |
 | `packages/answers` | AnswerProvider resolves profile fields and saved answers |
 
-The provider interfaces let Advance add tailoring without changing the
-apply engine. The `bridge/` scripts run development tasks on the laptop.
+The providers keep file selection and answers outside the apply engine. The `bridge/` scripts run development tasks on the laptop.
 
 ## Job-source research
 
@@ -108,9 +106,49 @@ The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in 
   Playwright worker are built; the worker must run on a machine with
   Chromium (`JOBSMITH_URL` + `AGENT_WORKER_SECRET`). There is no
   always-on hosted worker yet, and no real application has been submitted
-  through Basic so far.
-- **Advance is Coming Soon** and not built.
+  through Paid so far.
+- Per-job resume tailoring, a LinkedIn browser extension and priority apply are coming later inside the same Paid plan.
 - Foreign listings carry a work-authorization/sponsorship warning; remote
   listings say to check country eligibility. Jobsmith does not verify
   sponsorship for you.
 
+
+## Oracle Ubuntu 24.04 ARM64 agent
+
+Use one dedicated unprivileged SSH login with sudo, cgroup v2 and at least
+8 GiB RAM. Run a single supervisor. Deploy the matching web routes and
+database migrations first. The installer enables lingering for boot,
+installs Node 24 and Playwright Chromium, and preserves existing settings.
+
+```sh
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/Mayank-jangid007/jobsmith.git ~/jobsmith
+bash ~/jobsmith/apps/agent/deploy/install.sh
+nano ~/.config/jobsmith.env
+# JOBSMITH_URL is the HTTPS web origin. Set AGENT_WORKER_SECRET to match Vercel.
+systemctl --user enable --now jobsmith.service
+systemctl --user status jobsmith.service
+journalctl --user -u jobsmith.service -n 30 -f
+systemctl --user stop jobsmith.service
+# Update from main, reinstall locked dependencies, then start
+bash ~/jobsmith/apps/agent/deploy/install.sh
+systemctl --user start jobsmith.service
+```
+
+Check that lastPoll advances on empty or claimed events. Heartbeats every
+15 seconds include lastClaim, lastOutcome and active count since startup.
+Repeated poll-error or completion-error events require investigation.
+Six transient user services can each use 1 GiB for 120 seconds, one
+user and one tab each. Stop drains claims. Interrupted runs and claims
+lost for five minutes require manual review before retrying. Verify on
+the host with an empty queue before enabling paid traffic.
+
+### Paid rollout
+
+Apply the web migrations through `0004_paid_entitlements.sql` before
+deploying the renamed routes. The migration keeps subscription expiry and
+activation unchanged. For the separate core Postgres adapter apply
+`packages/core/migrations/002_paid.sql` after its initial schema. Local SQLite
+upgrades on open. After verifying Oracle polling, set `AGENT_QUEUE_ENABLED`
+to `true` on the web host. Only after KYC and all Razorpay keys are ready
+set `RAZORPAY_KYC_APPROVED` to `true`. Both switches default to off.

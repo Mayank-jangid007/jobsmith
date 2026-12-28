@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
-import { verifyRazorpayCheckout } from "../../../../lib/basic/logic"
-import { activateBasic, billingOrders, currentUser } from "../../../../lib/basic/server"
+import { verifyRazorpayCheckout } from "../../../../lib/paid/logic"
+import { activatePaid, billingOrders, currentUser } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
@@ -14,6 +14,6 @@ export async function POST(request: Request) {
   const [order] = await db.select().from(billingOrders).where(eq(billingOrders.providerOrderId, orderId)).limit(1)
   if (!order || order.userId !== user.id) return NextResponse.json({ error: "Order does not belong to this account" }, { status: 403 })
   await db.update(billingOrders).set({ providerPaymentId: paymentId, status: "paid", updatedAt: new Date() }).where(eq(billingOrders.id, order.id))
-  const currentPeriodEnd = await activateBasic(user.id, paymentId)
-  return NextResponse.json({ ok: true, plan: "basic", currentPeriodEnd })
+  const currentPeriodEnd = await activatePaid(user.id, paymentId)
+  return NextResponse.json({ ok: true, plan: "paid", currentPeriodEnd })
 }

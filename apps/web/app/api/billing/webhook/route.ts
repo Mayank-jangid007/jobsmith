@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
-import { verifyRazorpayWebhook } from "../../../../lib/basic/logic"
-import { activateBasic, billingOrders } from "../../../../lib/basic/server"
+import { verifyRazorpayWebhook } from "../../../../lib/paid/logic"
+import { activatePaid, billingOrders } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const [order] = await db.select().from(billingOrders).where(eq(billingOrders.providerOrderId, payment.order_id)).limit(1)
     if (order) {
       await db.update(billingOrders).set({ providerPaymentId: payment.id, status: "paid", updatedAt: new Date() }).where(eq(billingOrders.id, order.id))
-      await activateBasic(order.userId, payment.id)
+      await activatePaid(order.userId, payment.id)
     }
   }
   return NextResponse.json({ ok: true })

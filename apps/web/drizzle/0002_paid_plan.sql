@@ -5,7 +5,7 @@ ALTER TABLE "profile" ADD COLUMN IF NOT EXISTS "resumeMediaType" text;
 CREATE TABLE IF NOT EXISTS "subscription" (
   "id" text PRIMARY KEY NOT NULL,
   "userId" text NOT NULL UNIQUE REFERENCES "user"("id") ON DELETE cascade,
-  "plan" text NOT NULL DEFAULT 'basic',
+  "plan" text NOT NULL DEFAULT 'paid',
   "status" text NOT NULL DEFAULT 'inactive',
   "provider" text NOT NULL DEFAULT 'razorpay',
   "providerCustomerId" text,

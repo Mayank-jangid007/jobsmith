@@ -24,6 +24,7 @@ export interface Job extends Omit<CompanySlug, "source"> {
 }
 
 export interface Listing extends Omit<Job, "description" | "countries"> {
+  firstSeenAt?: string
   remote: boolean
   id: string
 }
@@ -96,7 +97,7 @@ export function match(profile: Profile, job: Pick<Job, "skills">): MatchResult {
 }
 
 type Action = "match" | "autoApply" | "tailorResume"
-type Entitlement = { plan: "free" | "basic" | "advance"; active: boolean }
+type Entitlement = { plan: "free" | "paid"; active: boolean }
 
 // Supply only entitlements resolved by the server for the authenticated user.
 export type PlanGate = (entitlement: Entitlement | null, action: Action) => {
@@ -107,8 +108,7 @@ export type PlanGate = (entitlement: Entitlement | null, action: Action) => {
 
 const capabilitiesByPlan: Record<Entitlement["plan"], readonly Action[]> = {
   free: ["match"],
-  basic: ["match", "autoApply"],
-  advance: ["match", "autoApply", "tailorResume"],
+  paid: ["match", "autoApply"],
 }
 
 export const planGate: PlanGate = (entitlement, action) => {

@@ -6,7 +6,7 @@ import { getDb } from "../db"
 import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
-import { isBasicActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision, summarizeListings } from "./logic"
+import { isPaidActive, isOfficialBoardJob, jobKey, listingFromJob, mergeListings, queueDecision, summarizeListings } from "./logic"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
 
@@ -26,9 +26,9 @@ export async function entitlementFor(userId: string) {
   if (!db) return { plan: "free" as const, active: false, status: "inactive", currentPeriodEnd: null as Date | null, migrationPending: false }
   try {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId)).limit(1)
-    const active = isBasicActive(row)
+    const active = isPaidActive(row)
     return {
-      plan: active ? "basic" as const : "free" as const,
+      plan: active ? "paid" as const : "free" as const,
       active,
       status: row?.status ?? "inactive",
       currentPeriodEnd: row?.currentPeriodEnd ?? null,
@@ -39,16 +39,16 @@ export async function entitlementFor(userId: string) {
   }
 }
 
-export async function activateBasic(userId: string, providerPaymentId: string) {
+export async function activatePaid(userId: string, providerPaymentId: string) {
   const db = getDb()
   if (!db) throw new Error("Database is not configured")
   const end = new Date(Date.now() + 30 * 86_400_000)
   await db.insert(subscriptions).values({
-    userId, plan: "basic", status: "active", provider: "razorpay",
+    userId, plan: "paid", status: "active", provider: "razorpay",
     providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date(),
   }).onConflictDoUpdate({
     target: subscriptions.userId,
-    set: { plan: "basic", status: "active", providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date() },
+    set: { plan: "paid", status: "active", providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date() },
   })
   return end
 }
@@ -57,13 +57,14 @@ function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
   return {
     id: row.id, source: row.source as Listing["source"], externalId: row.externalId, slug: row.slug,
     company: row.company, title: row.title, location: row.location, remote: row.remote,
+    firstSeenAt: row.firstSeenAt?.toISOString(),
     postedAt: row.postedAt ?? undefined, applyUrl: row.applyUrl,
     linkType: row.linkType as Listing["linkType"], skills: row.skills,
   }
 }
 
 export async function currentJobs() {
-  const fallback = snapshot?.jobs ?? []
+  const fallback: Listing[] = (snapshot?.jobs ?? []).map(({ firstSeenAt: _ignored, ...job }) => job)
   const fromSnapshot = { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null, summary: summarizeListings(fallback) }
   const db = getDb()
   if (!db) return fromSnapshot
@@ -72,7 +73,7 @@ export async function currentJobs() {
       .orderBy(desc(jobsTable.postedAt)).limit(500)
     const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
     if (!rows.length) return fromSnapshot
-    const merged = mergeListings(fallback, rows.map(rowToListing))
+    const merged = mergeListings(rows.map(rowToListing), fallback)
     return {
       jobs: merged,
       origin: "database" as const,
@@ -97,7 +98,7 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
     .filter((job): job is Listing => Boolean(job))
   if (selected.length !== new Set(jobIds).size) throw new Error("One or more selected jobs are no longer available")
   const ineligible = selected.filter(job => !isOfficialBoardJob(job))
-  if (ineligible.length) throw new Error("Basic applies only on official ATS forms; remove company-site or login-wall jobs")
+  if (ineligible.length) throw new Error("Paid applies only on official ATS forms; remove company-site or login-wall jobs")
   const keys = selected.map(jobKey)
   const existing = keys.length
     ? await db.select().from(applicationRuns)
@@ -134,6 +135,7 @@ export async function storeJobs(listings: Listing[]) {
   const now = new Date()
   for (let start = 0; start < unique.length; start += 50) {
     const chunk = unique.slice(start, start + 50)
+    // firstSeenAt uses the database insert default and never changes on conflict.
     await db.insert(jobsTable).values(chunk.map(job => ({
       id: job.id, source: job.source, externalId: job.externalId, slug: job.slug, company: job.company,
       title: job.title, location: job.location, remote: job.remote, postedAt: job.postedAt ?? null,

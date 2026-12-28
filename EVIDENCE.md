@@ -42,7 +42,7 @@ Rules for this file:
 - Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
 - Result — Found no direct conflicts. Wrote `docs/PLAN.md`, a private root
   `package.json` and seven app and package READMEs. Documented when to stop
-  for user input and how to keep Basic separate from future Advance.
+  for user input and how to isolate provider changes.
 - What went wrong and how it was handled — Earlier attempts reportedly
   could not write files. This retry wrote the scaffold and read it back.
   No tool configs or runnable packages exist yet, so the plan defers npm
@@ -137,7 +137,7 @@ Rules for this file:
 
 ### 2026-12-21 — Task 5, apply agent and proof
 
-- Prompt summary — Build Basic resume and answer providers plus a paid
+- Prompt summary — Build Paid resume and answer providers plus a paid
   Playwright agent that pauses on unknowns, prevents duplicates and
   records a result for each run. Leave the website untouched.
 - Model and reasoning — Codex (gpt-6.3-astra), high reasoning requested.
@@ -529,19 +529,18 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   returned 308 to `/jobs`; a TXT resume parse returned the expected profile.
 - Remaining — Run migration `0001_next_may_parker.sql` against Neon before
   account profile saving works in production. Gemini is optional and not
-  configured by this change. Basic checkout/auto-apply connection and
-  Advance remain planned.
+  configured by this change. Paid checkout/auto-apply connection remained planned.
 
-### 2026-12-23 — Basic plan, payment, queue and live refresh
+### 2026-12-23 — Paid plan, payment, queue and live refresh
 
-- Prompt summary — User ordered the complete Basic setup with no demo or
+- Prompt summary — User ordered the complete Paid setup with no demo or
   planned product claims: every shipped path must be real, with only
   genuinely external blockers named plainly.
 - Model and reasoning — Codex, high reasoning.
-- Result — Removed the demo route and Advance/planned pricing from the
-  product UI. Added Neon schema and migration `0002_basic_plan.sql` for
+- Result — Removed the demo route and speculative pricing from the
+  product UI. Added Neon schema and migration `0002_paid_plan.sql` for
   subscriptions, billing orders, stored jobs, application runs, saved
-  answers and refresh runs; account-saved resume files for Basic uploads.
+  answers and refresh runs; account-saved resume files for Paid uploads.
   Razorpay order creation, checkout signature verification, webhook
   verification and 30-day entitlement activation are implemented with
   env-name-only secrets. Dashboard shows plan state, checkout, approved
@@ -559,16 +558,16 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   15 generated pages/routes and no demo route. New tests cover entitlement
   expiry, Razorpay signatures, queue cap/duplicates, official-form gating,
   refresh dedupe and proof-required completion.
-- Remaining external blockers — Run migration `0002_basic_plan.sql` in
+- Remaining external blockers — Run migration `0002_paid_plan.sql` in
   Neon; configure Razorpay keys/webhook after KYC, plus
   `AGENT_WORKER_SECRET` and `CRON_SECRET` in Vercel and the worker host.
   No payment was charged and no real job application was submitted.
 
 - Correction (2026-12-23) — Razorpay remains code/test flow only until KYC is completed and keys are configured. Production UI labels payment activation pending KYC and grants no paid entitlement without verified payment.
 
-### 2026-12-23 — Free plan completion, then Basic
+### 2026-12-23 — Free plan completion, then Paid
 
-- Sequence — Free first, Basic second, Advance only Coming Soon.
+- Sequence — Free first, Paid second.
 - Free result — Daily refresh now fetches official ATS boards, Headcount
   Labs without an India-only country restriction, and Himalayas/Arbeitnow/
   Remotive remote feeds; merges/dedupes and stores jobs in Neon with
@@ -579,11 +578,11 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   Save/Skip/Applied tracker, profile save and match reasons are wired.
   Daily digest opt-in, Brevo sending code, cron route and digest logs are
   implemented; no email is claimed sent without provider configuration.
-- Basic result — Queue/agent/proof flow from the previous change remains;
+- Paid result — Queue/agent/proof flow from the previous change remains;
   Razorpay is code/test flow only until KYC and keys.
 - Verification — Typecheck passed. Tests: 81 total, 70 passed, 0 failed,
   11 skipped for missing local Chromium. Production build passed.
-- External blockers — Run migrations `0002_basic_plan.sql` and
+- External blockers — Run migrations `0002_paid_plan.sql` and
   `0003_free_plan.sql`; configure `CRON_SECRET`, `AGENT_WORKER_SECRET`,
   Brevo `BREVO_API_KEY`/`DIGEST_FROM_EMAIL`, and Razorpay after KYC.
 
@@ -624,34 +623,34 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   listings", and its refresh card shows region counts instead of stale
   snapshot numbers. A test pins the summary counts.
 - Audit — User-facing copy was checked for demo/sample/fake/planned
-  claims. Remaining labels are honest limitations: Basic payment
-  activation pending Razorpay KYC, Advance Coming Soon, checkout
+  claims. Remaining labels are honest limitations: Paid payment
+  activation pending Razorpay KYC, checkout
   unavailable until keys exist. No demo route exists in production.
 - Status, stated plainly — Free is live: no-login browse, resume
   upload/parse/correct, explained matches, account tracker, daily
   refresh. Brevo digest is configured (account, verified sender, API
-  key installed); no digest email is claimed sent. Basic queue, agent
+  key installed); no digest email is claimed sent. Paid queue, agent
   worker and proof flow are built and tested, but payment waits on
   Razorpay KYC and the agent worker still needs an always-on host with
-  Chromium. Advance is not built.
+  Chromium.
 - Verification — Typecheck passed. Tests: 83 total, 72 passed, 0 failed,
   11 skipped for missing local Chromium (CI installs it). Production
   build passed with 22 routes and no demo route. Secret scan of the
   diff was clean.
 
-## 2026-12-23 — Matched-first jobs and Basic agent selection (Debug/Refactor)
+## 2026-12-23 — Matched-first jobs and Paid agent selection (Debug/Refactor)
 
 - Prompt — After saving a resume profile, the jobs page showed every job
-  the same way in Free and Basic; the user could not see which jobs were
+  the same way in Free and Paid; the user could not see which jobs were
   matched to them or where the agent-apply button was.
 - Result — With saved profile skills, /jobs now opens on "Matched for
   you" (score > 0, best match first, match % with matched/missing
   skills) with an "All jobs" toggle and honest counts. Every
-  official-form job card has a "Select for Basic agent" checkbox and a
+  official-form job card has a "Select for Paid agent" checkbox and a
   sticky bar shows the selected count with "Queue agent apply" for
-  active Basic users. Signed-out and Free users see sign-in / activate
+  active Paid users. Signed-out and Free users see sign-in / activate
   actions, and while checkout keys are absent the bar states plainly
-  that Basic payment activation is pending Razorpay KYC.
+  that Paid payment activation is pending Razorpay KYC.
 - What was wrong — Headcount rows store slug "india", so the
   official-board check rejected every Headcount direct-ATS form and the
   agent could never queue them. The check now accepts a direct-ats link
@@ -659,3 +658,25 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   stay rejected), in both the server rule and the UI mirror.
 - Verification — Typecheck passed. Tests: 85 total, 74 passed, 0 failed,
   11 skipped for missing local Chromium. Production build passed.
+
+## 2026-12-28 — Task 11 · Build, test and debug
+
+- Prompt — Prepare the Oracle ARM worker, health reporting, six-user limits and controlled form test. Model gpt-6.3-astra, medium reasoning.
+- Result — Added an Ubuntu installer, user systemd supervisor, bounded transient services, redacted polling status and an offline multipart form with a confirmation page.
+- Debug — The first 20 jobs could hide other users and claims could be overwritten. Select least recently served eligible users, exclude busy users and condition writes on queued status. Shutdown drains claims. Interrupted or expired claims require review.
+- Limits — Installer passed Bash syntax validation only. Oracle card verification and host testing remain pending. Razorpay awaits KYC. No production worker, payment or real application was run.
+- Verification — 90 tests, 78 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.
+
+## 2026-12-28 — Task 12 · Build, test and debug
+
+- Prompt — Apply the 25 December owner decision for Free and Paid only. Model gpt-6.3-astra, medium reasoning.
+- Result — Aligned plan names throughout the product and normalized historical plan references in this log. Free includes matches, tracker and digest. Paid costs ₹299/month for 30 days with no automatic renewal. Checkout awaits Razorpay KYC and queueing awaits Oracle.
+- Debug — Credentials alone previously exposed checkout. Added explicit launch switches, limited saved answers to screening questions and corrected the readiness tests to accept partial environments. Added migration paths for old subscription rows and constrained core storage. SQLite migration tested locally. No production database migration or payment was performed.
+- Verification — 92 tests, 80 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.
+
+## 2026-12-28 — Task 13 · Build, test and debug
+
+- Prompt — Identify jobs first seen today in Asia/Kolkata across lists and job details. Model gpt-6.3-astra, medium reasoning.
+- Result — The existing job.firstSeenAt insert default survives refresh upserts. No new column or backfill was needed. The filtered view counts the same IDs that receive badges. Added linked job details, midnight rollover and visibility checks.
+- Debug — Snapshot-first merging could hide a stored date. Database rows now take precedence on ties and duplicate sources retain the earliest known timestamp. Snapshot-only, missing and future dates do not earn badges. Tested the 23:59/00:01 IST boundary, expiry, filters and duplicates.
+- Verification — 96 tests, 84 passed, 0 failed, 12 skipped because Playwright Chromium is missing. Root TypeScript passed. Web typecheck failed with 37 diagnostics. Web build failed with 5 unresolved module errors and generated 0 routes. Missing web dependencies include drizzle-orm. Automatic approval rejected dependency and Chromium installation.

@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import test from "node:test"
 import {
-  isBasicActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
+  isPaidActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
   validateWorkerOutcome, verifyRazorpayCheckout, verifyRazorpayWebhook,
-} from "../lib/basic/logic.ts"
+} from "../lib/paid/logic.ts"
 import type { Listing } from "@jobsmith/core"
 
 const job = (change: Partial<Listing> = {}): Listing => ({
@@ -13,10 +13,10 @@ const job = (change: Partial<Listing> = {}): Listing => ({
   applyUrl: "https://jobs.lever.co/acme/1/apply", ...change,
 })
 
-test("Basic entitlement requires active unexpired Basic", () => {
-  assert.equal(isBasicActive({ plan: "basic", status: "active", currentPeriodEnd: new Date(Date.now() + 1000) }), true)
-  assert.equal(isBasicActive({ plan: "basic", status: "active", currentPeriodEnd: new Date(Date.now() - 1000) }), false)
-  assert.equal(isBasicActive({ plan: "free", status: "active" }), false)
+test("Paid entitlement requires active unexpired Paid", () => {
+  assert.equal(isPaidActive({ plan: "paid", status: "active", currentPeriodEnd: new Date(Date.now() + 1000) }), true)
+  assert.equal(isPaidActive({ plan: "paid", status: "active", currentPeriodEnd: new Date(Date.now() - 1000) }), false)
+  assert.equal(isPaidActive({ plan: "free", status: "active" }), false)
 })
 
 test("Razorpay checkout and webhook signatures verify", () => {
@@ -35,7 +35,7 @@ test("queue enforces entitlement, daily cap and duplicates", () => {
   assert.equal(queueDecision({ entitled: true, requested: 3, usedToday: 8, alreadyQueued: 1 }).allowed, true)
 })
 
-test("only official ATS forms can enter Basic queue", () => {
+test("only official ATS forms can enter Paid queue", () => {
   assert.equal(isOfficialBoardJob(job()), true)
   assert.equal(isOfficialBoardJob(job({ applyUrl: "https://acme.example/apply" })), false)
   // Headcount rows store slug "india"; a direct-ats link on an official
@@ -68,4 +68,24 @@ test("worker completion requires proof or a real stop", () => {
   assert.deepEqual(validateWorkerOutcome({ state: "submitted", confirmation: "Application received" }),
     { state: "submitted", confirmation: "Application received" })
   assert.equal(validateWorkerOutcome({ state: "paused", pending: { kind: "captcha", text: "Verify you are human" } })?.state, "paused")
+})
+
+test("a long backlog cannot hide another user or monopolize successive claims", async () => {
+  const { nextUserJob } = await import("../lib/paid/logic.ts")
+  const backlog = Array.from({ length: 30 }, () => ({ userId: "a", last: new Date(10) }))
+  const rows = [...backlog, { userId: "b", last: new Date(5) }]
+  assert.equal(nextUserJob(rows, [])?.userId, "b")
+  assert.equal(nextUserJob(rows, ["b"])?.userId, "a")
+  assert.equal(nextUserJob(rows, ["b", "a"]), undefined)
+})
+
+test("payment keys alone cannot open checkout or queueing", async () => {
+  const { checkoutReady, queueReady } = await import("../lib/paid/readiness.ts")
+  const env = { RAZORPAY_KEY_ID: "id", RAZORPAY_KEY_SECRET: "key", RAZORPAY_WEBHOOK_SECRET: "hook" }
+  assert.equal(checkoutReady(env), false)
+  assert.equal(queueReady(env), false)
+  const ready = { ...env, AGENT_QUEUE_ENABLED: "true", AGENT_WORKER_SECRET: "worker" }
+  assert.equal(queueReady(ready), true)
+  assert.equal(checkoutReady(ready), false)
+  assert.equal(checkoutReady({ ...ready, RAZORPAY_KYC_APPROVED: "true" }), true)
 })

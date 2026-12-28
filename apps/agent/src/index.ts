@@ -86,6 +86,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   return { state: "ready", form: initial.form, values } as const
 }
 
+export function restrictTabs(context: Pick<BrowserContext, "on">, page: Page) {
+  context.on("page", extra => { if (extra !== page) void extra.close().catch(() => {}) })
+  return page.addInitScript(() => { window.open = () => null })
+}
+
 async function run(request: Application, deps: Dependencies, url: URL): Promise<Outcome> {
   let ownedBrowser: Browser | undefined
   let context: BrowserContext | undefined
@@ -116,6 +121,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     })
     stage = "loading or filling the application form"
     const page = await context.newPage()
+    await restrictTabs(context, page)
     const prepared = await prepare(page, url, request, deps)
     if (prepared.state !== "ready") return prepared
     if (await page.evaluate(receipt, url.origin)) {

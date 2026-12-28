@@ -3,8 +3,8 @@ import { after, test, type TestContext } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
-import { basicAnswerProvider } from "@jobsmith/answers"
-import { basicResumeProvider } from "@jobsmith/resume"
+import { paidAnswerProvider } from "@jobsmith/answers"
+import { paidResumeProvider } from "@jobsmith/resume"
 import { apply, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
@@ -25,9 +25,9 @@ function setup(t: TestContext) {
   const tracker = new ApplicationTracker(db)
   let starts = 0
   const deps: Dependencies = {
-    tracker, entitlement: async () => ({ plan: "basic", active: true }),
-    answer: basicAnswerProvider,
-    resume: basicResumeProvider({
+    tracker, entitlement: async () => ({ plan: "paid", active: true }),
+    answer: paidAnswerProvider,
+    resume: paidResumeProvider({
       userId: key.userId,
       file: { name: "resume.pdf", mediaType: "application/pdf", bytes: Buffer.from("fixture") },
     }),
@@ -203,4 +203,40 @@ test("a new question between fields stops filling before the next control", asyn
   assert.equal(proof.state, "paused")
   assert.deepEqual(proof.pending, { kind: "question", text: "Notice period?" })
   assert.deepEqual(submissions, [])
+})
+
+test("controlled local multipart form pauses, resumes and records the confirmation page", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, tracker } = setup(t)
+  deps.getBrowser = async () => browser
+  const posts: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() === request.job.applyUrl && req.method() === "GET") {
+      return route.fulfill({ contentType: "text/html", body: `
+        <form action="/confirmation" method="post" enctype="multipart/form-data">
+          <label>Full name<input name="name" required></label>
+          <label>Email<input name="email" type="email" required></label>
+          <label>Phone<input name="phone" type="tel" required></label>
+          <label>Resume<input name="resume" type="file" required></label>
+          <label>Preferred shift?<input name="shift" required></label>
+          <button type="submit">Submit application</button>
+        </form>` })
+    }
+    if (req.method() !== "POST" || new URL(req.url()).pathname !== "/confirmation") return route.abort()
+    posts.push(req.postDataBuffer()!.toString())
+    await route.fulfill({ contentType: "text/html", body: "<main>Application received!</main>" })
+  }
+  const form = { ...request, profile: { ...request.profile, phone: "5550100" }, saved: [] }
+  const paused = await apply(form, deps)
+  assert.equal(paused.state, "paused")
+  assert.deepEqual(paused.pending, { kind: "question", text: "Preferred shift?" })
+  assert.equal(posts.length, 0)
+  const proof = await apply({ ...form, saved: [{ userId: key.userId, question: paused.pending.text, value: "Day" }] }, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(proof.confirmation, "Application received!")
+  assert.deepEqual(tracker.history(key), [paused, proof])
+  assert.equal(posts.length, 1)
+  for (const value of ["Sam Example", "sam@example.test", "5550100", "resume.pdf", "fixture", "Day"])
+    assert.ok(posts[0]!.includes(value))
 })

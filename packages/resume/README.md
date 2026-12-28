@@ -1,5 +1,5 @@
 # Jobsmith resume
 
 ResumeProvider supplies an uploadable file through one TypeScript contract.
-Basic returns the uploaded resume. Future Advance can supply a tailored PDF.
+Paid returns the uploaded resume.
 Keep that choice outside the apply engine.

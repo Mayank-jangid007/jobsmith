@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { and, eq } from "drizzle-orm"
-import { secretMatches, validateWorkerOutcome } from "../../../../lib/basic/logic"
-import { applicationRuns } from "../../../../lib/basic/server"
+import { secretMatches, validateWorkerOutcome } from "../../../../lib/paid/logic"
+import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
   if (!runId || !workerId || !outcome) return NextResponse.json({ error: "Valid runId, workerId and outcome with proof are required" }, { status: 400 })
   const status = outcome.state === "submitted" ? "submitted" : outcome.state
   const [updated] = await db.update(applicationRuns).set({
-    status,
+    status, claimedBy: null,
     proof: outcome as unknown as Record<string, unknown>,
     stopReason: outcome.state === "paused" ? outcome.pending.kind : outcome.state === "submitted" ? null : outcome.reason,
     pendingQuestion: outcome.state === "paused" ? outcome.pending.text : null,

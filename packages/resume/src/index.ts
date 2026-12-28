@@ -11,7 +11,7 @@ export type ResumeProvider = (userId: string, job: Job) => Promise<
 >
 
 // The composition layer supplies the authorized upload from private storage.
-export function basicResumeProvider(upload: { userId: string; file: ResumeFile } | null): ResumeProvider {
+export function paidResumeProvider(upload: { userId: string; file: ResumeFile } | null): ResumeProvider {
   return async userId => {
     if (!upload || !userId || upload.userId !== userId) {
       return { ok: false, reason: "Upload your resume before applying." }

@@ -17,18 +17,17 @@ test("unknown requirements give no evidence for a match", () => {
   })
 })
 
-test("only paid plans allow auto-apply and only Advance allows tailoring", () => {
+test("only Paid allows auto-apply and tailoring is unavailable", () => {
   const free = { plan: "free", active: true } as const
-  const basic = { plan: "basic", active: true } as const
+  const paid = { plan: "paid", active: true } as const
   assert.equal(planGate(free, "match").allowed, true)
   assert.equal(planGate(free, "autoApply").allowed, false)
-  assert.equal(planGate(basic, "autoApply").allowed, true)
-  assert.equal(planGate(basic, "tailorResume").allowed, false)
-  assert.equal(planGate({ plan: "advance", active: true }, "tailorResume").allowed, true)
+  assert.equal(planGate(paid, "autoApply").allowed, true)
+  assert.equal(planGate(paid, "tailorResume").allowed, false)
 })
 
 test("unknown and inactive entitlements grant no capabilities", () => {
-  for (const entitlement of [null, { plan: "advance", active: false }] as const) {
+  for (const entitlement of [null, { plan: "paid", active: false }] as const) {
     const decision = planGate(entitlement, "match")
     assert.equal(decision.allowed, false)
     assert.deepEqual(decision.capabilities, [])

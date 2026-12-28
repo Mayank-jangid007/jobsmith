@@ -4,8 +4,8 @@ import type { BoardSource, CompanySlug, Listing, SourceConnector } from "@jobsmi
 import { filterGlobalStages, jobRegion } from "@jobsmith/core/eligibility"
 import { ashby, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
 import type { HeadcountWindow } from "@jobsmith/sources"
-import { listingFromJob, mergeListings, secretMatches } from "../../../../lib/basic/logic"
-import { refreshRuns, storeJobs } from "../../../../lib/basic/server"
+import { listingFromJob, mergeListings, secretMatches } from "../../../../lib/paid/logic"
+import { refreshRuns, storeJobs } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 export const runtime = "nodejs"; export const maxDuration = 60
 

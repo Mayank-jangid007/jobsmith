@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { basicAnswerProvider as answer } from "../src/index.ts"
+import { paidAnswerProvider as answer } from "../src/index.ts"
 import type { Job } from "@jobsmith/core"
 
 const job: Job = { source: "lever", slug: "sample", company: "Sample", title: "Dev",

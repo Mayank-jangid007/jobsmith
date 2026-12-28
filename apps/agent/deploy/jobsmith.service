@@ -1,0 +1,17 @@
+[Unit]
+Description=Jobsmith application queue supervisor
+
+[Service]
+WorkingDirectory=%h/jobsmith
+EnvironmentFile=%h/.config/jobsmith.env
+ExecStart=%h/.local/node/bin/node apps/agent/src/queue-worker.ts --loop
+Restart=on-failure
+RestartSec=10
+MemoryMax=512M
+TasksMax=64
+KillMode=mixed
+TimeoutStopSec=210
+UMask=0077
+
+[Install]
+WantedBy=default.target

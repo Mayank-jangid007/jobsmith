@@ -39,6 +39,19 @@ Drizzle ORM on Neon Postgres (free tier). Chosen because both fit Next.js
 without a paid auth service; passwords are bcrypt-hashed and OAuth secrets
 live only in environment variables.
 
-## Basic plan
+## Paid plan
 
-Razorpay Checkout is used for a one-time ₹299, 30-day Basic entitlement; no automatic renewal is created. Webhook and checkout signatures are verified server-side before activation. The apply agent is a separate queue worker so browser automation never runs inside a web request.
+Razorpay Checkout is used for a one-time ₹299, 30-day Paid entitlement; no automatic renewal is created. Webhook and checkout signatures are verified server-side before activation. The apply agent is a separate queue worker so browser automation never runs inside a web request.
+
+### 2026-12-28 — Oracle bootstrap
+
+Use Bash only for Ubuntu provisioning before Node exists. All worker
+logic remains TypeScript. User systemd services isolate each browser
+tree under cgroup limits without granting the worker root privileges.
+
+### 2026-12-25 — Free and Paid only
+
+Free includes matches, tracker and daily digest. Paid adds up to 10 approved
+official applications per day using the uploaded resume. Preserve the
+30-day nonrenewing access period at ₹299/month. Preserve status and expiry
+during migration. Keep checkout and agent queueing disabled by default.

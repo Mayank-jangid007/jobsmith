@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY NOT NULL,
   auth_subject TEXT NOT NULL UNIQUE,
-  plan TEXT NOT NULL CHECK (plan IN ('free', 'basic', 'advance')),
+  plan TEXT NOT NULL CHECK (plan IN ('free', 'paid')),
   active BOOLEAN NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

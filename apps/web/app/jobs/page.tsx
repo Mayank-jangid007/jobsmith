@@ -1,7 +1,8 @@
-import { currentJobs } from "../../lib/basic/server"
+import { currentJobs } from "../../lib/paid/server"
 import { dateLabel } from "./data"
 import { JobBoard } from "./board"
 
+export const dynamic = "force-dynamic"
 export const metadata = { title: "Developer jobs · Jobsmith" }
 
 export default async function Jobs() {
@@ -48,7 +49,7 @@ export default async function Jobs() {
           </>
         )}
       </details>
-      <JobBoard jobs={current.jobs} available={current.jobs.length > 0} />
+      <JobBoard initialNow={Date.now()} jobs={current.jobs} available={current.jobs.length > 0} />
     </main>
   )
 }

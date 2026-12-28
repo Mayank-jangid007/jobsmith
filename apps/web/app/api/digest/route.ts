@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { eq } from "drizzle-orm"
-import { currentUser } from "../../../lib/basic/server"
+import { currentUser } from "../../../lib/paid/server"
 import { getDb } from "../../../lib/db"
 import { digestPreferences } from "../../../lib/db/schema"
 export const runtime = "nodejs"

@@ -69,7 +69,7 @@ export const profiles = pgTable("profile", {
 export const subscriptions = pgTable("subscription", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   userId: text("userId").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
-  plan: text("plan").notNull().default("basic"),
+  plan: text("plan").notNull().default("paid"),
   status: text("status").notNull().default("inactive"),
   provider: text("provider").notNull().default("razorpay"),
   providerCustomerId: text("providerCustomerId"),

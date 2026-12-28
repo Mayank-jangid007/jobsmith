@@ -1,0 +1,62 @@
+import { DatabaseSync } from "node:sqlite"
+import { ApplicationTracker } from "@jobsmith/core/tracker"
+import { paidAnswerProvider } from "@jobsmith/answers"
+import { paidResumeProvider } from "@jobsmith/resume"
+import { apply } from "./index.ts"
+
+interface Claimed {
+  entitlement?: { plan: "free" | "paid"; active: boolean }
+  run: {
+    id: string; userId: string; jobId: string; source: string; slug: string; externalId: string
+    company: string; title: string; location: string; applyUrl: string; skills: string[]
+  } | null
+  profile?: {
+    name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
+    resumeFileName?: string; resumeData?: string; resumeMediaType?: string
+  } | null
+  savedAnswers?: { userId: string; question: string; value: string }[]
+}
+
+export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
+
+async function execute(claimed: Claim) {
+  const run = claimed.run
+  const profile = claimed.profile ?? {}
+  const name = profile.name?.trim() ?? ""
+  const [firstName, ...rest] = name.split(/\s+/)
+  const resume = profile.resumeData
+    ? paidResumeProvider({ userId: run.userId, file: {
+        name: profile.resumeFileName || "resume.pdf",
+        mediaType: profile.resumeMediaType || "application/pdf",
+        bytes: Buffer.from(profile.resumeData, "base64"),
+      } })
+    : paidResumeProvider(null)
+  const tracker = new ApplicationTracker(new DatabaseSync(":memory:"))
+  const proof = await apply({
+    jobId: run.jobId,
+    job: {
+      source: run.source as never, slug: run.slug, externalId: run.externalId, company: run.company,
+      title: run.title, location: run.location, description: "", skills: run.skills, applyUrl: run.applyUrl,
+    },
+    profile: {
+      userId: run.userId, skills: profile.skills ?? [], yearsExperience: profile.yearsExperience ?? undefined,
+      fullName: name || undefined, firstName: firstName || undefined,
+      lastName: rest.join(" ") || undefined, email: profile.email || undefined, phone: profile.phone || undefined,
+    },
+    saved: claimed.savedAnswers ?? [],
+  }, {
+    tracker,
+    entitlement: async () => claimed.entitlement ?? null,
+    resume,
+    answer: paidAnswerProvider,
+  })
+  const { runId: _localRunId, userId: _userId, jobId: _jobId, ...outcome } = proof
+  return outcome
+}
+
+if (import.meta.main) {
+  let payload = ""
+  process.stdin.setEncoding("utf8")
+  for await (const chunk of process.stdin) payload += chunk
+  process.stdout.write(JSON.stringify(await execute(JSON.parse(payload))))
+}

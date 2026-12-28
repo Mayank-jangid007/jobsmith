@@ -83,9 +83,47 @@ test("matched-for-you keeps only overlapping jobs, best score first", () => {
   assert.deepEqual(matchedJobs(jobs, ["rust"]), [])
 })
 
-test("Basic agent selection is limited to official ATS forms", () => {
+test("Paid agent selection is limited to official ATS forms", () => {
   assert.equal(agentEligible({ ...first, applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
   assert.equal(agentEligible({ ...first, applyUrl: "https://example.com/jobs/1" }), false)
   assert.equal(agentEligible({ ...first, source: "headcount", linkType: "login-wall", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), false)
   assert.equal(agentEligible({ ...first, source: "headcount", linkType: "direct-ats", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
+})
+
+test("New starts at midnight in Kolkata and expires on the next local date", async () => {
+  const { newJobIds } = await import("../app/jobs/data.ts")
+  const before = { ...first, firstSeenAt: "2026-12-24T18:29:00.000Z" }
+  const after = { ...second, firstSeenAt: "2026-12-24T18:31:00.000Z" }
+  const now = Date.parse("2026-12-24T18:32:00.000Z")
+  assert.deepEqual([...newJobIds([before, after], now)], [after.id])
+  assert.equal(newJobIds([after], Date.parse("2026-12-25T18:30:00Z")).size, 0)
+  assert.equal(newJobIds([after], now + 86_400_000).size, 0)
+})
+
+test("unknown, invalid, future and snapshot dates never invent arrivals", async () => {
+  const { newJobIds } = await import("../app/jobs/data.ts")
+  const now = Date.parse(first.postedAt!)
+  assert.equal(newJobIds([first, { ...second, firstSeenAt: "invalid" },
+    { ...third, firstSeenAt: new Date(now + 1).toISOString() }], now).size, 0)
+  assert.equal(newJobIds((data as JobsSnapshot).jobs, Date.parse(data.generatedAt)).size, 0)
+})
+
+test("new counts follow visible region and skill matches", async () => {
+  const { newJobIds, matchedJobs } = await import("../app/jobs/data.ts")
+  const now = Date.parse(first.postedAt!)
+  const rows = [first, { ...second, location: "Remote" }, { ...third, location: "London" }]
+    .map(job => ({ ...job, firstSeenAt: first.postedAt }))
+  for (const region of ["india", "remote", "foreign"] as const) {
+    const visible = findJobs(rows, { ...defaults, region }, {})
+    assert.equal(newJobIds(visible, now).size, 1)
+    assert.equal(newJobIds(matchedJobs(visible, ["react"]).map(item => item.job), now).size, region === "india" ? 1 : 0)
+  }
+})
+
+test("a direct source replacing a duplicate preserves the earliest first-seen date", async () => {
+  const { mergeListings } = await import("../lib/paid/logic.ts")
+  const previous = { ...first, source: "headcount", linkType: "company-site", firstSeenAt: first.postedAt } as const
+  const [job] = mergeListings([previous], [{ ...first, firstSeenAt: second.postedAt }])
+  assert.equal(job?.source, first.source)
+  assert.equal(job?.firstSeenAt, first.postedAt)
 })

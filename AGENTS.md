@@ -6,7 +6,7 @@ Rules for the coding agent working in this repo. Read this before every task.
 
 Jobsmith: resume-matched jobs for India fresher/junior developers.
 Free plan shows matched jobs. Paid plan auto-applies on official company
-boards. Advance (later) tailors the resume per job.
+boards.
 
 ## Layout
 
@@ -17,10 +17,8 @@ boards. Advance (later) tailors the resume per job.
 - `packages/sources` — one connector per job source
   (greenhouse / lever / ashby / workable / smartrecruiters / recruitee /
   headcount / remote feeds)
-- `packages/resume` — ResumeProvider (Basic: uploaded resume;
-  Advance: tailored PDF). The apply engine must not know which.
-- `packages/answers` — AnswerProvider (profile + saved answers;
-  Advance adds retrieval for cover letters)
+- `packages/resume` — ResumeProvider (Paid uses the uploaded resume). The apply engine must not know which.
+- `packages/answers` — AnswerProvider (profile + saved answers)
 - `bridge/` — laptop task runner scripts (not product code)
 - `docs/` — problem, research, decisions
 
@@ -51,9 +49,8 @@ boards. Advance (later) tailors the resume per job.
 9. Every application leaves proof: confirmation state + tracker entry.
 10. Matching must show its reason (matched skills, missing skills).
     No silent filtering: if a filter narrows a list, say the counts.
-11. Keep Basic and Advance separate behind ResumeProvider /
-    AnswerProvider / SourceConnector / PlanGate. Adding Advance must not
-    rewrite Basic.
+11. Keep Free and Paid behind PlanGate. Preserve ResumeProvider,
+    AnswerProvider and SourceConnector boundaries.
 12. Commit messages say what changed and why. No "update" / "fix" alone.
 13. Log every stage in EVIDENCE.md: date, prompt, model, reasoning level,
     result, and what was wrong and how it was fixed. Truthful entries only.

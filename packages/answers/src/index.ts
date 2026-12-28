@@ -45,7 +45,7 @@ function fromProfile(profile: ApplicationProfile, label: string) {
   }
 }
 
-export const basicAnswerProvider: AnswerProvider = async (profile, saved, _job, question) => {
+export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, question) => {
   const input = { kind: "input", question } as const
   const label = key(question.text)
   if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input

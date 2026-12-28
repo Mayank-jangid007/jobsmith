@@ -14,7 +14,7 @@ const job: StoredJob = {
 test("storage round-trips jobs, profiles and entitlements and enforces unique application proof", async t => {
   const store = localStorage()
   t.after(() => store.close())
-  const user = { id: "u", authSubject: "sub", plan: "basic", active: true } as const
+  const user = { id: "u", authSubject: "sub", plan: "paid", active: true } as const
   const profile = { userId: user.id, skills: ["SQL"], resumeRef: "private/resume" }
   const app = { userId: user.id, jobId: job.id, id: "a" }
   assert.equal(await store.getJob(job.id), null)
@@ -61,4 +61,23 @@ test("a malformed DATABASE_URL fails without printing its contents or falling ba
     if (previous === undefined) delete process.env.DATABASE_URL
     else process.env.DATABASE_URL = previous
   }
+})
+
+test("legacy local accounts retain status and profile links across the two-plan migration", async t => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const dir = mkdtempSync(join(tmpdir(), "jobsmith-plans-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, "plans.sqlite")
+  const original = new DatabaseSync(path)
+  original.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, auth_subject TEXT UNIQUE,
+    plan TEXT CHECK (plan IN ('free', 'old', 'older')), active BOOLEAN, created_at TEXT);
+    INSERT INTO users VALUES ('u','subject','old',0,'2026-01-01'), ('f','other','free',1,'2026-02-01');
+    CREATE TABLE profiles (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT);
+    INSERT INTO profiles VALUES ('u','{"skills":["SQL"]}');`)
+  original.close()
+  const store = localStorage(path)
+  t.after(() => store.close())
+  assert.deepEqual(await store.getUser("u"), { id: "u", authSubject: "subject", plan: "paid", active: false })
+  assert.equal((await store.getUser("f"))?.plan, "free")
+  assert.deepEqual((await store.getProfile("u"))?.skills, ["SQL"])
 })

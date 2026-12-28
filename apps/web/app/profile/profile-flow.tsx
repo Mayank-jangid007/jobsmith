@@ -64,7 +64,7 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(profile),
       })
       const data = await response.json()
-      setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and select jobs for the Basic agent there."
+      setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent. Queueing awaits the Oracle host."
         : `${data.error || "Could not save profile"}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
     finally { setBusy(false) }
@@ -89,7 +89,7 @@ export function ProfileFlow({ jobs, signedIn, initialProfile }: {
         <section className="panel p-6">
           <p className="label">Step 1 · Resume</p>
           <h2 className="mt-3 text-2xl font-semibold">Upload once, correct what we read</h2>
-          <p className="mt-2 leading-6 text-neutral-400">PDF, DOCX or TXT up to 5 MB. Parsing happens on the server. Saving to your account stores the file privately so Basic can upload it to forms you approve.</p>
+          <p className="mt-2 leading-6 text-neutral-400">PDF, DOCX or TXT up to 5 MB. Parsing happens on the server. Saving to your account stores the file privately so Paid can upload it to forms you approve.</p>
           <label className="mt-5 flex cursor-pointer flex-col items-center rounded-xl border border-dashed border-neutral-700 px-5 py-8 text-center hover:border-neutral-400">
             <span className="font-medium">{busy ? "Reading…" : "Choose resume"}</span>
             <span className="mt-1 text-sm text-neutral-500">{profile.resumeFileName || "No file selected"}</span>
