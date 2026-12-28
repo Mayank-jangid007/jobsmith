@@ -180,3 +180,28 @@ test("detail and list agree at the first and last millisecond of an IST day", as
     assert.equal(newJobIds([job], start + delta).has(job.id), expected)
   }
 })
+
+test("a snapshot link with a different ID cannot take a stored job's New badge", async () => {
+  const { mergeStoredListings } = await import("../lib/paid/logic.ts")
+  const { newJobIds } = await import("../app/jobs/data.ts")
+  const stored = { ...first, id: "headcount/1", source: "headcount", linkType: "company-site",
+    applyUrl: "https://example.invalid/careers", firstSeenAt: "2026-12-25T00:01:00+05:30" } as const
+  const visible = mergeStoredListings([stored], [first, second])
+  assert.equal(visible.length, 2)
+  assert.ok(visible.includes(stored))
+  assert.deepEqual([...newJobIds(visible, Date.parse(stored.firstSeenAt))], [stored.id])
+})
+
+test("new today follows search, tracker and match filters independently of posting date", async () => {
+  const { matchedJobs, newJobIds } = await import("../app/jobs/data.ts")
+  const now = Date.parse("2026-12-25T11:00:00+05:30")
+  const rows = [
+    { ...first, firstSeenAt: new Date(now).toISOString() },
+    { ...second, firstSeenAt: new Date(now).toISOString() },
+    { ...third, postedAt: new Date(now).toISOString(), firstSeenAt: "2026-12-24T23:59:00+05:30" },
+  ]
+  const saved = findJobs(rows, { ...defaults, status: "Saved" }, { [second.id]: "Saved", [third.id]: "Saved" })
+  assert.deepEqual([...newJobIds(saved, now)], [second.id])
+  assert.equal(newJobIds(matchedJobs(saved, ["react"]).map(item => item.job), now).size, 0)
+  assert.deepEqual([...newJobIds(findJobs(rows, { ...defaults, query: "Test Bengaluru" }, {}), now)], [first.id])
+})

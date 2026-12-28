@@ -39,3 +39,14 @@ Case-insensitive whole-word git grep across tracked files excluding only bridge/
 Full suite ran 102 tests, 90 passed, 0 failed and 12 skipped for missing Chromium. Jobs tests passed 16/16 in each of UTC, America/Los_Angeles and Asia/Kolkata. Root typecheck passed with 0 errors. Web typecheck reported the same 37 diagnostics as Task 12. Web build failed on 5 unresolved drizzle-orm imports and generated 0 routes.
 
 The existing firstSeenAt default and conflict handling require no backfill. Tests cover IST rollover, offset ordering, renamed snapshot duplicates, detail and list agreement, filters and matched jobs. Browser verification remains pending.
+
+## Task 13 · Jobsmith New badges and filtered arrivals · 28 December 2026
+
+The jobs header counts visible New badges. Stored listings take priority over matching snapshot entries. Refreshed lists, profile matches and details use the latest server or client time and expire badges at Kolkata midnight. No migration was required.
+
+- Full suite — 104 tests, 92 passed, 0 failed, 12 skipped because Chromium was unavailable.
+- Web suite — 36 tests, 36 passed, 0 failed, 0 skipped.
+- Jobs suite — 18 of 18 passed independently in UTC, Asia/Kolkata and America/Los_Angeles.
+- Typecheck — root passed with 0 errors. Web failed with 37 diagnostics involving missing dependencies and their types, 0 in changed files.
+- Web build — failed with 5 unresolved drizzle-orm imports and 0 routes generated.
+- Automatic approval rejected dependency installation, Chromium installation and Git staging in the checkout. The separate commit is packaged in a local bundle. Browser and live database verification remain pending.

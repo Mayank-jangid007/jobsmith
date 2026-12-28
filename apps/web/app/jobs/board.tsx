@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { NewBadge, useListingTime } from "./new-badge"
 import { JobCredits } from "../credits"
@@ -12,7 +12,9 @@ import {
 
 const storageKey = "jobsmith.tracker.v1"
 
-export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], available: boolean; initialNow: number }) {
+export function JobBoard({ jobs, available, initialNow, children }: {
+  jobs: Listing[]; available: boolean; initialNow: number; children: ReactNode
+}) {
   const now = useListingTime(initialNow)
   const [filters, setFilters] = useState(defaults)
   const [input, setInput] = useState("")
@@ -95,7 +97,15 @@ export function JobBoard({ jobs, available, initialNow }: { jobs: Listing[], ava
     [skill.toLowerCase(), skill] as const))).values()].sort()
   return (
     <>
-      <p className="mt-3 font-semibold text-emerald-300" aria-live="polite">{fresh.size} new today <span className="text-sm font-normal text-neutral-400">(IST)</span></p>
+      <header>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 className="text-4xl font-semibold tracking-tight">Developer jobs</h1>
+          <p className="font-semibold text-emerald-300" aria-live="polite" aria-atomic="true">
+            {fresh.size} new today <span className="text-sm font-normal text-neutral-400">(IST)</span>
+          </p>
+        </div>
+        {children}
+      </header>
       <div className="mt-7 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]">
         <label>Search
           <input className="field" type="search" value={filters.query} placeholder="Role, company, skill or source"

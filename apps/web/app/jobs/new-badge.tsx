@@ -23,7 +23,8 @@ export function useListingTime(initialNow: number) {
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [])
-  return now
+  // A server refresh can deliver newer listings without remounting the board.
+  return Math.max(initialNow, now)
 }
 
 export function NewBadge() {

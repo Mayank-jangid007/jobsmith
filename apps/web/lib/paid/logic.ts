@@ -70,7 +70,9 @@ export function jobKey(job: Pick<Listing, "company" | "title" | "location">) {
 // Never render a stale snapshot copy alongside its database row.
 export function mergeStoredListings(stored: readonly Listing[], snapshot: readonly Listing[]) {
   const storedIds = new Set(stored.map(job => job.id))
-  return mergeListings(stored, snapshot.filter(job => !storedIds.has(job.id)))
+  // A fallback link with a different ID must never inherit a stored row's badge.
+  const storedKeys = new Set(stored.map(jobKey))
+  return mergeListings(stored, snapshot.filter(job => !storedIds.has(job.id) && !storedKeys.has(jobKey(job))))
 }
 
 export function mergeListings(existing: readonly Listing[], incoming: readonly Listing[]) {
