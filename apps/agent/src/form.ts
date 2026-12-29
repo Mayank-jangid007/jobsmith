@@ -53,7 +53,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const score = (candidate: HTMLFormElement) => {
     const controls = Array.from(candidate.querySelectorAll("input, textarea, select"))
     let points = Math.min(controls.length, 8)
-    if (candidate.querySelector('input[type="email"], input[name="email" i]')) points += 6
+    if (candidate.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]')) points += 6
     if (candidate.querySelector('input[type="file"]')) points += 6
     if (/application-form|apply/i.test(candidate.id + " " + candidate.className)) points += 4
     return points
@@ -68,16 +68,16 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const ashbyLike = /ashbyhq\.com$/i.test(location.hostname) ||
     !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
   if ((!form || score(form) < 6) && pageControls.length >= 3 &&
-      document.querySelector('input[type="email"], input[name*="email" i], input[autocomplete="email"]') &&
+      document.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]') &&
       (ashbyLike || document.querySelector('input[type="file"]'))) {
     form = document.body as unknown as HTMLFormElement
   }
   if (!form || (form !== (document.body as unknown) && (score(form) < 6 ||
-      !form.querySelector('input[type="email"], input[name="email" i], input[type="file"]')))) {
+      !form.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i], input[type="file"]')))) {
     return review("Review the application page. No application form was found.")
   }
   const synthetic = form === (document.body as unknown)
-  if (Array.from(form.querySelectorAll("*")).some(element => element.shadowRoot) ||
+  if ((!synthetic && Array.from(form.querySelectorAll("*")).some(element => element.shadowRoot)) ||
       form.querySelector('[contenteditable]:not([contenteditable=false]), [role="textbox"]:not(input, textarea)')) {
     return review("Review embedded or custom application controls on the company board.")
   }

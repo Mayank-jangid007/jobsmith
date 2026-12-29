@@ -27,16 +27,34 @@ export interface Dependencies {
 
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
   const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
-  // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
-  // Ashby renders without a <form>; wait for application controls anywhere.
-  await page.waitForSelector(
-    'form input, input[type="email"], input[name*="email" i], input[autocomplete="email"], input[type="file"]',
-    { timeout: 15_000 }).catch(() => {})
-  await page.waitForFunction(() =>
-    document.querySelectorAll("input, textarea, select").length >= 3,
-    undefined, { timeout: 10_000 }).catch(() => {})
+  // Emit immediately: the SPA wait below can take ~30s, and emitting only
+  // after it made the thread look like the pause came 1s after opening.
   deps.onEvent?.("form-opened", "Form opened", url.hostname)
-  const initial = await page.evaluate(inspect, { url: url.href })
+  // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
+  // Poll the real inspection instead of one-shot selector waits: a selector
+  // can match a shell/search control long before the application renders,
+  // and a timeout was indistinguishable from "form never appeared".
+  // Transient review pauses (no form yet, page still loading) keep waiting;
+  // a ready form or a real pause (captcha/login/question) stops the poll.
+  const transient = /No application form was found|did not load as expected|empty application form|Identify the application submit button/
+  let initial = await page.evaluate(inspect, { url: url.href })
+  for (let waited = 0; initial.kind === "paused" && initial.pending.kind === "review" &&
+       transient.test(initial.pending.text) && waited < 30_000; waited += 1_000) {
+    await page.waitForTimeout(1_000)
+    initial = await page.evaluate(inspect, { url: url.href })
+  }
+  // Diagnostic thread event so a pause shows what the agent actually saw
+  // (counts/title only, never field values).
+  const seen = await page.evaluate(() => ({
+    title: document.title.slice(0, 80),
+    controls: document.querySelectorAll("input, textarea, select").length,
+    forms: document.forms.length,
+    email: document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"]').length,
+    file: document.querySelectorAll('input[type="file"]').length,
+    bodyChars: document.body?.innerText.length ?? 0,
+  })).catch(() => null)
+  if (seen) deps.onEvent?.("diagnostic", "Page check",
+    `"${seen.title}" · ${seen.controls} controls · ${seen.forms} forms · ${seen.email} email · ${seen.file} file · ${seen.bodyChars} chars`)
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if (!response?.ok() || initial.kind !== "ready" || await page.evaluate(receipt, url.origin)) {
     return { state: "failed", reason: "Application page unavailable or already contains a receipt." } as const
@@ -114,12 +132,18 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     await context.routeWebSocket("**/*", socket => socket.close())
     await context.route("**/*", async route => {
       const req = route.request()
-      // Ashby is a cross-origin SPA: its JS/API load from other Ashby
-      // origins, so blocking cross-origin GETs left a blank page with no
-      // form. Allow reads anywhere; writes only to the board origin, and
-      // only after the submit boundary.
-      if ((!attempted && req.method() !== "GET") ||
-          (req.method() !== "GET" && new URL(req.url()).origin !== url.origin)) {
+      // Ashby is a cross-origin SPA: its JS loads from other Ashby origins
+      // and the posting/form data itself is fetched with a POST to an
+      // Ashby API origin. Blocking non-GETs before submit therefore left
+      // a blank page that never rendered a form, however long we waited;
+      // the submit POST is cross-origin too. Allow Ashby-to-Ashby traffic
+      // on an Ashby board; elsewhere reads anywhere, writes only to the
+      // board origin and only after the submit boundary.
+      const target = new URL(req.url())
+      const ashby = /(^|\.)ashbyhq\.com$/i.test(url.hostname) &&
+        /(^|\.)ashbyhq\.com$/i.test(target.hostname)
+      if (!ashby && ((!attempted && req.method() !== "GET") ||
+          (req.method() !== "GET" && target.origin !== url.origin))) {
         return route.abort()
       }
       if (serveOffline) return serveOffline(route)
