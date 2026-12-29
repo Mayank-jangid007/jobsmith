@@ -114,7 +114,12 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     await context.routeWebSocket("**/*", socket => socket.close())
     await context.route("**/*", async route => {
       const req = route.request()
-      if (new URL(req.url()).origin !== url.origin || (!attempted && req.method() !== "GET")) {
+      // Ashby is a cross-origin SPA: its JS/API load from other Ashby
+      // origins, so blocking cross-origin GETs left a blank page with no
+      // form. Allow reads anywhere; writes only to the board origin, and
+      // only after the submit boundary.
+      if ((!attempted && req.method() !== "GET") ||
+          (req.method() !== "GET" && new URL(req.url()).origin !== url.origin)) {
         return route.abort()
       }
       if (serveOffline) return serveOffline(route)

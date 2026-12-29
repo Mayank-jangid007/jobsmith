@@ -56,6 +56,12 @@ export function officialBoard(job: Destination) {
     const parts = url.pathname.split("/").filter(Boolean)
     if (parts.length === 2) url.pathname = "/" + parts.join("/") + "/apply"
   }
+  // Ashby posting pages hide the form behind an Apply tab; /application
+  // renders it directly.
+  if (board.source === "ashby") {
+    const parts = url.pathname.split("/").filter(Boolean)
+    if (parts.length === 2) url.pathname = "/" + parts.join("/") + "/application"
+  }
   return { ...board, url }
 }
 
