@@ -1,11 +1,12 @@
-# Task 15 — Fix OAuthAccountNotLinked login bug
+# Task 16 — Fix resume parsing garbage and links
 Reasoning-Effort: high
 
 Read AGENTS.md, EVIDENCE.md first. Stage: Debug/Test.
-Bug: Google and GitHub login both fail with OAuthAccountNotLinked when
-same email already exists via another provider.
-Fix: allow account linking for verified-email providers
-(allowDangerousEmailAccountLinking or proper adapter linking), test
-Google+GitHub+email same-email login paths, no security hole for
-unverified emails. Typecheck, tests, build, exact numbers.
-Update EVIDENCE.md debug stage truthfully.
+Bugs found by owner testing 29 Dec 2026:
+1. Resume upload summary shows garbage/binary characters. Parser must
+   extract clean text only; strip non-printable/binary junk; summary
+   must be readable sentences or empty, never garbage.
+2. Links field shows all links mixed in one line. Split into separate
+   links list, each link its own entry, clickable.
+Test with a real PDF resume fixture. Typecheck, tests, build, numbers.
+Update EVIDENCE.md debug stage.
