@@ -166,6 +166,10 @@ test("requeue accepts only the pending question and an exact allowed choice", as
     assert.equal(screeningAnswer({ ...run, status }, text, "Day"), null)
   for (const stopReason of ["captcha", "otp", "login", "review", "resume"])
     assert.equal(screeningAnswer({ ...run, stopReason }, text, "Day"), null)
+  // A review pause also gets a tracker answer box; answering re-queues it.
+  const review = { status: "paused", stopReason: "review", pendingQuestion: text,
+    proof: { state: "paused", pending: { kind: "review", text } } }
+  assert.equal(screeningAnswer(review, text, "retry"), "retry")
 })
 
 test("demo checkout requires an authenticated explicit confirmation and ignores client identity", async () => {

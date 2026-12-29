@@ -154,6 +154,19 @@ test("unknown optional fields are left blank and do not block submission", async
   assert.equal(submissions.length, 1)
 })
 
+test("Lever-style radio question with div label fills from saved answer", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t, `<li class="application-question">
+    <div class="application-label">Can you relocate?<span class="required">✱</span></div>
+    <div class="application-field">
+      <label><input type="radio" name="cards[relocate]" value="yes" required>Yes</label>
+      <label><input type="radio" name="cards[relocate]" value="no">No</label>
+    </div></li>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
 for (const [description, kind, extra] of [
   ["an unknown question", "question", "<label>Preferred shift?<select required><option value=''>Choose</option><option>Day</option><option>Night</option></select></label>"],
   ["a CAPTCHA widget", "captcha", '<div class="g-recaptcha"></div>'],

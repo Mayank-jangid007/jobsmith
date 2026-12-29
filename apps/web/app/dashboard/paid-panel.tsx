@@ -146,9 +146,9 @@ export function PaidPanel() {
     setBusy(true)
     try {
       const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runId: run.id, action: "captcha-done" }) })
+        body: JSON.stringify({ runId: run.id, action: "resume-done" }) })
       const data = await response.json()
-      setMessage(response.ok && data?.ok === true ? "CAPTCHA marked done — agent re-queued and will retry the form." : data?.error || "Could not resume. Check the tracker.")
+      setMessage(response.ok && data?.ok === true ? "Marked done — agent re-queued and will retry the form." : data?.error || "Could not resume. Check the tracker.")
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
     finally { await load(true); setBusy(false) }
   }
@@ -279,16 +279,16 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {active && state.queueReady && run.status === "paused" && run.stopReason === "captcha" && (
+              {active && state.queueReady && run.status === "paused" && ["captcha","login","otp","resume"].includes(run.stopReason ?? "") && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
-                  <p className="text-sm text-amber-200">CAPTCHA aaya hai — agent ruk gaya hai. Official form khol kar CAPTCHA complete karo, phir yahan batao, agent dobara try karega.</p>
+                  <p className="text-sm text-amber-200">Agent yahan ruk gaya hai: {run.pendingQuestion || run.stopReason}. Official form khol kar ye step complete karo, phir yahan batao, agent dobara try karega.</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
-                    <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>CAPTCHA done — resume agent</button>
+                    <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>
                   </div>
                 </div>
               )}
-              {active && state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
+              {active && state.queueReady && run.status === "paused" && ["question","review"].includes(run.stopReason ?? "") && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   {run.proof?.pending?.options ? (
                     <select className="field mt-0 flex-1" aria-label={run.pendingQuestion} value={answers[run.id] ?? ""}

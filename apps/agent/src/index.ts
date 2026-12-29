@@ -75,6 +75,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (!values[i]) continue
     const control = page.locator("input, textarea, select").nth(field.index)
     if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
+    else if (field.type === "radio" || field.type === "checkbox") {
+      const optionIndex = field.options?.indexOf(values[i]!) ?? -1
+      if (optionIndex < 0) continue
+      await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`).nth(optionIndex).check()
+    }
     else if (field.options) await control.selectOption({ label: values[i]! })
     else await control.fill(values[i]!)
   }

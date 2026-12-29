@@ -5,6 +5,7 @@ interface Field extends FormQuestion {
   index: number
   type: string
   required: boolean
+  name?: string
 }
 
 export interface Form {
@@ -37,22 +38,45 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return pause({ kind: "login", text: "Sign in directly on the company board." })
   }
 
-  const form = document.forms[0]
-  if (location.href !== expected.url || !form || document.forms.length !== 1) {
-    return review("Review the application page. A single application form is required.")
+  // Boards redirect (trailing slash, Lever posting -> /apply); compare the
+  // normalized path, not the exact href.
+  const normalize = (href: string) => {
+    const parsed = new URL(href)
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "")
   }
-  if (Array.from(document.querySelectorAll("*")).some(element => element.shadowRoot) ||
-      document.querySelector('iframe, [contenteditable]:not([contenteditable=false]), [role="combobox"]:not(select), [role="radio"], [role="checkbox"], [role="textbox"]:not(input, textarea)')) {
+  if (normalize(location.href) !== normalize(expected.url)) {
+    return review("Review the application page. The form page did not load as expected.")
+  }
+  // Lever/Greenhouse pages carry extra forms (search, LinkedIn apply, EEO).
+  // Pick the application form: the one with an email/resume field and the
+  // most controls, instead of requiring exactly one form on the page.
+  const score = (candidate: HTMLFormElement) => {
+    const controls = Array.from(candidate.querySelectorAll("input, textarea, select"))
+    let points = Math.min(controls.length, 8)
+    if (candidate.querySelector('input[type="email"], input[name="email" i]')) points += 6
+    if (candidate.querySelector('input[type="file"]')) points += 6
+    if (/application-form|apply/i.test(candidate.id + " " + candidate.className)) points += 4
+    return points
+  }
+  const forms = Array.from(document.forms).sort((a, b) => score(b) - score(a))
+  const form = forms[0]
+  if (!form || score(form) < 6 ||
+      !form.querySelector('input[type="email"], input[name="email" i], input[type="file"]')) {
+    return review("Review the application page. No application form was found.")
+  }
+  if (Array.from(form.querySelectorAll("*")).some(element => element.shadowRoot) ||
+      form.querySelector('[contenteditable]:not([contenteditable=false]), [role="combobox"]:not(select), [role="textbox"]:not(input, textarea)')) {
     return review("Review embedded or custom application controls on the company board.")
   }
   const submitters = Array.from(form.elements).filter(
     (el): el is HTMLButtonElement | HTMLInputElement =>
       (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit",
   )
-  const [submit] = submitters
-  if (submitters.length !== 1 || !submit || submit.closest("[hidden]") ||
-      getComputedStyle(submit).display === "none" || getComputedStyle(submit).visibility !== "visible" ||
-      !/^(?:submit(?: application)?|apply(?: now| for this (?:job|role|position))?|send(?: my)? application|complete application|finish application)$/i.test((submit.innerText || submit.value).trim())) {
+  const matching = submitters.filter(el => !el.closest("[hidden]") &&
+    getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility === "visible" &&
+    /^(?:submit(?: application)?|apply(?: now| for this (?:job|role|position))?|send(?: my)? application|complete application|finish application)$/i.test((el.innerText || el.value).trim()))
+  const [submit] = matching
+  if (matching.length !== 1 || !submit) {
     return review("Identify the application submit button on the company board.")
   }
   const action = submit.hasAttribute("formaction") ? submit.formAction : form.action
@@ -62,12 +86,17 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
 
   const fields: Field[] = []
   const values: string[] = []
+  const groups = new Map<string, Field>()
   const controls = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
     "input, textarea, select",
   )
+  const clean = (value: string | null | undefined) =>
+    value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
   for (const [index, control] of controls.entries()) {
     const type = control.type
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
+    // Controls in other forms (search, LinkedIn apply) are not ours.
+    if (control.form !== form) continue
     const labels = Array.from(control.labels ?? []).map(label => {
       const copy = label.cloneNode(true) as HTMLElement
       copy.querySelectorAll("input, textarea, select").forEach(child => child.remove())
@@ -75,24 +104,49 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     })
     const labelledBy = control.getAttribute("aria-labelledby")?.split(/\s+/)
       .map(id => document.getElementById(id)?.textContent).join(" ")
-    const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label")]
-      .map(value => value?.replace(/\s+/g, " ").trim()).filter(Boolean)
-    const label = names[0]
-    if (new Set(names).size > 1) return review("Clarify conflicting field labels: " + names.join(" / "))
-    if (!label || control.form !== form) {
+    // Lever renders labels as plain divs (.application-label), not <label>.
+    const block = control.closest("li, .application-question, .field") ?? control.closest("div")
+    const blockLabel = block?.querySelector(".application-label, [class*='label' i]")?.textContent
+    const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label"),
+      type === "radio" || type === "checkbox" ? undefined : blockLabel,
+      control.getAttribute("placeholder")]
+      .map(clean).filter(Boolean) as string[]
+    const label = names[0] ?? clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
+      .replace(/[_-]+/g, " "))
+    if (!label) {
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
-    const legend = control.closest("fieldset")?.querySelector("legend")?.textContent?.trim()
+    const legend = clean(control.closest("fieldset")?.querySelector("legend")?.textContent) ??
+      (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
     const required = control.required || control.getAttribute("aria-required") === "true" ||
-      /\*\s*$/.test(label)
-    const field: Field = { index, type, required, text: legend ? legend + " — " + label : label }
+      /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
+      !!block?.querySelector(".required, [class*='required' i]")
+    if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox"].includes(type) ||
+        control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
+      return review("Complete this field on the company board: " + label)
+    }
+    if (type === "radio" || type === "checkbox") {
+      // One question per group, options are the choice labels (Lever cards/EEO).
+      const key = type + ":" + (control.name || label)
+      const existing = groups.get(key)
+      const option = label
+      if (existing) {
+        existing.options = [...(existing.options ?? []), option]
+        existing.required = existing.required || required
+        if ((control as HTMLInputElement).checked) values[fields.indexOf(existing)] = option
+        continue
+      }
+      const field: Field = { index, type, required, name: control.name,
+        text: legend && legend !== option ? legend : label, options: [option] }
+      groups.set(key, field)
+      fields.push(field)
+      values.push((control as HTMLInputElement).checked ? option : "")
+      continue
+    }
+    const field: Field = { index, type, required, text: legend && legend !== label ? legend + " — " + label : label }
     if (control instanceof HTMLSelectElement) {
       field.options = Array.from(control.options).filter(option => !option.matches(":disabled") && option.value)
         .map(option => option.label)
-    }
-    if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file"].includes(type) ||
-        control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
-      return review("Complete this field on the company board: " + field.text)
     }
     fields.push(field)
     values.push(control instanceof HTMLInputElement && type === "file" ? control.files?.[0]?.name ?? "" :

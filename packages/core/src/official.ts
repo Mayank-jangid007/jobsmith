@@ -49,7 +49,14 @@ export function officialBoard(job: Destination) {
   if (job.source === "headcount") {
     if (job.linkType !== "direct-ats") return null
   } else if (board.source !== job.source || board.slug.toLowerCase() !== job.slug.toLowerCase()) return null
-  return { ...board, url: new URL(job.applyUrl) }
+  const url = new URL(job.applyUrl)
+  // Lever feeds often give the posting page (jobs.lever.co/slug/id), which has
+  // no application form; the form lives under /apply.
+  if (board.source === "lever") {
+    const parts = url.pathname.split("/").filter(Boolean)
+    if (parts.length === 2) url.pathname = "/" + parts.join("/") + "/apply"
+  }
+  return { ...board, url }
 }
 
 export function isOfficialBoardJob(job: Destination) {

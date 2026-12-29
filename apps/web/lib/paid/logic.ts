@@ -181,8 +181,8 @@ export function screeningAnswer(run: {
   status: string; stopReason: string | null; pendingQuestion: string | null; proof: unknown
 }, question: unknown, value: unknown) {
   const proof = validateWorkerOutcome(run.proof)
-  if (run.status !== "paused" || run.stopReason !== "question" || !run.pendingQuestion ||
-      run.pendingQuestion !== question || proof?.state !== "paused" || proof.pending.kind !== "question" ||
+  if (run.status !== "paused" || !["question", "review"].includes(run.stopReason ?? "") || !run.pendingQuestion ||
+      run.pendingQuestion !== question || proof?.state !== "paused" || proof.pending.kind !== run.stopReason ||
       proof.pending.text !== question || typeof value !== "string") return null
   const answer = value.trim()
   if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(run.pendingQuestion)) return null
@@ -195,6 +195,15 @@ export function captchaResume(run: { status: string; stopReason: string | null; 
   const proof = validateWorkerOutcome(run.proof)
   return run.status === "paused" && run.stopReason === "captcha" &&
     proof?.state === "paused" && proof.pending.kind === "captcha"
+}
+
+// Pauses the user clears on the board itself (captcha/login/otp/resume):
+// tracker shows a resume button instead of leaving the run stuck.
+export function pausedResume(run: { status: string; stopReason: string | null; proof: unknown }) {
+  const proof = validateWorkerOutcome(run.proof)
+  return run.status === "paused" &&
+    ["captcha", "login", "otp", "resume"].includes(run.stopReason ?? "") &&
+    proof?.state === "paused" && proof.pending.kind === run.stopReason
 }
 
 export function secretMatches(provided: string | null, expected: string | undefined) {
