@@ -48,9 +48,10 @@ test("same saved answer in different spellings is not a conflict (Phone Country 
     { userId: "a", question: "Phone - Country", value: "India+91" },
   ]
   // Board offers "India +91": that exact spelling must be chosen, no pause.
+  // Saved answer wins over profile derivation (Task 42), hence source saved.
   assert.deepEqual(await answer(rich, variants, job,
     { text: "Phone — Country", options: ["India +91", "United States +1"] }),
-    { kind: "answer", value: "India +91", source: "profile" })
+    { kind: "answer", value: "India +91", source: "saved" })
   // No options (closed combobox): still one answer, never re-asks.
   assert.equal((await answer(rich, variants, job, { text: "Phone — Country" })).kind, "answer")
   // Genuinely different saved answers still conflict and pause.
@@ -119,4 +120,47 @@ test("saved answer wins over resume extraction and reworded question (employer l
   // Employer without "Name" still extracts from resume (chain shadow bug).
   assert.equal((await answer(rich, [], job, { text: "Current Employer" }) as { value?: string }).value,
     "Nscon Engineering")
+})
+
+test("skills and common variants automate from provided profile (Task 43)", async () => {
+  const rich = { ...profile, skills: ["React", "Next.js", "Node.js"], yearsExperience: 1,
+    availability: "Immediate", expectedCtc: "5 LPA" }
+  const val = async (text: string, options?: string[]) =>
+    (await answer(rich, [], job, { text, options }) as { value?: string }).value
+  for (const text of ["Skills", "Technical Skills", "Key Skills", "Skill Set",
+    "Tech Stack", "Programming Languages", "What are your skills?"])
+    assert.equal(await val(text), "React, Next.js, Node.js", text)
+  assert.equal(await val("Primary Skill"), "React")
+  assert.equal(await val("Total Experience in months"), "12")
+  assert.equal(await val("How many years of experience do you have?"), "1")
+  assert.equal(await val("Notice Period", ["0 days", "15 days", "30 days"]), "0 days")
+  assert.equal(await val("CTC Expectation"), "5 LPA")
+  // Skill-specific years are not total years: still asks.
+  assert.equal((await answer(rich, [], job, { text: "Years of experience with React" })).kind, "input")
+})
+
+test("common ATS dropdown/radio/checkbox fields automate, never stuck (Task 43)", async () => {
+  const rich = { ...profile, fullName: "Mayank Jangid", skills: ["React", "Node.js"],
+    location: "Gurugram, Haryana", workAuthorization: "Authorized to work in India",
+    workMode: "Any", education: "BCA, Lucky Institute, Jodhpur 2026" }
+  const indiaJob = { ...job, location: "Pune, India" }
+  const val = async (text: string, options?: string[]) =>
+    (await answer(rich, [], indiaJob, { text, options }) as { value?: string }).value
+  assert.equal(await val("Preferred Name"), "Mayank")
+  assert.equal(await val("Candidate Location"), "Gurugram, Haryana")
+  assert.equal(await val("Phone Type", ["Home", "Mobile", "Work"]), "Mobile")
+  assert.equal(await val("Field of Study"), "Computer Applications")
+  assert.equal(await val("How did you hear about this job?", ["LinkedIn", "Job board", "Other"]), "Job board")
+  assert.equal(await val("Gender", ["Male", "Female", "Decline to self-identify"]), "Decline to self-identify")
+  assert.equal(await val("I consent to data processing", ["I consent to data processing"]), "I consent to data processing")
+  assert.equal(await val("Are you legally authorized to work in India?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Are you legally authorized to work in the United States?", ["Yes", "No"]), "No")
+  assert.equal(await val("Will you now or in the future require sponsorship?", ["Yes", "No"]), "No")
+  assert.equal(await val("Are you currently based in Pune?", ["Yes", "No"]), "No")
+  assert.equal(await val("Are you currently based in Gurugram?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Skills", ["React", "Python", "Node.js"]), "React, Node.js")
+  // Genuinely personal/unknown still asks once, then saved answer is reused.
+  assert.equal((await answer(rich, [], indiaJob, { text: "Do you have relatives working here?", options: ["Yes", "No"] })).kind, "input")
+  assert.equal((await answer(rich, [{ userId: "a", question: "Gender", value: "Male" }], indiaJob,
+    { text: "Gender", options: ["Male", "Female", "Decline to self-identify"] }) as { value?: string }).value, "Male")
 })

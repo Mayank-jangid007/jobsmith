@@ -380,3 +380,113 @@ test("transient page load failure retries instead of failing the run", async t =
   assert.equal(visits, 2)
   assert.deepEqual(tracker.history(key), [proof])
 })
+
+test("react-select Phone Country and skills comboboxes select by typing (Task 43)", async t => {
+  if (!await hasBrowser(t)) return
+  // Greenhouse react-select: fill() does not filter the controlled input,
+  // typed text appends across searches, and "India +91" is not a substring
+  // of the offered "India (+91)". The known answer failed to fill and the
+  // run died with "Could not fill required field: Phone — Country".
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  const logs: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") logs.push(event.text()) })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <label for="pc">Phone — Country</label>
+      <span class="select__control"><span class="select__single-value"></span>
+        <input id="pc" role="combobox" aria-haspopup="listbox" aria-controls="pc-lb" aria-required="true"></span>
+      <div role="listbox" id="pc-lb"></div>
+      <label for="sk">Skills</label>
+      <span class="select__control"><span class="sk-chips"></span>
+        <input id="sk" role="combobox" aria-haspopup="listbox" aria-controls="sk-lb"></span>
+      <div role="listbox" id="sk-lb"></div>
+      <button type="submit">Submit application</button></form>
+      <script>
+        const wire = (inputId, listId, items, onPick) => {
+          const input = document.getElementById(inputId), list = document.getElementById(listId)
+          let typed = ""
+          input.addEventListener("keydown", event => {
+            if (event.key === "a" && (event.ctrlKey || event.metaKey)) typed = ""
+            else if (event.key === "Backspace") typed = typed.slice(0, -1)
+            else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) typed += event.key
+            else return
+            setTimeout(() => {
+              list.innerHTML = ""
+              for (const item of items.filter(i => i.toLowerCase().includes(typed.toLowerCase()))) {
+                const option = document.createElement("div")
+                option.setAttribute("role", "option"); option.textContent = item
+                option.addEventListener("click", () => { onPick(item); typed = ""; input.value = ""; list.innerHTML = "" })
+                list.append(option)
+              }
+            }, 50)
+          })
+        }
+        wire("pc", "pc-lb", ["United States (+1)", "British Indian Ocean Territory (+246)",
+          "India (+91)", "Indonesia (+62)"],
+          item => document.querySelector(".select__single-value").textContent = item)
+        wire("sk", "sk-lb", ["React", "Node.js", "Python"], item => {
+          const chip = document.createElement("span")
+          chip.className = "select__multi-value"; chip.textContent = item
+          document.querySelector(".sk-chips").append(chip)
+        })
+        document.forms[0].addEventListener("submit", event => {
+          event.preventDefault()
+          const country = document.querySelector(".select__single-value").textContent
+          const skills = Array.from(document.querySelectorAll(".select__multi-value"))
+            .map(el => el.textContent).join("|")
+          console.log(JSON.stringify([country, skills]))
+          document.body.textContent = country ? "Application received!" : "Country required"
+        })
+      </script>` })
+  }
+  const proof = await apply({ ...request,
+    profile: { ...request.profile, phone: "+91 8875705668", location: "Gurugram, Haryana",
+      skills: ["React", "Node.js"] } }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + " logs=" + logs.join(";"))
+  assert.deepEqual(JSON.parse(logs.at(-1)!), ["India (+91)", "React|Node.js"])
+})
+
+test("common dropdown radio checkbox fields fill without sticking (Task 43)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  const logs: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") logs.push(event.text()) })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <fieldset><legend>Are you legally authorized to work in India?</legend>
+        <label><input type="radio" name="auth" value="y" required>Yes</label>
+        <label><input type="radio" name="auth" value="n">No</label></fieldset>
+      <fieldset><legend>Skills</legend>
+        <label><input type="checkbox" name="skills" value="React">React</label>
+        <label><input type="checkbox" name="skills" value="Python">Python</label>
+        <label><input type="checkbox" name="skills" value="Node.js">Node.js</label></fieldset>
+      <label>How did you hear about this job?<select name="source" required>
+        <option value="">Choose</option><option>LinkedIn</option><option>Job board</option><option>Other</option>
+      </select></label>
+      <label>Gender<select name="gender">
+        <option value="">Choose</option><option>Male</option><option>Female</option>
+        <option>Decline to self-identify</option></select></label>
+      <label><input type="checkbox" name="consent" required style="display:none">
+        I consent to data processing</label>
+      <button type="submit">Submit application</button></form>
+      <script>document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        const data = new FormData(document.forms[0])
+        console.log(JSON.stringify([data.get("auth"), data.getAll("skills"),
+          data.get("source"), data.get("gender"), data.get("consent")]))
+        document.body.textContent = "Application received!" })</script>` })
+  }
+  const proof = await apply({ ...request,
+    job: { ...request.job, location: "Pune, India" },
+    profile: { ...request.profile, skills: ["React", "Node.js"],
+      workAuthorization: "Authorized to work in India", location: "Gurugram, Haryana" } }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + " logs=" + logs.join(";"))
+  assert.deepEqual(JSON.parse(logs.at(-1)!),
+    ["y", ["React", "Node.js"], "Job board", "Decline to self-identify", "on"])
+})

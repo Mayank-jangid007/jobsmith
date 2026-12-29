@@ -169,7 +169,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
     if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response|captcha/i.test((control.name||"")+" "+control.id)) continue
     const rect0 = control.getBoundingClientRect(), style0 = getComputedStyle(control)
-    if ((rect0.width===0||rect0.height===0||style0.display==="none"||style0.visibility==="hidden") && type!=="file") continue
+    // Custom radio/checkbox boards hide the real input behind a styled
+    // label; skipping it left required consent boxes forever unchecked
+    // and submit silently blocked. Their label still names the field.
+    if ((rect0.width===0||rect0.height===0||style0.display==="none"||style0.visibility==="hidden") &&
+        type!=="file" && type!=="radio" && type!=="checkbox") continue
     if (control.getAttribute("role")==="combobox" || control.getAttribute("aria-haspopup")==="listbox") type="combobox"
     // Controls in other forms (search, LinkedIn apply) are not ours.
     if (!synthetic && control.form !== form) continue
@@ -245,7 +249,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       if (existing) {
         existing.options = [...(existing.options ?? []), option]
         existing.required = existing.required || required
-        if ((control as HTMLInputElement).checked) values[fields.indexOf(existing)] = option
+        if ((control as HTMLInputElement).checked) {
+          const at = fields.indexOf(existing)
+          // Checkbox groups can hold several checked options (skills);
+          // read back all of them or the mismatch check false-pauses.
+          values[at] = type === "checkbox" && values[at] ? values[at] + ", " + option : option
+        }
         continue
       }
       const field: Field = { index, type, required, name: control.name,
@@ -279,10 +288,17 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     }
     fields.push(field)
     // React-select comboboxes clear the input after picking; the chosen
-    // option lives in a sibling single-value element, not control.value.
-    const comboValue = type === "combobox"
-      ? (control.closest("[class*='select' i], [class*='combobox' i]")?.querySelector("[class*='singleValue' i], [class*='single-value' i]")?.textContent?.trim() || control.value)
-      : ""
+    // option lives in a sibling single/multi-value element. Typed search
+    // text left in the input is NOT a selection: counting it let an
+    // unselected Phone — Country pass the read-back check ("india" is a
+    // prefix of "india 91") and submit with no country chosen.
+    const comboBox = type === "combobox"
+      ? control.closest("[class*='select' i], [class*='combobox' i]") : null
+    const comboValue = type !== "combobox" ? "" : comboBox
+      ? Array.from(comboBox.querySelectorAll(
+          "[class*='multiValue' i], [class*='multi-value' i], [class*='singleValue' i], [class*='single-value' i]"))
+          .map(el => el.textContent?.trim() ?? "").filter(Boolean).join(", ")
+      : control.value
     values.push(control instanceof HTMLInputElement && type === "file" ? control.files?.[0]?.name ?? "" :
       control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
       type === "combobox" ? comboValue : control.value)
@@ -304,7 +320,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
   const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()
-  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value&&(normV(value)===normV(exp)||normV(value).startsWith(normV(exp)+" ")||normV(exp).startsWith(normV(value)+" "))) return false; return true })
+  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if((fields[i]?.type==="combobox"||fields[i]?.type==="checkbox")&&value){ const chosen=value.split(",").map(normV).filter(Boolean); const wanted=exp.split(",").map(normV).filter(Boolean); if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")))) return false } return true })
   if (mismatch || submit.matches(":disabled")) {
     return review("Review the completed application and correct any invalid fields.")
   }

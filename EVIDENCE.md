@@ -884,3 +884,24 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   retry + same-board document fallback, fill retry then exact failure.
   Regression tests added in answers + agent suites. Live re-test pending
   deploy; tests not run in this environment (see commit report).
+
+## Task 43 — Phone Country fill fail, skills + common fields (29 Dec 2026)
+- Live NICE run failed "Could not fill required field: Phone — Country"
+  even though the answer was known. User ordered: check real job-form
+  questions, automate skills etc., all common dropdown/radio/checkbox
+  fields, never stuck.
+- Root causes: react-select combobox does not filter on fill(), search
+  terms appended without clearing, "India +91" is not a substring of
+  "India (+91)", typed text passed the read-back check unselected,
+  hidden consent checkboxes were skipped by inspection, work-auth
+  yes/no was shadowed by the free-text branch.
+- Fix: type-to-select combobox with clear + plain-name-first search +
+  exact visible option + selection verification; skills multi-select
+  and checkbox groups; common-field automation in answers (source,
+  work auth/sponsorship, based-in, EEO decline, consent, preferred
+  name, phone type, field of study, notice/experience variants);
+  hidden radio/checkbox kept as fields with label-click fallback.
+- Verification: root tsc passes; agent + queue + answers tests 37/37
+  pass with sandboxed Chromium, including new react-select Phone
+  Country + skills and common dropdown/radio/checkbox regressions.
+  Live board re-test pending deploy.

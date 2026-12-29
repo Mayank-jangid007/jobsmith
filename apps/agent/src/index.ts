@@ -185,7 +185,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         if (g) { answer = { kind: "answer", value: g, source: "saved" }; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
       if (answer.kind === "input" || !answer.value.trim() ||
-          (field.options && field.type !== "combobox" && field.options.filter(option => option === answer.value).length !== 1)) {
+          (field.options && field.type !== "combobox" && field.type !== "checkbox" &&
+           field.options.filter(option => option === answer.value).length !== 1)) {
         // Unknown optional fields are left blank; only required ones pause
         // the run to ask the user (tracker question + email notification).
         if (!field.required) { values.push(""); continue }
@@ -203,34 +204,101 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     try {
     if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
     else if (field.type === "radio" || field.type === "checkbox") {
-      const optionIndex = field.options?.indexOf(values[i]!) ?? -1
-      if (optionIndex < 0) continue
-      await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`).nth(optionIndex).check()
+      // Checkbox groups (skills, consent) can need several boxes; radio
+      // exactly one. Custom-styled boards hide the real input, so a failed
+      // check() falls back to clicking its label instead of failing.
+      const wanted = field.type === "checkbox"
+        ? values[i]!.split(",").map(s => s.trim()).filter(Boolean) : [values[i]!]
+      const group = page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`)
+      let checked = 0
+      for (const want of wanted) {
+        const optionIndex = field.options?.indexOf(want) ?? -1
+        if (optionIndex < 0) continue
+        const box = group.nth(optionIndex)
+        try { await box.check({ timeout: 3_000 }) }
+        catch {
+          const id = await box.getAttribute("id").catch(() => null)
+          const label = id ? page.locator(`label[for=${JSON.stringify(id)}]`) : null
+          if (label && await label.count()) await label.first().click({ timeout: 3_000 })
+          else await box.evaluate(el => (el as HTMLElement).click())
+        }
+        if (await box.isChecked().catch(() => false)) checked++
+      }
+      if (!checked) throw new Error("no option checked: " + field.text)
     }
     else if (field.type === "combobox") {
+      // React-select comboboxes (Greenhouse Phone — Country, skills) do not
+      // filter on Playwright fill(): the controlled input reverts and the
+      // option list never opens, so the known answer "failed to fill".
+      // Type real keys, clear between search terms (appending terms
+      // filtered the list to nothing), search the plain name first
+      // ("India" matches "India (+91)"; "India +91" as a substring does
+      // not), click only a normalized-exact visible option, and verify
+      // the selection landed in the single/multi-value element.
       const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-      // Typing the full saved spelling can filter the list to nothing when
-      // the board spells it differently ("India+91" typed, "India +91"
-      // offered). Retry with looser search terms and pick by normalized
-      // equality, so the exact board option is what gets selected.
-      const searches = [...new Set([values[i]!, norm(values[i]!),
-        norm(values[i]!).split(" ").find(t => /[a-z]/.test(t)) ?? values[i]!])]
-      let picked = false
-      for (const term of searches) {
-        if (picked) break
-        await control.click().catch(() => {})
-        await control.fill(term).catch(async () => { await control.pressSequentially(term) })
-        await page.waitForTimeout(800)
-        const opts = page.locator('[role="option"], [role="listbox"] li, .select__option')
-        const count = await opts.count().catch(() => 0)
-        for (let o = 0; o < Math.min(count, 80); o++) {
-          const txt = (await opts.nth(o).innerText().catch(() => "")).trim()
-          if (norm(txt) === norm(values[i]!) || norm(txt).startsWith(norm(values[i]!) + " ")) { await opts.nth(o).click(); picked = true; break }
+      const tokenSet = (v: string) => norm(v).split(" ").filter(Boolean).sort().join(" ")
+      const matches = (option: string, wanted: string) =>
+        norm(option) === norm(wanted) || tokenSet(option) === tokenSet(wanted) ||
+        norm(option).startsWith(norm(wanted) + " ")
+      const selectedText = () => control.evaluate(el => {
+        const box = el.closest("[class*='select' i], [class*='combobox' i]") ?? el.parentElement
+        const chips = Array.from(box?.querySelectorAll(
+          "[class*='multiValue' i], [class*='multi-value' i], [class*='singleValue' i], [class*='single-value' i]") ?? [])
+          .map(n => n.textContent?.trim() ?? "").filter(Boolean)
+        return chips.join(", ")
+      }).catch(() => "")
+      const pickOne = async (wanted: string): Promise<boolean> => {
+        const alpha = wanted.replace(/\+?\d[\d\s-]*$/g, "").trim()
+        const searches = [...new Set([alpha, wanted, norm(wanted),
+          norm(wanted).split(" ").find(t => /[a-z]/.test(t)) ?? wanted].filter(Boolean))]
+        for (const term of searches) {
+          await control.scrollIntoViewIfNeeded().catch(() => {})
+          await control.click({ timeout: 3_000 }).catch(async () => {
+            await control.evaluate(el => (el as HTMLElement).focus()).catch(() => {})
+          })
+          await control.press("Control+A").catch(() => {})
+          await control.press("Backspace").catch(() => {})
+          await control.pressSequentially(term, { delay: 30 }).catch(() => {})
+          // Options render async after typing; poll briefly for visible ones.
+          let visible: { index: number; text: string }[] = []
+          for (let waited = 0; waited < 2_500 && !visible.length; waited += 250) {
+            await page.waitForTimeout(250)
+            visible = await page.evaluate(() =>
+              Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, .select__option'))
+                .map((el, index) => ({ index, text: el.textContent?.trim() ?? "",
+                  shown: el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
+                    getComputedStyle(el).visibility !== "hidden" }))
+                .filter(o => o.shown && o.text)
+                .map(({ index, text }) => ({ index, text }))).catch(() => [])
+          }
+          const hit = visible.find(o => matches(o.text, wanted))
+          if (hit) {
+            await page.locator('[role="option"], [role="listbox"] li, .select__option')
+              .nth(hit.index).click({ timeout: 3_000 }).catch(() => {})
+            await page.waitForTimeout(300)
+            const chosen = await selectedText()
+            if (chosen && chosen.split(",").some(part => matches(part, wanted))) return true
+            if (!chosen && (await control.inputValue().catch(() => "")) &&
+                matches(await control.inputValue().catch(() => ""), wanted)) return true
+          }
         }
+        return false
       }
-      // Never fall back to the first option: a wrong country/city answer is
-      // worse than a pause. Leave the typed value; final validation decides.
-      if (!picked) await control.press("Enter").catch(() => {})
+      const value = values[i]!
+      const multi = /skill|technolog|framework|language|expertise|competenc/i.test(field.text) &&
+        value.includes(",")
+      if (multi) {
+        // Skills multi-select: pick each provided skill; boards that lack
+        // one skill option must not lose the rest. Zero picked = failure.
+        let pickedCount = 0
+        for (const part of value.split(",").map(s => s.trim()).filter(Boolean).slice(0, 12))
+          if (await pickOne(part)) pickedCount++
+        if (!pickedCount) throw new Error("no skill option matched: " + field.text)
+      } else if (!await pickOne(value)) {
+        // Never fall back to the first option or blind Enter: a wrong
+        // country/city is worse than an exact failure the user can retry.
+        throw new Error("combobox option not selected: " + field.text)
+      }
     }
     else if (field.options) await control.selectOption({ label: values[i]! }).catch(async () => {
       const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
@@ -245,7 +313,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // identically. Retry once by typing, then fail with the exact field
       // so Retry/reporting shows a real error instead of a stuck question.
       let filled = false
-      if (field.type !== "file" && field.type !== "radio" && field.type !== "checkbox" && !field.options) {
+      // Comboboxes already tried every search term above; typing the value
+      // without selecting an option is not filled, it just looks filled.
+      if (field.type !== "file" && field.type !== "radio" && field.type !== "checkbox" &&
+          field.type !== "combobox" && !field.options) {
         try {
           await control.click({ timeout: 3_000 })
           await control.pressSequentially(values[i]!, { delay: 10 })

@@ -220,3 +220,27 @@ expected tracker outcome.
 - A known answer that fails to fill retries by typing once, then fails
   with the exact field name. It never pauses to re-ask the same question:
   re-asking a known answer is a stuck loop, not a question.
+
+## Task 43 — combobox selection and common fields (29 Dec 2026)
+- React-select comboboxes (Phone — Country, skills) are filled by typing
+  real keys, never fill(): the controlled input reverts fill() and the
+  list never filters. Clear between search terms, search the plain name
+  first ("India" matches "India (+91)"), click only a normalized-exact
+  visible option, and verify the single/multi-value element holds it.
+  Typed-but-unselected text is not a selection and must fail the
+  read-back check, never submit.
+- Skills multi-select/checkbox groups: pick/check every provided skill
+  the board offers; partial picks are fine, zero picks fail exactly.
+- Common ATS fields automate from provided data: preferred name,
+  candidate location, phone type, field of study, source/how-heard
+  (job board), work-authorization and sponsorship yes/no derived from
+  the profile authorization country vs the job country, based-in city
+  yes/no, on-site willingness, notice Immediate = 0 days option,
+  experience in months, CTC expectation variants.
+- Voluntary self-ID (gender/race/veteran/disability) picks the decline
+  option when offered; a saved answer always wins over decline.
+- Consent/privacy/terms checkboxes are agreed; hidden custom
+  radio/checkbox inputs are still fields (label-click fallback), or
+  required consent silently blocks submit forever.
+- Genuinely personal unknowns (relatives, other offers, familiarity)
+  still pause and ask once; the saved answer is reused after that.

@@ -42,7 +42,7 @@ export type AnswerProvider = (
 >
 
 function key(text: string) {
-  return text.trim().replace(/\s+/g, " ").replace(/\s*\*$/, "")
+  return text.trim().replace(/\s+/g, " ").replace(/\s*\*$/, "").replace(/\?$/, "")
     .replace(/\s*\((?:required|optional)\)\s*$/i, "").replace(/:$/, "").toLowerCase()
 }
 
@@ -143,6 +143,13 @@ function matchOption(value: string, options: readonly string[]) {
   const contains = options.filter(option => hasPhrase(tokens(option), tokens(value)) ||
     hasPhrase(tokens(value), tokens(option)))
   if (contains.length === 1 && norm(value).length >= 2) return contains[0]
+  // "Immediate" availability is the 0-days notice option boards offer;
+  // without this mapping the known answer paused as an unknown question.
+  if (/^(?:immediate|immediately|0|0 days|no notice(?: period)?|none)$/.test(norm(value))) {
+    const zero = options.filter(option =>
+      /^(?:immediate|immediately|0|0 days|no notice(?: period)?|none|less than \d+ days?)$/.test(norm(option)))
+    if (zero.length === 1) return zero[0]
+  }
   const lpa = value.match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
   if (lpa) {
     const n = Number(lpa[1])
@@ -205,7 +212,7 @@ function fromResume(profile: ApplicationProfile, label: string): string | undefi
   return undefined
 }
 
-export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, question) => {
+export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, question) => {
   const input = { kind: "input", question } as const
   const label = key(question.text)
   if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input
@@ -229,10 +236,19 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label)) known = profile.phone
     else if (/^(?:current )?(?:location|city)$|^where (?:are you (?:currently )?(?:located|based)|do you (?:currently )?live)$/.test(label)) known = profile.location
     else if (/^(?:notice period|availability|earliest (?:start|joining) date|when can you (?:start|join))$/.test(label)) known = profile.availability
-    else if (/expected (?:salary|ctc|compensation)|salary expectation/.test(label)) known = profile.expectedCtc
-    else if (/authori[sz]ed to work|work authori[sz]ation/.test(label)) known = profile.workAuthorization
-    else if (/^(?:total )?(?:years of experience|experience in years)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
-    else if (/^(?:skills|technical skills|key skills|primary skills)$/.test(label) && profile.skills?.length) known = profile.skills.join(", ")
+    else if (/expected (?:salary|ctc|compensation)|(?:salary|ctc|compensation) expectation/.test(label)) known = profile.expectedCtc
+    else if (/authori[sz]ed to work|work authori[sz]ation/.test(label) &&
+      !question.options?.some(o => /^(?:yes|no)$/i.test(o.trim()))) known = profile.workAuthorization
+    else if (/^(?:total )?(?:work )?experience(?: in months| \(in months\))$/.test(label) && profile.yearsExperience!==undefined) known = String(Math.round(profile.yearsExperience * 12))
+    else if (/^(?:total )?(?:years of (?:work )?experience|experience in years|work experience(?: in years| \(in years\))?|how many years of (?:work )?experience do you have)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
+    else if (/^primary skill$/.test(label) && profile.skills?.length) known = profile.skills[0]
+    else if (/^(?:skills?|technical skills?|key skills?|primary skills?|core skills?|skill set|skills (?:and|&) expertise|areas? of expertise|core competencies|technologies|tech stack|tools (?:and|&) technologies|languages (?:and|&) frameworks|programming languages|frameworks|what are your (?:technical )?skills|list your (?:technical )?skills|your skills)$/.test(label) && profile.skills?.length) {
+      // Checkbox/dropdown skill groups: answer with the board options the
+      // profile actually has, so fill can check each one.
+      const offered = question.options?.filter(o =>
+        profile.skills!.some(s => norm(s) === norm(o)))
+      known = offered?.length ? offered.join(", ") : profile.skills.join(", ")
+    }
     else if (/^(?:current )?(?:company|employer|organization|organisation)(?: name)?$/.test(label))
       known = profile.headline?.match(/@\s*(.+)$/)?.[1]?.trim() ?? fromResume(profile, label)
     else if (/^(?:state|province)$/.test(label)) known = profile.location?.split(",").map(s=>s.trim()).filter(Boolean)[1]
@@ -251,7 +267,51 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
       const hit = profile.skills.find(skill => label.includes(skill.toLowerCase()))
       if (hit) known = "Yes"
     }
-    else if (/^(?:summary|professional summary|about you|tell us about yourself|cover letter|why (?:do you want|are you interested).{0,40})$/.test(label)) known = profile.summary
+    else if (/^(?:preferred name|what (?:do you|would you) (?:like|prefer) to be called)$/.test(label))
+      known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
+    else if (/^(?:candidate location|where are you (?:currently )?(?:based|located)|current residence)$/.test(label)) known = profile.location
+    else if (/^phone type$/.test(label)) known = question.options?.find(o => /mobile|cell/i.test(o)) ?? "Mobile"
+    else if (/^(?:salary )?currency$/.test(label) && /india|gurugram|gurgaon|bengaluru|hyderabad|pune|mumbai|delhi/i.test(profile.location ?? ""))
+      known = question.options?.find(o => /\b(?:inr|rupees?)\b/i.test(o)) ?? "INR"
+    else if (/^(?:field of study|major|speciali[sz]ation|branch)$/.test(label))
+      known = ((profile.education ?? "") + " " + (profile.resumeText ?? ""))
+        .match(/(computer applications|computer science|information technology)/i)?.[1]
+        ?? (/\bBCA\b/i.test((profile.education ?? "") + " " + (profile.resumeText ?? "")) ? "Computer Applications" : undefined)
+    else if (/how did you (?:hear|find)|where did you (?:hear|find)|source of application|referral source/.test(label)) {
+      // Not a personal fact: the agent found the job on a job board.
+      // Picking the honest generic option beats pausing every run.
+      const prefs = [/job board/i, /linkedin/i, /company (?:website|careers)/i, /careers page/i, /^other$/i]
+      known = prefs.map(p => question.options?.find(o => p.test(o))).find(Boolean) ?? "Job board"
+    }
+    else if (/gender|race|ethnic|veteran|disability|sexual orientation/.test(label) && question.options?.length)
+      // Voluntary self-ID: decline when the board offers it. A saved
+      // answer still wins over this (saved is checked first below).
+      known = question.options.find(o => /decline|prefer not|do not wish|not wish to/i.test(o))
+    else if (/consent|i agree|agree to|privacy (?:policy|notice)|data (?:processing|protection)|terms (?:and|&) conditions/.test(label))
+      known = question.options?.length === 1 ? question.options[0]
+        : question.options?.find(o => /^(?:yes|i agree|agree|accept)$/i.test(o.trim())) ?? "Yes"
+    else if (/legally authori[sz]ed to work|authori[sz]ed to work in|eligible to work in|right to work in/.test(label) && profile.workAuthorization) {
+      const countries = ["india", "united states", "usa", "united kingdom", "uk", "germany", "canada", "australia", "singapore", "uae", "dubai"]
+      const asked = countries.find(c => label.includes(c))
+      const held = countries.filter(c => profile.workAuthorization!.toLowerCase().includes(c))
+      if (asked && held.length) known = held.includes(asked) ? "Yes" : "No"
+    }
+    else if (/require (?:visa )?sponsorship|sponsorship (?:now|in the future)|need (?:visa )?sponsorship/.test(label) && profile.workAuthorization) {
+      const countries = ["india", "united states", "usa", "united kingdom", "uk", "germany", "canada", "australia", "singapore", "uae", "dubai"]
+      const where = ((job as { location?: string }).location ?? "").toLowerCase()
+      const jobCountry = countries.find(c => where.includes(c)) ??
+        (/pune|bengaluru|bangalore|hyderabad|gurugram|gurgaon|mumbai|delhi|chennai|kolkata|india/i.test(where) ? "india" : undefined)
+      const held = countries.filter(c => profile.workAuthorization!.toLowerCase().includes(c))
+      if (jobCountry && held.length) known = held.includes(jobCountry) ? "No" : "Yes"
+    }
+    else if (/(?:currently )?(?:based|located|living) in|do you (?:currently )?live in/.test(label)) {
+      const cities = ["pune", "bengaluru", "bangalore", "hyderabad", "gurugram", "gurgaon", "mumbai", "delhi", "chennai", "kolkata", "jodhpur", "jaipur", "ahmedabad", "noida", "remote"]
+      const asked = cities.find(c => label.includes(c))
+      if (asked && profile.location) known = profile.location.toLowerCase().includes(asked) ? "Yes" : "No"
+    }
+    else if (/willing to work (?:from|in) (?:the )?office|work on[- ]?site|onsite|in[- ]office/.test(label) && profile.workMode)
+      known = /any|on[- ]?site|hybrid|office/i.test(profile.workMode) ? "Yes" : undefined
+    else if (/^(?:summary|professional summary|about you|tell us about yourself|cover letter|additional information|anything else (?:you|we).{0,30}|why (?:do you want|are you interested|us|join|this (?:role|company|position)).{0,40})$/.test(label)) known = profile.summary
     else if (/^(?:education|highest education)$/.test(label)) known = profile.education ?? fromResume(profile, "degree")
   }
   // Canonical question identity: boards reword the same field between runs
@@ -302,6 +362,11 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     (known && source === "profile" && variants.includes(known) ? known : variants[0])
   if (!value) return input
   if (question.options) {
+    // Multi-select answer (skills checkbox group): every part is a board
+    // option, fill checks each. Single-option matching would pause it.
+    const parts = value.split(",").map(s => s.trim()).filter(Boolean)
+    if (parts.length > 1 && parts.every(p => question.options!.includes(p)))
+      return { kind: "answer", value, source }
     const option = matchOption(value, question.options)
     if (!option) return input
     return { kind: "answer", value: option, source }
