@@ -153,6 +153,21 @@ export function PaidPanel() {
     finally { await load(true); setBusy(false) }
   }
 
+  async function removeRun(run: Run) {
+    if (!window.confirm(`Remove this application from your tracker?\n\n${run.title} — ${run.company}\n\nThe agent will stop here and this entry will be deleted. This cannot be undone.`)) return
+    setBusy(true)
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "remove" }) })
+      const data = await response.json()
+      if (response.ok && data?.removed === true) {
+        setState(current => current && { ...current, runs: current.runs.filter(item => item.id !== run.id) })
+        setMessage("Application removed from your tracker.")
+      } else setMessage(data?.error || "Could not remove. Check the tracker.")
+    } catch { setMessage("Remove status unknown. Check the tracker.") }
+    finally { await load(true); setBusy(false) }
+  }
+
   async function submit(run: Run) {
     setBusy(true)
     try {
@@ -301,6 +316,13 @@ export function PaidPanel() {
                       onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />
                   )}
                   <button className="secondary" disabled={busy || !answers[run.id]?.trim()} onClick={() => submit(run)}>Save &amp; re-queue</button>
+                </div>
+              )}
+              {["paused","unconfirmed","failed"].includes(run.status) && (
+                <div className="mt-3 flex justify-end">
+                  <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
+                    Stop &amp; remove from tracker
+                  </button>
                 </div>
               )}
             </article>

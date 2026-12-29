@@ -36,6 +36,13 @@ async function resumeApplication(request: Request) {
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
+  if (body.action === "remove") {
+    const removed = await db.execute(sql`
+      DELETE FROM application_run WHERE id = ${runId} AND "userId" = ${user.id}
+        AND status IN ('paused', 'unconfirmed', 'failed') RETURNING id`)
+    if (!removed.rows.length) return NextResponse.json({ error: "Only paused, unconfirmed or failed applications can be removed." }, { status: 409 })
+    return NextResponse.json({ ok: true, removed: true })
+  }
   const [run] = await db.select().from(applicationRuns).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
   if (body.action === "captcha-done" || body.action === "resume-done") {
     if (!run || !pausedResume(run)) return NextResponse.json({ error: "This run is not waiting for you to resume it." }, { status: 409 })
