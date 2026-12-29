@@ -20,3 +20,11 @@ Each context closes after the run, so login sessions do not persist.
 For the offline browser tests, install Chromium as described in
 `docs/decisions.md`. The test transport serves local HTML and disables
 network access in the browser context.
+
+## Railway worker
+
+The queue worker runs on Railway, where `systemd-run` is not available.
+It detects that and spawns each apply run directly instead, so a missing
+systemd binary never interrupts a queued application. Railway deploys
+the worker from the `main` branch of this repository; after granting the
+Railway GitHub app access to this repo, a push to `main` redeploys it.
