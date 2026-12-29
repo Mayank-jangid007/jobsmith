@@ -25,8 +25,47 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const hints = Array.from(document.querySelectorAll("input, textarea, select")).map(control =>
     ["aria-label", "placeholder", "autocomplete"].map(name => control.getAttribute(name)).join(" "))
   const text = [document.body.innerText, ...hints].join("\n")
-  if (/captcha|verify (?:that )?you(?:'re| are) human|not a robot/i.test(text) ||
-      document.querySelector('[data-sitekey], [class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i], [name*="captcha" i], .cf-turnstile')) {
+  // Only pause for a VISIBLE captcha challenge. Ashby (and many boards)
+  // embed invisible reCAPTCHA/hCaptcha/Turnstile: a hidden sitekey element,
+  // a 0x0 iframe, a hidden response textarea and a "protected by
+  // reCAPTCHA" footer. None of that needs the user - it resolves itself on
+  // submit. Pausing on mere presence false-paused every Ashby application.
+  const visibleChallenge = (element: Element): boolean => {
+    if (element.getAttribute("data-size") === "invisible") return false
+    if ((element as HTMLInputElement).type === "hidden") return false
+    // The reCAPTCHA badge iframe and hidden response fields are not a
+    // challenge the user can act on.
+    if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(
+      element.getAttribute("name") ?? "")) return false
+    // The floating reCAPTCHA badge is branding, not a challenge.
+    if (element.closest(".grecaptcha-badge")) return false
+    // A wrapper around an invisible widget is not itself a challenge.
+    if (element.tagName !== "IFRAME" &&
+        element.querySelector('[data-size="invisible"]') &&
+        !Array.from(element.querySelectorAll("iframe")).some(frame =>
+          !frame.closest(".grecaptcha-badge") &&
+          frame.getBoundingClientRect().width >= 50 &&
+          frame.getBoundingClientRect().height >= 30)) return false
+    const rect = element.getBoundingClientRect()
+    if (rect.width < 50 || rect.height < 30) return false
+    const style = getComputedStyle(element)
+    if (style.display === "none" || style.visibility === "hidden" ||
+        Number(style.opacity) === 0) return false
+    // A visible widget inside a hidden/invisible ancestor is not shown.
+    let node: Element | null = element
+    while (node) {
+      const nodeStyle = getComputedStyle(node)
+      if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden") return false
+      node = node.parentElement
+    }
+    return true
+  }
+  const captchaElements = Array.from(document.querySelectorAll(
+    '[data-sitekey], [class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i], iframe[src*="recaptcha" i], iframe[title*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[title*="hcaptcha" i], [name*="captcha" i], .cf-turnstile, .g-recaptcha, .h-captcha'))
+  // Visible challenge text only: ignore the invisible-captcha footer
+  // ("protected by reCAPTCHA", Privacy/Terms) and bare "captcha" mentions.
+  const challengeText = /verify (?:that )?you(?:'re| are) human|not a robot|complete the captcha|solve the captcha|enter the captcha|i'?m not a robot/i.test(text)
+  if (challengeText || captchaElements.some(visibleChallenge)) {
     return pause({ kind: "captcha", text: "Complete the CAPTCHA on the company board." })
   }
   if (/\botp\b|one[- ]time[- ](?:code|pass\w*)|verification code|authentication code|passcode/i.test(text) ||
