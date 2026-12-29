@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm"
 import { secretMatches, validateWorkerOutcome } from "../../../../lib/paid/logic"
 import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
+import { notifyAgentStopped } from "../../../../lib/paid/notify"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -21,5 +22,14 @@ export async function POST(request: Request) {
     updatedAt: new Date(),
   }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId), eq(applicationRuns.status, "claimed"))).returning()
   if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
+  // The claimed -> paused/failed/unconfirmed transition above happens once
+  // per pause, so this email is sent once per pause. Never blocks the reply.
+  if (outcome.state === "paused" || outcome.state === "failed" || outcome.state === "unconfirmed") {
+    await notifyAgentStopped({
+      userId: updated.userId, company: updated.company, title: updated.title,
+      kind: outcome.state === "paused" ? (outcome.pending.kind === "captcha" ? "captcha" : "question") : outcome.state,
+      detail: outcome.state === "paused" ? outcome.pending.text : outcome.reason,
+    })
+  }
   return NextResponse.json({ ok: true, run: updated })
 }
