@@ -15,7 +15,9 @@ type Db = NonNullable<ReturnType<typeof getDb>>
 // every read/write so profile storage self-heals instead of failing with a
 // masked "migration is pending" error.
 async function ensureProfileStorage(db: Db) {
-  await db.execute(sql`
+  // Each heal step is independent: one failing DDL must never block the save.
+  const step = async (q: ReturnType<typeof sql>) => { try { await db.execute(q) } catch (e) { console.error("[profile] heal step failed:", e) } }
+  await step(sql`
     CREATE TABLE IF NOT EXISTS "profile" (
       "userId" text PRIMARY KEY NOT NULL REFERENCES "user"("id") ON DELETE cascade,
       "name" text, "headline" text, "email" text, "phone" text, "location" text,
@@ -30,7 +32,7 @@ async function ensureProfileStorage(db: Db) {
       "resumeData" text, "resumeMediaType" text,
       "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now()
     )`)
-  await db.execute(sql`
+  await step(sql`
     ALTER TABLE "profile"
       ADD COLUMN IF NOT EXISTS "name" text,
       ADD COLUMN IF NOT EXISTS "headline" text,
@@ -57,7 +59,7 @@ async function ensureProfileStorage(db: Db) {
   // Hand-provisioned table may differ deeper: extra NOT NULL columns with no
   // default (e.g. an "id" PK), wrong column types, or no unique constraint on
   // userId (which makes ON CONFLICT ("userId") fail with 42P10). Heal all three.
-  await db.execute(sql`
+  await step(sql`
     DO $heal$
     DECLARE col record;
     BEGIN
@@ -66,6 +68,7 @@ async function ensureProfileStorage(db: Db) {
         WHERE table_schema = 'public' AND table_name = 'profile'
           AND is_nullable = 'NO' AND column_default IS NULL
           AND column_name NOT IN ('userId','skills','links','targetRoles','preferredCities')
+          AND column_name NOT IN (SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indrelid='"profile"'::regclass AND i.indisprimary)
       LOOP
         EXECUTE format('ALTER TABLE "profile" ALTER COLUMN %I DROP NOT NULL', col.column_name);
       END LOOP;
@@ -98,6 +101,7 @@ async function ensureProfileStorage(db: Db) {
 // prefer the row matching the session email, otherwise create the row for the
 // session id (OAuth/JWT sessions can carry an id with no matching row).
 async function resolveUserId(db: Db): Promise<string | null> {
+  try { await db.execute(sql`ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "name" text, ADD COLUMN IF NOT EXISTS "email" text`) } catch {}
   const session = await getSessionSafe()
   if (!session?.user) return null
   const email = session.user.email ?? null
