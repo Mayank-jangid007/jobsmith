@@ -201,3 +201,22 @@ expected tracker outcome.
 - Claim sends the FULL saved profile; run.ts must pass ALL of it to the agent (resumeText, targetRoles, preferredCities, workMode included). Dropping a provided field and then asking the user for it is a bug.
 - Answer order: saved answer / profile field -> derived from location/phone -> extracted from resumeText (current employer, degree, college/university, graduation year, CGPA, projects, current pay only if written) -> Gemini mapping over profile+resumeText -> ask user.
 - Ask ONLY what is genuinely not in provided data (e.g. relatives at company, other offers, familiarity). Never invent; no resume match = pause and ask.
+
+## No-stuck rule (Task 42)
+- Automate from provided data first: saved answer (user's explicit word,
+  wins over profile/resume extraction) -> profile -> derived -> resumeText
+  extraction -> Gemini mapping. Ask ONLY a genuinely unknown question.
+- Question identity is canonical (employer=company, compensation=salary,
+  legend prefixes and required markers ignored): a reworded field must
+  reuse the saved answer, never re-ask it. Newest saved value wins.
+- Combobox options come only from that control's own listbox
+  (aria-controls/aria-owns/container listbox). Scanning the document for
+  [role=option] gave Yes/No questions the phone-country dial-code list.
+  Closed combobox = no options = free-text question. Tracker/server also
+  reject a stale dial-code option list on a non-country question.
+- page.goto transient failures (ERR_FAILED/network/timeout) retry up to
+  3 times pre-submit; a same-board document GET whose route fetch fails
+  loads directly instead of aborting into ERR_FAILED.
+- A known answer that fails to fill retries by typing once, then fails
+  with the exact field name. It never pauses to re-ask the same question:
+  re-asking a known answer is a stuck loop, not a question.

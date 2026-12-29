@@ -188,7 +188,13 @@ export function screeningAnswer(run: {
   const answer = value.trim()
   if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(run.pendingQuestion)) return null
   const options = proof.pending.options
-  if (options && options.filter(option => option === answer).length !== 1) return null
+  // Stale pauses captured before the combobox fix carry the Phone Country
+  // dial-code list as options for unrelated Yes/No questions. Forcing a
+  // pick from that list saves a wrong answer; accept free text instead.
+  const bogusDialCodes = !!options && options.length >= 5 &&
+    options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(options.length * 0.8) &&
+    !/phone|country|dial|calling code/i.test(run.pendingQuestion)
+  if (options && !bogusDialCodes && options.filter(option => option === answer).length !== 1) return null
   return answer
 }
 

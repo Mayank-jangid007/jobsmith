@@ -318,7 +318,9 @@ export function PaidPanel() {
               )}
               {active && state.queueReady && run.status === "paused" && ["question","review"].includes(run.stopReason ?? "") && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  {run.proof?.pending?.options ? (
+                  {run.proof?.pending?.options && !(run.proof.pending.options.length >= 5 &&
+                    run.proof.pending.options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(run.proof.pending.options.length * 0.8) &&
+                    !/phone|country|dial|calling code/i.test(run.pendingQuestion)) ? (
                     <select className="field mt-0 flex-1" aria-label={run.pendingQuestion} value={answers[run.id] ?? ""}
                       onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))}>
                       <option value="">Choose your answer</option>
