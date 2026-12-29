@@ -70,7 +70,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
       })
       const data = await response.json()
       setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent."
-        : `${data.error || "Could not save profile"}. Your copy is saved in this browser.`)
+        : `${data.error || "Could not save profile"}${data.detail ? ` (${data.detail})` : ""}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
     finally { setBusy(false) }
   }

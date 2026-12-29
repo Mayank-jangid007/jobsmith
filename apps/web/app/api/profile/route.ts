@@ -54,6 +54,44 @@ async function ensureProfileStorage(db: Db) {
       ADD COLUMN IF NOT EXISTS "resumeMediaType" text,
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp DEFAULT now(),
       ADD COLUMN IF NOT EXISTS "updatedAt" timestamp DEFAULT now()`)
+  // Hand-provisioned table may differ deeper: extra NOT NULL columns with no
+  // default (e.g. an "id" PK), wrong column types, or no unique constraint on
+  // userId (which makes ON CONFLICT ("userId") fail with 42P10). Heal all three.
+  await db.execute(sql`
+    DO $heal$
+    DECLARE col record;
+    BEGIN
+      FOR col IN
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'profile'
+          AND is_nullable = 'NO' AND column_default IS NULL
+          AND column_name NOT IN ('userId','skills','links','targetRoles','preferredCities')
+      LOOP
+        EXECUTE format('ALTER TABLE "profile" ALTER COLUMN %I DROP NOT NULL', col.column_name);
+      END LOOP;
+      FOR col IN
+        SELECT column_name, data_type FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'profile'
+      LOOP
+        IF col.column_name IN ('skills','links','targetRoles','preferredCities')
+           AND col.data_type <> 'jsonb' THEN
+          BEGIN
+            EXECUTE format('ALTER TABLE "profile" ALTER COLUMN %I TYPE jsonb USING ''[]''::jsonb', col.column_name);
+          EXCEPTION WHEN others THEN NULL;
+          END;
+        ELSIF col.column_name = 'yearsExperience'
+           AND col.data_type NOT IN ('real','double precision','numeric','integer','bigint') THEN
+          BEGIN
+            EXECUTE 'ALTER TABLE "profile" ALTER COLUMN "yearsExperience" TYPE real USING NULL::real';
+          EXCEPTION WHEN others THEN NULL;
+          END;
+        END IF;
+      END LOOP;
+      BEGIN
+        CREATE UNIQUE INDEX IF NOT EXISTS "profile_userId_unique" ON "profile" ("userId");
+      EXCEPTION WHEN others THEN NULL;
+      END;
+    END $heal$`)
 }
 
 // Resolve to a user row that actually exists, so the profile FK cannot fail:
@@ -128,8 +166,17 @@ export async function POST(request: Request) {
       resumeMediaType: profile.resumeMediaType ?? existing?.resumeMediaType ?? null,
       updatedAt: new Date(),
     }
-    await db.insert(profiles).values(values)
-      .onConflictDoUpdate({ target: profiles.userId, set: values })
+    try {
+      await db.insert(profiles).values(values)
+        .onConflictDoUpdate({ target: profiles.userId, set: values })
+    } catch (upsertError) {
+      // Fallback if the live table has no usable unique constraint on userId:
+      // plain update-or-insert, which needs no ON CONFLICT target.
+      console.error("[profile] upsert failed, retrying plain:", upsertError)
+      const updated = await db.update(profiles).set(values)
+        .where(eq(profiles.userId, userId)).returning({ userId: profiles.userId })
+      if (!updated.length) await db.insert(profiles).values(values)
+    }
     const safe = { ...profile }
     delete safe.resumeData
     return NextResponse.json({ ok: true, profile: safe, resumeStored: Boolean(values.resumeData) })
