@@ -88,7 +88,22 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
 }
 
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
-  const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
+  // Boards intermittently fail the first navigation (net::ERR_FAILED from
+  // a dropped route fetch / CDN reset) and load fine seconds later.
+  // Retrying the same question/run by hand was the only recovery; retry
+  // here instead. Pre-submit only, so a retry can never double-apply.
+  let response: Awaited<ReturnType<Page["goto"]>> | undefined
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      break
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (attempt >= 3 || !/ERR_FAILED|ERR_NETWORK|ERR_CONNECTION|ERR_TIMED_OUT|ERR_ABORTED|Timeout/i.test(message)) throw error
+      deps.onEvent?.("diagnostic", "Page load retry", "attempt " + (attempt + 1) + " of 3")
+      await page.waitForTimeout(1_500 * attempt)
+    }
+  }
   // Emit immediately: the SPA wait below can take ~30s, and emitting only
   // after it made the thread look like the pause came 1s after opening.
   deps.onEvent?.("form-opened", "Form opened", url.hostname)
@@ -225,7 +240,20 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     })
     else await control.fill(values[i]!)
     } catch {
-      if (field.required) return { state: "paused", pending: { kind: "question", text: field.text, ...(field.options && { options: field.options }) } } as const
+      // The answer is already known (saved/profile). Pausing to ask the
+      // same question again loops forever: user re-answers, fill fails
+      // identically. Retry once by typing, then fail with the exact field
+      // so Retry/reporting shows a real error instead of a stuck question.
+      let filled = false
+      if (field.type !== "file" && field.type !== "radio" && field.type !== "checkbox" && !field.options) {
+        try {
+          await control.click({ timeout: 3_000 })
+          await control.pressSequentially(values[i]!, { delay: 10 })
+          filled = true
+        } catch { /* fall through */ }
+      }
+      if (!filled && field.required)
+        return { state: "failed", reason: "Could not fill required field: " + field.text } as const
     }
   }
   const filled = values.filter(Boolean).length
@@ -283,7 +311,12 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
           else await route.abort()
         } else await route.fulfill({ response })
       } catch {
-        await route.abort().catch(() => {})
+        // Aborting the main document navigation is what surfaced as
+        // page.goto net::ERR_FAILED. A same-board document GET may load
+        // directly; inspect() still verifies the final URL is the form.
+        const isDocument = req.resourceType() === "document" && req.method() === "GET" && sameBoard
+        if (isDocument && !serveOffline) await route.continue().catch(() => route.abort().catch(() => {}))
+        else await route.abort().catch(() => {})
       }
     })
     stage = "loading or filling the application form"

@@ -340,3 +340,43 @@ test("controlled queue goes from matched resume through a question to one confir
   for (const field of ["Sam Example", "sam@example.test", "resume.txt", "Night"]) assert.ok(posts[0]!.includes(field))
   assert.equal(browser.contexts().length, 0)
 })
+
+test("closed Yes/No combobox does not inherit phone-country options", async t => {
+  if (!await hasBrowser(t)) return
+  // Greenhouse keeps the phone-country listbox rendered in the DOM while
+  // other comboboxes are closed. Scanning the whole document for options
+  // gave relatives/hybrid questions a dial-code dropdown in the tracker.
+  const { deps, submissions } = fixture(t, `
+    <div role="listbox" id="phone-country-list">
+      <div role="option">India +91</div><div role="option">United States +1</div>
+    </div>
+    <label>Do you have relatives here?
+      <input role="combobox" aria-haspopup="listbox" required></label>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.deepEqual(proof.pending, { kind: "question", text: "Do you have relatives here?" })
+  assert.deepEqual(submissions, [])
+})
+
+test("transient page load failure retries instead of failing the run", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, tracker } = setup(t)
+  deps.getBrowser = async () => browser
+  let visits = 0
+  const submissions: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    visits++
+    if (visits === 1) return route.abort("failed")
+    req.frame().page().on("console", event => { if (event.type() === "log") submissions.push(event.text()) })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <button type="submit">Submit application</button></form>
+      <script>document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); document.body.textContent = "Application received!" })</script>` })
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(visits, 2)
+  assert.deepEqual(tracker.history(key), [proof])
+})
