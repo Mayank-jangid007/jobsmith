@@ -40,3 +40,15 @@ test("unknown, other-user, conflicting, unsupported and sensitive answers reques
     assert.equal((await answer(profile, answers, job, { text: saved.question })).kind, "input")
   }
 })
+
+test("broad labels never borrow a different profile fact", async () => {
+  const rich = { ...profile, fullName: "Sam Example", phone: "+91 99999", location: "Gurugram, Haryana", yearsExperience: 1 }
+  for (const text of ["Manager email", "Emergency contact phone", "Years of experience with React",
+    "Years of relevant experience", "Are you based in India?", "Can you join immediately?"])
+    assert.equal((await answer(rich, [], job, { text })).kind, "input", text)
+  assert.deepEqual(await answer(rich, [], job, { text: "Gender", options: ["Male", "Female"] }),
+    { kind: "input", question: { text: "Gender", options: ["Male", "Female"] } })
+  assert.deepEqual(await answer({ ...rich }, [{ userId: "a", question: "Gender", value: "Male" }], job,
+    { text: "Gender", options: ["Male", "Female"] }),
+    { kind: "answer", value: "Male", source: "saved" })
+})

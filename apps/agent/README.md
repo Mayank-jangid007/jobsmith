@@ -12,10 +12,13 @@ lookup, providers and an `ApplicationTracker` backed by a shared private
 Resolve pending input on the user's side and run again with fresh data.
 Review submitting or unconfirmed entries manually. A retry cannot clear them.
 
-This version supports a single native form on a recognized HTTPS ATS host,
-with labeled text, select and resume controls and a clear submit button.
-It restricts requests to the board origin and blocks redirects. Custom
-domains, embedded forms and unsupported controls require manual review.
+Supported boards: Lever, Greenhouse, Ashby, Workable, SmartRecruiters and
+Recruitee official forms, including SPA forms without a `<form>` element,
+combobox dropdowns, radio/checkbox question groups and resume upload.
+Writes stay inside the same board family; redirects outside it are
+blocked. The full operating rules — pause conditions, answer matching,
+Gemini fallback limits, submit/proof and tracker behaviour — are in
+[RULES.md](RULES.md). Code and RULES.md change together.
 Each context closes after the run, so login sessions do not persist.
 For the offline browser tests, install Chromium as described in
 `docs/decisions.md`. The test transport serves local HTML and disables

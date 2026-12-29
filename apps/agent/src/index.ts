@@ -29,15 +29,24 @@ export interface Dependencies {
 // a required field. Sends question+options+profile facts, must return an
 // exact option or a value copied from profile; never invents credentials.
 async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAnswer[], job: Job,
-  question: { text: string; options?: string[] }): Promise<string | null> {
+  question: { text: string; options?: readonly string[] }): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY
   if (!key || /password|otp|captcha|verification code/i.test(question.text)) return null
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
-  const facts = { name: profile.fullName, email: profile.email, phone: profile.phone, location: profile.location,
-    headline: profile.headline, links: profile.links, summary: profile.summary, education: profile.education,
+  // Send only the facts this field could need. The whole profile (summary,
+  // links, every saved answer) never leaves for a single dropdown.
+  const q = question.text.toLowerCase()
+  const facts: Record<string, unknown> = {
+    name: profile.fullName, email: profile.email, phone: profile.phone,
+    location: profile.location, yearsExperience: profile.yearsExperience,
     expectedCtc: profile.expectedCtc, availability: profile.availability,
-    workAuthorization: profile.workAuthorization, yearsExperience: profile.yearsExperience,
-    saved: saved.map(s => ({ q: s.question, a: s.value })) }
+    workAuthorization: profile.workAuthorization,
+    saved: saved.map(s => ({ q: s.question, a: s.value })),
+  }
+  if (/link|url|website|portfolio|github|linkedin/.test(q)) facts.links = profile.links
+  if (/summary|about|cover|why|describe|tell us/.test(q)) facts.summary = profile.summary
+  if (/education|degree|qualification|college|university/.test(q)) facts.education = profile.education
+  if (/title|role|headline/.test(q)) facts.headline = profile.headline
   const prompt = "Map this job application field to the candidate facts. Reply ONLY JSON {\"value\": string|null}. " +
     "If options are given, value must be exactly one option. Use only facts given; if unknown return null. " +
     "Country/phone-country: derive from phone/location (India +91 if Indian). Yes/No: answer from facts only.\n" +
@@ -54,10 +63,19 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
     const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
     const value = (JSON.parse(text) as { value?: unknown }).value
     if (typeof value !== "string" || !value.trim()) return null
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
     if (question.options && !question.options.includes(value)) {
-      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
       return question.options.find(o => norm(o) === norm(value)) ?? null
     }
+    if (question.options) return value
+    // Free-text values must be grounded: copied from a profile fact or a
+    // saved answer. An invented sentence is rejected and the field pauses
+    // for the user instead of submitting something the candidate never said.
+    const grounded = [...Object.values(facts).flatMap(v =>
+        Array.isArray(v) ? v.map(item => typeof item === "string" ? item : (item as {a?:string}).a ?? "") : [String(v ?? "")]),
+      ...saved.map(item => item.value)]
+    const wanted = norm(value)
+    if (!grounded.some(fact => fact && (norm(fact) === wanted || norm(fact).includes(wanted)))) return null
     return value.trim().slice(0, 2000)
   } catch { return null }
 }
@@ -157,7 +175,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
 
   for (const [i, field] of initial.form.fields.entries()) {
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
-    if (check.kind === "paused" && ["captcha","login","otp"].includes(check.pending.kind)) return { state: "paused", pending: check.pending } as const
+    if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     const control = page.locator("input, textarea, select").nth(field.index)
     if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
@@ -176,9 +194,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       let picked = false
       for (let o = 0; o < Math.min(count, 50); o++) {
         const txt = (await opts.nth(o).innerText().catch(() => "")).trim()
-        if (norm(txt) === norm(values[i]!) || norm(txt).includes(norm(values[i]!))) { await opts.nth(o).click(); picked = true; break }
+        if (norm(txt) === norm(values[i]!) || norm(txt).startsWith(norm(values[i]!) + " ")) { await opts.nth(o).click(); picked = true; break }
       }
-      if (!picked && count) await opts.first().click().catch(() => {})
+      // Never fall back to the first option: a wrong country/city answer is
+      // worse than a pause. Leave the typed value; final validation decides.
       if (!picked) await control.press("Enter").catch(() => {})
     }
     else if (field.options) await control.selectOption({ label: values[i]! }).catch(async () => {
@@ -191,7 +210,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   }
   const filled = values.filter(Boolean).length
   deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
-  return { state: "ready", form: initial.form, values } as const
+  return { state: "ready", form: initial.form, values, url: new URL(page.url()) } as const
 }
 
 export function restrictTabs(context: Pick<BrowserContext, "on">, page: Page) {
@@ -222,8 +241,11 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       // on an Ashby board; elsewhere reads anywhere, writes only to the
       // board origin and only after the submit boundary.
       const target = new URL(req.url())
-      const boardFamily = /(^|\.)(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/i
-      const sameBoard = boardFamily.test(url.hostname) && boardFamily.test(target.hostname)
+      const boardDomain = (host: string) =>
+        host.match(/(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/i)?.[1]?.toLowerCase()
+      // Writes stay on the SAME board family as the official form (Ashby API
+      // for an Ashby form), never to a different board or third party.
+      const sameBoard = !!boardDomain(url.hostname) && boardDomain(url.hostname) === boardDomain(target.hostname)
       const captchaSvc = /(^|\.)(google\.com|gstatic\.com|hcaptcha\.com|cloudflare\.com)$/i.test(target.hostname)
       if (!sameBoard && !captchaSvc && req.method() !== "GET") return route.abort()
       if (captchaSvc && req.method() !== "GET" && !attempted) {
@@ -236,7 +258,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         if (response.status() >= 300 && response.status() < 400) {
           const loc = response.headers()["location"] ?? ""
           const dest = loc ? new URL(loc, req.url()) : null
-          if (dest && /(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com)$/i.test(dest.hostname))
+          if (dest && boardDomain(dest.hostname) && boardDomain(dest.hostname) === boardDomain(url.hostname))
             await route.fulfill({ response })
           else await route.abort()
         } else await route.fulfill({ response })
@@ -249,17 +271,17 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     await restrictTabs(context, page)
     const prepared = await prepare(page, url, request, deps)
     if (prepared.state !== "ready") return prepared
-    if (await page.evaluate(receipt, url.origin)) {
+    if (await page.evaluate(receipt, prepared.url.origin)) {
       return { state: "failed", reason: "Receipt visible before submission." }
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
     deps.onEvent?.("submitting", "Submitting application")
     const result = await page.evaluate(inspect, {
-      url: url.href, form: prepared.form, values: prepared.values,
+      url: prepared.url.href, form: prepared.form, values: prepared.values,
     })
     if (result.kind === "paused") return { state: "paused", pending: result.pending }
-    const handle = await page.waitForFunction(receipt, url.origin, { timeout: 10_000 })
+    const handle = await page.waitForFunction(receipt, prepared.url.origin, { timeout: 10_000 })
     const confirmation = await handle.jsonValue()
     if (confirmation) {
       const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)

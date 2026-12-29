@@ -117,7 +117,6 @@ function fromProfile(profile: ApplicationProfile, label: string) {
     case "total years of experience":
     case "experience":
     case "experience in years":
-    case "years of relevant experience":
       if (profile.yearsExperience !== undefined && Number.isFinite(profile.yearsExperience) &&
           profile.yearsExperience >= 0) return String(profile.yearsExperience)
   }
@@ -131,8 +130,12 @@ function matchOption(value: string, options: readonly string[]) {
   if (exact.length === 1) return exact[0]
   const n = options.filter(option => norm(option) === norm(value))
   if (n.length === 1) return n[0]
-  const contains = options.filter(option => norm(option).includes(norm(value)) || norm(value).includes(norm(option)))
-  if (contains.length === 1 && norm(value).length >= 3) return contains[0]
+  const tokens = (v: string) => norm(v).split(" ").filter(Boolean)
+  const hasPhrase = (haystack: string[], needle: string[]) => needle.length > 0 &&
+    haystack.some((_, i) => needle.every((token, j) => haystack[i + j] === token))
+  const contains = options.filter(option => hasPhrase(tokens(option), tokens(value)) ||
+    hasPhrase(tokens(value), tokens(option)))
+  if (contains.length === 1 && norm(value).length >= 2) return contains[0]
   if (!/^\d+(?:\.\d+)?$/.test(value)) return undefined
   const number = Number(value)
   const matches = options.filter(option => {
@@ -150,20 +153,27 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
   if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input
   let known = fromProfile(profile, label)?.trim()
   if (!known) {
-    if (/phone.*country|country.*phone|dial|calling code/.test(label)) known = /\+91|india/i.test((profile.phone??"")+" "+(profile.location??"")) ? "India +91" : undefined
-    else if (/^country|residence country|current country/.test(label)) known = /india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test(profile.location??"") ? "India" : undefined
-    else if (/first name/.test(label)) known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
-    else if (/last name|surname/.test(label)) known = profile.lastName ?? profile.fullName?.split(/\s+/).slice(1).join(" ")
-    else if (/full name|your name|candidate name/.test(label)) known = profile.fullName
-    else if (/e-?mail/.test(label)) known = profile.email
-    else if (/linkedin/.test(label)) known = linkFor(profile,"linkedin.com")
-    else if (/github/.test(label)) known = linkFor(profile,"github.com")
-    else if (/phone|mobile|telephone|whatsapp/.test(label)) known = profile.phone
-    else if (/location|city|where.*located|based/.test(label)) known = profile.location
-    else if (/notice|availability|start date|join/.test(label)) known = profile.availability
-    else if (/salary|ctc|compensation/.test(label)) known = profile.expectedCtc
-    else if (/authori[sz]ed to work|work authori/.test(label)) known = profile.workAuthorization
-    else if (/years.*experience|experience.*years/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
+    // Fallbacks are anchored on purpose. A broad substring match answers the
+    // wrong question: "Manager email" is not the candidate email, "Years of
+    // experience with React" is not total experience, and "Are you based in
+    // India?" is a yes/no question, not a location field. Anything that does
+    // not clearly ask for a profile fact stays unknown and pauses for input
+    // (or the Gemini mapper, which must ground its value in the profile).
+    const otherPerson = /manager|reference|referral|emergency|parent|guardian|spouse|previous employer|hiring/.test(label)
+    if (/phone.*country|country.*phone|dial(?:ling)? code|calling code|country code/.test(label)) known = /\+91|india/i.test((profile.phone??"")+" "+(profile.location??"")) ? "India +91" : undefined
+    else if (/^(?:current |residence |home )?country(?: of residence)?$/.test(label)) known = /india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test(profile.location??"") ? "India" : undefined
+    else if (!otherPerson && /^(?:your )?first name$/.test(label)) known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
+    else if (!otherPerson && /^(?:your )?(?:last name|surname|family name)$/.test(label)) known = profile.lastName ?? profile.fullName?.split(/\s+/).slice(1).join(" ")
+    else if (!otherPerson && /^(?:your )?(?:full name|name|candidate name|applicant name)$/.test(label)) known = profile.fullName
+    else if (!otherPerson && /^(?:your )?(?:e-?mail(?: address)?|contact e-?mail)$/.test(label)) known = profile.email
+    else if (/linkedin/.test(label) && !otherPerson) known = linkFor(profile,"linkedin.com")
+    else if (/github/.test(label) && !otherPerson) known = linkFor(profile,"github.com")
+    else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label)) known = profile.phone
+    else if (/^(?:current )?(?:location|city)$|^where (?:are you (?:currently )?(?:located|based)|do you (?:currently )?live)$/.test(label)) known = profile.location
+    else if (/^(?:notice period|availability|earliest (?:start|joining) date|when can you (?:start|join))$/.test(label)) known = profile.availability
+    else if (/expected (?:salary|ctc|compensation)|salary expectation/.test(label)) known = profile.expectedCtc
+    else if (/authori[sz]ed to work|work authori[sz]ation/.test(label)) known = profile.workAuthorization
+    else if (/^(?:total )?(?:years of experience|experience in years)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
   }
   const values = new Set(saved
     .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))

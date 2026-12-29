@@ -43,6 +43,8 @@ boards.
 6. No screenshot/vision AI calls. Page text and DOM only.
 7. The apply agent never guesses an answer. Unknown screening question,
    CAPTCHA, OTP, or login wall = stop that application and ask the user.
+   Full agent rules: `apps/agent/RULES.md` — code and rules change
+   together, and every live agent failure becomes a regression test.
 8. Never scrape Naukri/LinkedIn/Internshala. Jobs come from official
    company boards and approved APIs only. Never ask for or store portal
    passwords.

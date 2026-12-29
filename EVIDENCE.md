@@ -835,3 +835,38 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   the install, browser and database retries outside the sandbox. No live
   account, database, Railway execution or form submission was tested.
   No payment, push or deployment. See [RESULT.md](RESULT.md).
+
+## 2026-12-29 — Task 38 · Agent rules written properly + form-rule fixes
+
+- Prompt — "sare rules ache se likhdo": write all Jobsmith agent rules
+  properly, improve form rules, push. Muse Spark, high reasoning.
+- Rules — Added `apps/agent/RULES.md` as the canonical agent rulebook
+  (boards, network, form finding, pause conditions, answer matching,
+  filling, Gemini fallback limits, submit/proof, tracker, regression
+  rule). README and AGENTS.md now point to it; code and rules change
+  together.
+- Bugs found by running the existing suite first: answers broad-match
+  answered "Years of experience with TS" with total years; visible
+  CAPTCHA widget container submitted instead of pausing; CAPTCHA text
+  revealed mid-fill submitted; a field appearing mid-fill failed
+  instead of pausing; queue test transport did not handle /event;
+  queue limit test still expected RuntimeMaxSec=120 after the 300s
+  change; root typecheck failed on Gemini question options type.
+- Fixes — Anchored answer-label matching (manager/emergency contact,
+  skill-specific years, yes/no location/join questions no longer borrow
+  profile facts); token-boundary option matching (Male != Female);
+  known captcha widget containers pause, invisible ones do not;
+  login/OTP pause only on visible credential controls, not nav links;
+  synthetic-form detection requires file/Ashby markers; shadow DOM
+  pauses only with real form controls; unsupported optional controls
+  skip; mid-fill new fields pause as questions; combobox never falls
+  back to first option; network writes/redirects stay in the same
+  board family; final form URL (SmartRecruiters oneclick) used for
+  submit/receipt; Gemini sends only field-relevant facts and free-text
+  values must be grounded in profile/saved answers.
+- Verification — Root `tsc --noEmit` passes. Agent + answers + queue
+  tests: 28 run, 28 pass with the sandboxed Chromium
+  (TEST_CHROMIUM_EXECUTABLE), including new regressions for sign-in nav
+  + invisible captcha + optional date field, and broad-label answers.
+  No live employer submission in this task; live board outcome still
+  needs one real run after deploy.

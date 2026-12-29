@@ -1,0 +1,192 @@
+# Jobsmith apply-agent rules
+
+These are the operating rules for the Paid auto-apply agent
+(`apps/agent`, `packages/answers`, `packages/core/src/official.ts`).
+Code and this file must agree. When a rule changes, change both in the
+same commit and add a regression test for the failure that caused it.
+
+## 1. What the agent is
+
+- Playwright + headless Chromium fills the official company form.
+  One isolated browser context per run; the context closes after the run.
+- Deterministic rules run first. Gemini is only a field-mapping fallback
+  when the rules cannot answer a required field (section 8).
+- No screenshot/vision AI. Page text and DOM only.
+- The agent never guesses. Unknown, ambiguous or sensitive input pauses
+  the application and asks the user in the tracker.
+
+## 2. Where it may apply
+
+- Only approved official ATS boards: Lever, Greenhouse, Ashby, Workable,
+  SmartRecruiters, Recruitee (and direct-ATS links resolved from
+  Headcount). HTTPS only, no credentials in the URL, tenant/slug must
+  match the stored job.
+- Never Naukri/LinkedIn/Internshala/Indeed/Glassdoor, never a login wall,
+  never a company-site form that is not a recognized board.
+- Posting URLs are normalized to the form URL before opening:
+  Lever `/{slug}/{id}` -> `/apply`, Ashby -> `/application`,
+  Recruitee -> `/c/new`, Workable -> `/apply`. SmartRecruiters posting
+  pages are opened and the agent clicks "I'm interested"/Apply to reach
+  the oneclick form; the final form URL is then used for filling,
+  submitting and receipt checks.
+- Paid entitlement is checked before any browser starts. A duplicate
+  (user, job) claim never opens a second run.
+
+## 3. Network rules
+
+- Writes (non-GET) go only to the same board family as the official
+  form (an Ashby form may POST to Ashby APIs; it may not POST to Lever
+  or any third party), plus captcha-service token fetches.
+- Redirects are followed only inside the same board family.
+- WebSockets are closed, service workers blocked, extra tabs closed,
+  `window.open` disabled.
+- Form action must stay on the board origin; off-site actions pause
+  for review. Submit never targets another frame/tab.
+
+## 4. Finding the form
+
+- SPA boards render late: poll the real inspection for up to 30s.
+  Transient states (no form yet, still loading, submit button not yet
+  rendered) keep waiting; a ready form or a real pause stops the poll.
+- Pages carry extra forms (search, LinkedIn apply, EEO). Score forms by
+  email/resume controls and pick the application form; controls in other
+  forms are ignored.
+- Ashby-style pages have no `<form>` element: the page itself is the
+  form only when it clearly holds an application (email control plus a
+  file control or Ashby markers). Email + random controls is not enough.
+- Submit button: visible, enabled, application wording preferred
+  ("Submit application", "Apply now", ...), real `type=submit`
+  preferred, social/search/save/draft buttons excluded. Multiple
+  matches are ranked, not an automatic pause; no match pauses.
+- Every run emits a diagnostic "Page check" thread event (title and
+  control counts only, never field values) so a pause shows what the
+  agent actually saw.
+
+## 5. Pause rules (stop and ask, never push through)
+
+Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
+
+- Visible CAPTCHA challenge only. Invisible reCAPTCHA/hCaptcha/Turnstile
+  (hidden sitekey, 0x0 iframe, hidden response field, floating badge,
+  "protected by reCAPTCHA" footer) never pauses; it resolves on submit.
+  A known widget container (`.g-recaptcha`, `.h-captcha`,
+  `.cf-turnstile`, `[data-sitekey]`, not `data-size="invisible"`) is a
+  real challenge even before its iframe renders.
+- Hidden captcha response fields (`g-recaptcha-response` etc.) are
+  never form questions.
+- Login pauses only on a visible password control. A "Sign in" nav
+  link, footer text or hidden honeypot on an open form does not pause.
+- OTP pauses only on a visible one-time-code control or an explicit
+  "enter the code" prompt.
+- Unknown required question pauses with the exact question text and
+  options. The user's tracker answer is saved and reused; the same
+  question is not asked again.
+- Unknown optional fields are left blank and never block submission.
+  Unsupported optional controls (date picker, readonly prefill) are
+  skipped; unsupported required controls pause for review.
+- A field that appears mid-fill shifts control indexes: stop, ask, and
+  re-plan the whole form on the next run. Never fill by stale index.
+- Embedded/shadow-DOM controls pause only when the shadow root actually
+  contains form controls; chat widgets and decorative shadow roots do
+  not pause.
+- Missing/empty resume pauses as `resume`. A second resume-labelled
+  file field reuses the saved resume; an optional cover-letter/extra
+  file field is skipped, a required non-resume file pauses.
+
+## 6. Answer rules (profile + saved answers)
+
+- Answers come only from the candidate profile or the user's saved
+  answers for the same question. Conflicting values pause; another
+  user's answers are never used.
+- Label matching is anchored, not substring. Broad matches answer the
+  wrong question and are forbidden, for example:
+  - "Manager email" / "Emergency contact phone" is not the candidate's
+    email/phone.
+  - "Years of experience with React" and "Years of relevant
+    experience" are not total years of experience.
+  - "Are you based in India?" is yes/no, not a location field.
+  - "Can you join immediately?" is not the notice-period text.
+- Phone-country/country derive from phone/location only when the field
+  clearly asks for country/dial code.
+- Option matching order: exact, normalized exact, unique token-phrase
+  (word boundaries, so "Male" never matches "Female"), then unique
+  numeric range for years ("1" -> "0-1 years" only when unambiguous).
+  Ambiguous or duplicate options pause.
+- Comboboxes (Greenhouse phone-country/location) are click-type-select.
+  The picked option must match the answer exactly (normalized) or start
+  with it as a phrase. Never fall back to the first option: a wrong
+  country/city is worse than a pause.
+- Password, OTP, captcha and verification-code fields are never
+  answered by rules or Gemini.
+
+## 7. Filling rules
+
+- Fields are identified by label, aria-label/labelledby, placeholder,
+  autocomplete, name/id hints, then ancestor label. Unlabelled core
+  fields on SPA boards infer from type (file=Resume, email=Email,
+  tel=Phone) and only then by position (first text field = Name).
+- Radio/checkbox groups are one question with the choice labels as
+  options; the group question is the legend/block label.
+- Required means `required`, `aria-required`, a trailing `*`/`✱`, or a
+  required marker in the field block.
+- Before submit, filled values are read back and compared (normalized).
+  File fields are exempt (boards clear them after upload); combobox
+  values must match the answer, not merely be non-empty. A mismatch or
+  a disabled submit pauses for review instead of submitting bad data.
+- The tracker thread records each step: agent started, form opened,
+  page check, resume uploaded, questions filled (n of m), submitting,
+  then submitted/paused/failed/unconfirmed with the exact reason.
+  Real errors are shown (emails/URLs redacted), never a generic
+  "error loading form".
+
+## 8. Gemini fallback rules
+
+- Only when deterministic rules cannot answer a required field, and
+  never for password/OTP/captcha/verification fields.
+- Only the facts that field could need are sent (links only for link
+  fields, summary only for about/why fields, education only for
+  education fields). The whole profile never leaves for one dropdown.
+- With options, the returned value must be exactly one option
+  (normalized match allowed). Free-text values must be grounded:
+  copied from a profile fact or saved answer. Invented text is
+  rejected and the field pauses for the user.
+- The tracker thread shows "Gemini mapped field" with the field name.
+- Requires `GEMINI_API_KEY` on the Railway worker. Without it the
+  fallback is skipped and the field pauses; rules still run.
+
+## 9. Submit and proof rules
+
+- Submit is clicked once, after read-back validation, in the same DOM
+  inspection that re-checks captcha/login/OTP and field values.
+- "Submitted" requires a visible confirmation line on the board origin
+  within 10s (application submitted/received, thank-you-for-applying,
+  confirmation id, ...). Generic thank-you text is not proof.
+- A receipt already visible before submit fails the run; it is never
+  counted as this run's proof.
+- Clicked but no verified receipt = `unconfirmed`. Unconfirmed and
+  submitted entries are never auto-retried (duplicate-application risk);
+  they need manual review. Paused and pre-submit failures may retry.
+- A screenshot proof is captured only after a verified confirmation.
+- Every application leaves a tracker entry with its final state and
+  reason. Captcha/questionnaire/failure pauses notify the user by
+  email with the exact question or reason and the tracker link.
+
+## 10. Tracker rules
+
+- Live states: queued, applying, submitting, applied, paused,
+  unconfirmed, failed, with start time, elapsed time and activity
+  thread. The tracker auto-refreshes while the agent works.
+- Paused/unconfirmed/failed entries can be stopped and removed from
+  the tracker (two-step inline confirm, no browser popup) and failed
+  or paused entries can retry the agent.
+- Daily approval cap applies to real Paid users; demo/test accounts
+  are exempt so a successful test is never blocked by the cap.
+
+## 11. Regression rule
+
+Every live failure becomes a test before the fix is called done:
+offline fixture forms in `apps/agent/test/agent.test.ts` for form
+behaviour, `packages/answers/test/answers.test.ts` for answer rules.
+No automated test ever targets a real employer. A fix is "verified"
+only after tests pass and, for board behaviour, one live run shows the
+expected tracker outcome.

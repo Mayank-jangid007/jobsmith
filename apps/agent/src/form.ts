@@ -47,7 +47,13 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
           frame.getBoundingClientRect().width >= 50 &&
           frame.getBoundingClientRect().height >= 30)) return false
     const rect = element.getBoundingClientRect()
-    if (rect.width < 50 || rect.height < 30) return false
+    // A known widget container (.g-recaptcha/.h-captcha/.cf-turnstile or a
+    // sitekey element) is a real challenge even before its iframe renders;
+    // only the invisible variant (handled above) may be ignored.
+    const widget = element.matches('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')
+    if (!widget && (rect.width < 50 || rect.height < 30)) return false
+    if (widget && rect.width === 0 && rect.height === 0 &&
+        getComputedStyle(element).display === "none") return false
     const style = getComputedStyle(element)
     if (style.display === "none" || style.visibility === "hidden" ||
         Number(style.opacity) === 0) return false
@@ -64,16 +70,24 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     '[data-sitekey], [class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i], iframe[src*="recaptcha" i], iframe[title*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[title*="hcaptcha" i], [name*="captcha" i], .cf-turnstile, .g-recaptcha, .h-captcha'))
   // Visible challenge text only: ignore the invisible-captcha footer
   // ("protected by reCAPTCHA", Privacy/Terms) and bare "captcha" mentions.
-  const challengeText = /verify (?:that )?you(?:'re| are) human|not a robot|complete the captcha|solve the captcha|enter the captcha|i'?m not a robot/i.test(text)
+  const challengeText = /verify (?:that )?you(?:'re| are) human|not a robot|complete the captcha|solve the captcha|enter the captcha|i'?m not a robot|^\s*captcha\s*(?:required)?\s*$/im.test(text)
   if (challengeText || captchaElements.some(visibleChallenge)) {
     return pause({ kind: "captcha", text: "Complete the CAPTCHA on the company board." })
   }
-  if (/\botp\b|one[- ]time[- ](?:code|pass\w*)|verification code|authentication code|passcode/i.test(text) ||
-      document.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i]')) {
+  // Login/OTP pause only on a visible credential control or an explicit
+  // prompt. A "Sign in" nav link, footer text or a hidden honeypot field on
+  // an otherwise open application form must not pause the run.
+  const visibleControl = (selector: string) =>
+    Array.from(document.querySelectorAll(selector)).some(el => {
+      const r = el.getBoundingClientRect(), st = getComputedStyle(el)
+      return r.width > 0 && r.height > 0 && st.display !== "none" &&
+        st.visibility !== "hidden" && !el.closest("[hidden]")
+    })
+  if (visibleControl('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="verification code" i], input[aria-label*="one-time" i]') ||
+      /enter (?:the )?(?:otp|one[- ]time|verification|authentication) code/i.test(text)) {
     return pause({ kind: "otp", text: "Complete one-time verification directly on the company board." })
   }
-  if (/\b(?:sign[ -]?in|log[ -]?in|password)\b/i.test(text) ||
-      document.querySelector('input[type="password"], input[autocomplete*="password"], input[name*="password" i]')) {
+  if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
     return pause({ kind: "login", text: "Sign in directly on the company board." })
   }
 
@@ -108,7 +122,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
   if ((!form || score(form) < 6) && pageControls.length >= 3 &&
       document.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]') &&
-      (ashbyLike || document.querySelector('input[type="file"]') || pageControls.length>=3)) {
+      (ashbyLike || document.querySelector('input[type="file"]'))) {
     form = document.body as unknown as HTMLFormElement
   }
   if (!form || (form !== (document.body as unknown) && (score(form) < 6 ||
@@ -116,7 +130,8 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return review("Review the application page. No application form was found.")
   }
   const synthetic = form === (document.body as unknown)
-  if ((!synthetic && Array.from(form.querySelectorAll("*")).some(element => element.shadowRoot)) ||
+  if ((!synthetic && Array.from(form.querySelectorAll("*")).some(element =>
+        element.shadowRoot?.querySelector("input, textarea, select"))) ||
       form.querySelector('[contenteditable]:not([contenteditable=false]), [role="textbox"]:not(input, textarea)')) {
     return review("Review embedded or custom application controls on the company board.")
   }
@@ -217,6 +232,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       !!block?.querySelector(".required, [class*='required' i]")
     if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox", "combobox", "search"].includes(type) ||
         control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
+      // An unsupported OPTIONAL control (date picker, readonly prefill) must
+      // not block the whole application; a required one pauses for the user.
+      if (!required) continue
       return review("Complete this field on the company board: " + label)
     }
     if (type === "radio" || type === "checkbox") {
@@ -255,8 +273,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const current = { action, fields }
   if (!expected.form) return { kind: "ready", form: current }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
-    const added = fields.find(field => field.required && !expected.form?.fields.some(old => old.text === field.text))
-    if (added && expected.values) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
+    const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
+    // A field that appears mid-fill (required or not) shifts control indexes;
+    // stop and ask instead of filling the wrong control. The saved answer
+    // lets the next run plan the whole form from the start.
+    if (added && !expected.values) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
+    if (added?.required) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
     if (!expected.values) return { kind: "ready", form: current }
     // Re-render/index/option changes during filling are normal on SPA boards.
   }
@@ -264,7 +286,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
   const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9+]+/g," ").trim()
-  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value) return false; return true })
+  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value&&(normV(value)===normV(exp)||normV(value).startsWith(normV(exp)+" "))) return false; return true })
   if (mismatch || submit.matches(":disabled")) {
     return review("Review the completed application and correct any invalid fields.")
   }

@@ -154,6 +154,16 @@ test("unknown optional fields are left blank and do not block submission", async
   assert.equal(submissions.length, 1)
 })
 
+test("sign-in nav link and invisible captcha do not pause an open form", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t,
+    '<nav>Sign in</nav><div class="g-recaptcha" data-size="invisible"></div>' +
+    '<label>Available from<input type="date"></label>')
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
 test("Lever-style radio question with div label fills from saved answer", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = fixture(t, `<li class="application-question">
@@ -291,6 +301,7 @@ test("controlled queue goes from matched resume through a question to one confir
   const transport: typeof fetch = async (url, init) => {
     const data = JSON.parse(String(init?.body))
     if (String(url).endsWith("/claim")) return Response.json({ run, profile, entitlement, savedAnswers })
+    if (String(url).endsWith("/event")) return Response.json({ ok: true })
     assert.equal(data.runId, run.id)
     history.push(validateWorkerOutcome(data.outcome))
     return Response.json({ ok: true })
