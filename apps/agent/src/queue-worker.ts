@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
 import type { Outcome } from "@jobsmith/core/tracker"
 import type { Claim } from "./run.ts"
@@ -15,8 +15,16 @@ export function config(env: NodeJS.ProcessEnv) {
 // A transient user service accounts for the entire Chromium process tree.
 // Only stdin carries the claim. The queue secret stays in the supervisor.
 export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=300", "TimeoutStopSec=5", "OOMPolicy=kill"]
+let systemdAvailable: boolean | null = null
+function hasSystemdRun() {
+  if (systemdAvailable === null)
+    systemdAvailable = spawnSync("systemd-run", ["--version"], { stdio: "ignore" }).error === undefined
+  return systemdAvailable
+}
 export function isolated(claim: Claim, onEvent?: (event: object) => void): Promise<Outcome> {
-  return runChild(claim, true, onEvent)
+  // Railway/containers have no systemd-run (ENOENT) even if --container
+  // flag is lost in dashboard start command: fall back to direct spawn.
+  return runChild(claim, hasSystemdRun(), onEvent)
 }
 
 // Railway has no systemd user bus. Run the same short-lived entry point
@@ -55,7 +63,13 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
         }
       }
     })
-    child.on("error", reject)
+    child.on("error", error => {
+      clearInterval(beat)
+      if (systemd && (error as NodeJS.ErrnoException).code === "ENOENT") {
+        systemdAvailable = false
+        runChild(claim, false, onEvent).then(resolve, reject)
+      } else reject(error)
+    })
     child.stdin.on("error", () => {}) // early termination is handled on close
     child.stdin.end(JSON.stringify(claim))
     child.on("close", (code, signal) => {
