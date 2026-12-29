@@ -387,6 +387,44 @@ Rules for this file:
   lacked Auth.js and Drizzle, so the real callback flow, live providers
   and database were not exercised.
 
+### 2026-12-29 — Task 17 · Debug/Test · Approve and queue
+
+- Prompt — Diagnose the silent click with demo Paid and one selection.
+  Show queue errors and success, verify the tracker, test the API and
+  UI state, and report typecheck, test and build counts.
+- Model and reasoning — GPT-6 Codex, high reasoning requested.
+- Debug — Replayed the original dashboard with an active demo fixture.
+  Without an account profile, POST returned 400 and inserted nothing.
+  The only message was above the job list, with no feedback beside the
+  button. With a saved resume the same code inserted one run. The jobs
+  board discarded Paid tracker rows, and the dashboard depended on a
+  second request for new rows. The live account's rejection reason is
+  unknown. No production data or employer forms were accessed.
+- Change — Both buttons show progress and inline results, retain failed
+  selections and link missing uploads to the profile page. POST returns
+  distinct profile and resume errors, preserves plan and capacity checks,
+  and returns tracker fields directly from the database insert. Both views
+  display confirmed queue entries immediately. Only submission proof can
+  turn a Paid run into an Applied result. Duplicate-only approvals say
+  that nothing new was queued. Unexpected failures return safe JSON.
+- Test — Seven new queue tests passed. A temporary offline React/jsdom
+  check exercised both buttons and the actual route handlers with a
+  fixture session, the six web migrations in PGlite and cached Drizzle
+  0.41.0 with a local transport. Checked missing profile and resume
+  (422), retry, double click while busy, two single approvals, duplicates,
+  over-cap rejection (409), a manually Applied job and a mixed batch.
+  The final tracker GET contained three runs, including the exact ID
+  returned for the mixed batch. No live Neon or browser run was verified.
+- Verification — Web tests passed 59/59. Full suite ran 129 tests with
+  116 passed, 0 failed and 13 skipped for missing Chromium. Root TypeScript
+  and a focused strict check of the queue helpers, tests and UI passed.
+  The combined typecheck failed in web with the same 35 diagnostics as
+  before editing, including 24 missing imports. The production build
+  stopped on 5 unresolved `drizzle-orm` imports and generated 0 routes.
+  npm and Chromium downloads failed DNS resolution. Automatic approval
+  rejected both retries outside the sandbox. No deployment or application
+  submission was performed.
+
 ## Stage 6 — Refactor
 
 ### 2026-12-21 — Task 6, shared connector failures

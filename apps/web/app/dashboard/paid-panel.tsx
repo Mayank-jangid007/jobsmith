@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
+import { approveJobs, mergeRuns, type Approval } from "../../lib/paid/approval"
+import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
   id: string; company: string; title: string; location: string; status: string
@@ -26,6 +28,9 @@ export function PaidPanel() {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
+  const [approval, setApproval] = useState<Approval | null>(null)
+  const [queueing, setQueueing] = useState(false)
+  const tracker = useRef<HTMLDivElement>(null)
 
   const latest = useRef(0)
   async function load(trackerOnly = false) {
@@ -34,11 +39,16 @@ export function PaidPanel() {
       const response = await fetch(trackerOnly ? "/api/paid/queue?tracker" : "/api/paid/queue", { cache: "no-store" })
       const data = await response.json()
       if (id !== latest.current) return
-      if (response.ok) setState(previous => trackerOnly ? { ...previous, ...data } : data)
-      else setMessage(data.error || "Could not load Paid")
-    } catch { setMessage("Could not refresh the tracker. Reload to check its status.") }
+      if (response.ok && Array.isArray(data?.runs) && data.entitlement && (trackerOnly || Array.isArray(data.jobs))) {
+        setState(previous => trackerOnly ? { ...previous, ...data } : data)
+      } else setMessage(data?.error || "Could not load Paid. Reload to try again.")
+    } catch { if (id === latest.current) setMessage("Could not refresh the tracker. Reload to check its status.") }
   }
   useEffect(() => { void load() }, [])
+  const loaded = state !== null
+  useEffect(() => {
+    if (loaded && window.location.hash === "#tracker") tracker.current?.scrollIntoView()
+  }, [loaded])
   const pending = state?.runs.some(run => ["queued", "claimed"].includes(run.status))
   useEffect(() => {
     if (!pending || busy) return
@@ -93,27 +103,42 @@ export function PaidPanel() {
     }
   }
 
-  async function submit(run?: Run) {
+  async function queueSelected() {
+    // A poll started before approval must not replace newly committed rows.
+    latest.current++
+    setQueueing(true)
+    setBusy(true)
+    setApproval(null)
+    const result = await approveJobs(selected)
+    setApproval(result)
+    if (result.kind !== "error") {
+      setSelected([])
+      setState(current => current && { ...current, runs: mergeRuns(current.runs, result.runs) })
+    }
+    setQueueing(false)
+    setBusy(false)
+    if (result.kind !== "queued") void load(true)
+  }
+
+  async function submit(run: Run) {
     setBusy(true)
     try {
       const response = await fetch("/api/paid/queue", {
-        method: run ? "PATCH" : "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify(run ? { runId: run.id, question: run.pendingQuestion, answer: answers[run.id] } : { jobIds: selected }),
+        method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, question: run.pendingQuestion, answer: answers[run.id] }),
       })
       const data = await response.json()
-      if (!response.ok) setMessage(data.error)
-      else if (run) {
+      if (!response.ok || data?.ok !== true) setMessage(data?.error || "Could not confirm the answer was saved. Check the tracker.")
+      else {
         setAnswers(current => ({ ...current, [run.id]: "" }))
         setMessage("Answer saved and application re-queued.")
-      } else {
-        setSelected([])
-        setMessage(data.queued + " queued. " + data.duplicates + " duplicates skipped.")
       }
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
     finally { await load(); setBusy(false) }
   }
 
-  if (!state) return <section className="panel mt-10 p-6">Loading Paid…{message && <p className="mt-2 text-sm text-red-300">{message}</p>}</section>
+  if (!state) return <section className="panel mt-10 p-6">{message
+    ? <p role="alert" className="text-sm text-red-300">{message}</p> : "Loading Paid…"}</section>
   const active = state.entitlement.active
   return (
     <section className="mt-10 grid gap-6">
@@ -157,19 +182,28 @@ export function PaidPanel() {
             {state.jobs.map(job => (
               <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
                 <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={busy || (selected.length >= 10 && !selected.includes(job.id))}
-                  onChange={event => setSelected(current => event.target.checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))} />
+                  onChange={event => {
+                    const checked = event.target.checked
+                    setApproval(null)
+                    setSelected(current => checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))
+                  }} />
                 <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
               </label>
             ))}
             {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
           </div>
-          <button className="primary mt-5 px-5 py-3" disabled={busy || !selected.length} onClick={() => submit()}>
-            Approve and queue {selected.length || ""} application{selected.length === 1 ? "" : "s"}
-          </button>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <ApprovalNotice result={approval} />
+            <button type="button" className="primary px-5 py-3 disabled:opacity-60" disabled={busy || !selected.length} onClick={queueSelected}>
+              {queueing ? "Queueing…" : `Approve and queue ${selected.length} application${selected.length === 1 ? "" : "s"}`}
+            </button>
+            <a href="#tracker" className="text-sm underline">View tracker</a>
+          </div>
         </details>
       )}
 
-      <div id="tracker" className="panel p-6">
+      {(!active || !state.queueReady) && <ApprovalNotice result={approval} />}
+      <div id="tracker" ref={tracker} className="panel p-6">
         <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
         {pending && <p className="mt-2 text-sm text-neutral-400">Checking for new questions and receipts every 8 seconds.</p>}
         <div className="mt-5 grid gap-3">

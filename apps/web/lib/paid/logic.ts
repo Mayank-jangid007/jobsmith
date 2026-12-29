@@ -101,7 +101,18 @@ export function listingFromJob(job: Job): Listing {
   return { ...rest, remote: Boolean(job.remote), id: `${job.source}/${job.slug}/${job.externalId}` }
 }
 
-export class QueueError extends Error {}
+export class QueueError extends Error {
+  readonly status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function requireQueueProfile(profile: { ready: boolean } | undefined) {
+  if (!profile) throw new QueueError("Upload your resume and save your profile to your account before approving jobs.", 422)
+  if (!profile.ready) throw new QueueError("Your saved profile has no resume file. Upload your resume and save it to your account.", 422)
+}
 
 export function approvedJobs(jobIds: string[], available: Listing[]) {
   if (!jobIds.length || jobIds.length > PAID_DAILY_CAP) throw new QueueError("Select 1 to 10 jobs")

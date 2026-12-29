@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { NewBadge, useListingTime } from "./new-badge"
 import { JobCredits } from "../credits"
+import { ApprovalNotice } from "../approval-notice"
+import { approveJobs, mergeRuns, type Approval } from "../../lib/paid/approval"
 import type { Listing } from "@jobsmith/core"
 import {
   actions, agentEligible, newJobIds, dateLabel, defaults, explain, findJobs, matchedJobs, parseSkills, readTracker, roles,
@@ -24,7 +26,9 @@ export function JobBoard({ jobs, available, initialNow, children }: {
   const [viewChosen, setViewChosen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [paid, setPaid] = useState<{ signedIn: boolean; active: boolean; queueReady: boolean; checkoutMode: "demo" | "razorpay" | "unavailable"; demo: boolean } | null>(null)
-  const [queueMessage, setQueueMessage] = useState("")
+  const [approval, setApproval] = useState<Approval | null>(null)
+  const [runs, setRuns] = useState<{ id: string; jobId: string; status: string }[]>([])
+  const [planError, setPlanError] = useState("")
   const [queueBusy, setQueueBusy] = useState(false)
 
   useEffect(() => {
@@ -34,11 +38,16 @@ export function JobBoard({ jobs, available, initialNow, children }: {
       if (Array.isArray(data.profile?.skills) && data.profile.skills.length)
         setInput(data.profile.skills.join(", "))
     }).catch(() => {})
-    fetch("/api/paid/queue?tracker").then(async response => {
-      if (!response.ok) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }); return }
+    fetch("/api/paid/queue?tracker", { cache: "no-store" }).then(async response => {
+      if (response.status === 401) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }); return }
       const data = await response.json()
+      if (!response.ok || !Array.isArray(data?.runs) || !data.entitlement) {
+        setPlanError(data?.error || "Could not load Paid. Reload to try again.")
+        return
+      }
+      setRuns(data.runs)
       setPaid({ signedIn: true, active: Boolean(data.entitlement?.active), queueReady: Boolean(data.queueReady), checkoutMode: data.checkoutMode, demo: Boolean(data.entitlement?.demo) })
-    }).catch(() => setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }))
+    }).catch(() => setPlanError("Could not load Paid. Reload to try again."))
     fetch("/api/tracker").then(async response => {
       if (!response.ok) return
       const data = await response.json()
@@ -71,19 +80,15 @@ export function JobBoard({ jobs, available, initialNow, children }: {
   }
 
   async function queueSelected() {
-    setQueueBusy(true); setQueueMessage("")
-    try {
-      const response = await fetch("/api/paid/queue", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jobIds: selected }),
-      })
-      const data = await response.json()
-      setQueueMessage(response.ok
-        ? `${data.queued} application(s) queued for the Paid agent. ${data.duplicates} duplicate(s) skipped. Track proof in your dashboard.`
-        : data.error || "Could not queue applications")
-      if (response.ok) setSelected([])
-    } catch { setQueueMessage("Queue status unknown. Check your dashboard before trying again.") }
-    finally { setQueueBusy(false) }
+    setQueueBusy(true)
+    setApproval(null)
+    const result = await approveJobs(selected)
+    setApproval(result)
+    if (result.kind !== "error") {
+      setSelected([])
+      setRuns(current => mergeRuns(current, result.runs))
+    }
+    setQueueBusy(false)
   }
 
   const skills = parseSkills(input)
@@ -93,6 +98,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
   const effectiveView = viewChosen ? view : skills.length ? "matched" : "all"
   const visible = effectiveView === "matched" ? matched.map(item => item.job) : filtered
   const fresh = newJobIds(visible, now)
+  const runsByJob = new Map(runs.map(run => [run.jobId, run]))
   const suggestions = [...new Map(jobs.flatMap(job => job.skills.map(skill =>
     [skill.toLowerCase(), skill] as const))).values()].sort()
   return (
@@ -157,6 +163,9 @@ export function JobBoard({ jobs, available, initialNow, children }: {
           </section>
           <section className="panel p-5">
             <h2 className="font-medium">Tracker</h2>
+            {runs.length > 0 && <a className="text-sm text-emerald-300 underline" href="/dashboard#tracker">
+              Paid applications ({runs.length}) · View status and proof
+            </a>}
             <div className="my-3 flex gap-2">
               {statuses.map(status => (
                 <button className="secondary flex-1 flex-col gap-1 px-1 text-xs" key={status}
@@ -209,6 +218,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
           )}
           {visible.map(job => {
             const result = explain(job, skills)
+            const run = runsByJob.get(job.id)
             return (
               <article key={job.id} className="panel p-5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-400">
@@ -244,11 +254,14 @@ export function JobBoard({ jobs, available, initialNow, children }: {
                       {actions[status]}
                     </button>
                   ))}
-                  {agentEligible(job) ? (
+                  {run ? <a href="/dashboard#tracker" className="text-sm text-emerald-300 underline">Paid agent · {run.status}</a> : agentEligible(job) ? (
                     <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:border-emerald-400">
                       <input type="checkbox" className="size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={queueBusy || (selected.length >= 10 && !selected.includes(job.id))}
-                        onChange={event => setSelected(current => event.target.checked
-                          ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))} />
+                        onChange={event => {
+                          const checked = event.target.checked
+                          setApproval(null)
+                          setSelected(current => checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))
+                        }} />
                       Select for Paid agent
                     </label>
                   ) : (
@@ -267,7 +280,8 @@ export function JobBoard({ jobs, available, initialNow, children }: {
         <p className="text-sm" aria-live="polite">
           <strong>{selected.length} selected</strong> for Paid agent
           <span className="block text-neutral-400">
-            {paid === null ? "Checking your plan…"
+            {planError ? <span role="alert" className="text-red-300">{planError}</span>
+              : paid === null ? "Checking your plan…"
               : !paid.signedIn ? "Sign in and save your resume before approving applications."
               : !paid.queueReady ? "The agent queue is disabled."
               : paid.active ? (paid.demo ? "Demo payment (test mode) · ₹0 charged. " : "") + "Approval sends real applications with your saved resume. Limit 10 per day."
@@ -279,18 +293,18 @@ export function JobBoard({ jobs, available, initialNow, children }: {
         {selected.length > 0 && <p className="w-full text-sm text-neutral-300">
           {jobs.filter(job => selected.includes(job.id)).map(job => job.company + " · " + job.title).join(" / ")}
         </p>}
-        {queueMessage && <p className="w-full text-sm text-emerald-300" role="status">{queueMessage}</p>}
+        <ApprovalNotice result={approval} />
         <div className="ml-auto flex flex-wrap gap-2">
           {paid?.active && <Link href="/dashboard#tracker" className="secondary px-4 py-2">Track applications</Link>}
           {selected.length > 0 && (
-            <button className="secondary px-4 py-2" onClick={() => setSelected([])}>Clear</button>
+            <button type="button" className="secondary px-4 py-2" disabled={queueBusy} onClick={() => { setSelected([]); setApproval(null) }}>Clear</button>
           )}
           {!paid?.signedIn && paid !== null
             ? <a className="primary px-5 py-3" href="/login">Sign in for Paid agent</a>
             : paid && !paid.active
               ? <a className="primary px-5 py-3" href="/dashboard">{paid.checkoutMode === "demo" ? "Demo payment (test mode)" : "View Paid"}</a>
               : (
-                <button className="primary px-5 py-3" disabled={!paid?.queueReady || queueBusy || !selected.length} onClick={queueSelected}>
+                <button type="button" className="primary px-5 py-3 disabled:opacity-60" disabled={!paid?.queueReady || queueBusy || !selected.length} onClick={queueSelected}>
                   {queueBusy ? "Queueing…" : `Approve and queue (${selected.length})`}
                 </button>
               )}

@@ -1,39 +1,33 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor } from "../../../../lib/paid/server"
-import { isOfficialBoardJob, QueueError, screeningAnswer } from "../../../../lib/paid/logic"
+import { isOfficialBoardJob, screeningAnswer } from "../../../../lib/paid/logic"
+import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
+  try { return await loadQueue(request) }
+  catch { return NextResponse.json({ error: "Tracker unavailable. Check again before approving jobs." }, { status: 503 }) }
+}
+async function loadQueue(request: Request) {
   const user = await currentUser(); if (!user) return NextResponse.json({ error: "Sign in first" }, { status: 401 })
   const entitlement = await entitlementFor(user.id), db = getDb()
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
-  let runs
-  try {
-    runs = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
-  } catch {
-    return NextResponse.json({ error: "Tracker unavailable. Check again before approving jobs." }, { status: 503 })
-  }
+  if (entitlement.migrationPending) return NextResponse.json({ error: "Could not verify your Paid plan. Try again later." }, { status: 503 })
+  const runs = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
   const { jobs } = await currentJobs()
   return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs: jobs.filter(isOfficialBoardJob) })
 }
-export async function POST(request: Request) {
-  const user = await currentUser(); if (!user) return NextResponse.json({ error: "Sign in first" }, { status: 401 })
-  if (!queueReady()) return NextResponse.json({ error: "The agent queue is disabled" }, { status: 503 })
-  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
-    return NextResponse.json({ error: "Send the approved jobs as JSON" }, { status: 415 })
-  }
-  const body = await request.json().catch(() => ({})) as { jobIds?: unknown }
-  const jobIds = body?.jobIds
-  if (!Array.isArray(jobIds) || !jobIds.every(id => typeof id === "string" && id)) {
-    return NextResponse.json({ error: "Select valid jobs" }, { status: 400 })
-  }
-  try { return NextResponse.json({ ok: true, ...(await enqueueJobs(user.id, jobIds)) }) }
-  catch (error) { return NextResponse.json({ error: error instanceof QueueError ? error.message : "Could not queue applications" }, { status: 400 }) }
+export function POST(request: Request) {
+  return queueApproval(request, { currentUser, enqueueJobs })
 }
 export async function PATCH(request: Request) {
+  try { return await resumeApplication(request) }
+  catch { return NextResponse.json({ error: "Could not confirm the answer was saved. Check your tracker before retrying." }, { status: 503 }) }
+}
+async function resumeApplication(request: Request) {
   const user = await currentUser(); if (!user) return NextResponse.json({ error: "Sign in first" }, { status: 401 })
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   if (!queueReady()) return NextResponse.json({ error: "The agent queue is disabled" }, { status: 503 })

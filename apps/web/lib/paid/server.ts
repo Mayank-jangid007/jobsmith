@@ -7,7 +7,8 @@ import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
 import { demoPaymentReady } from "./readiness"
-import { approvedJobs, demoSubscription, isPaidActive, PAID_DAILY_CAP, QueueError, listingFromJob, mergeStoredListings, queueDecision, summarizeListings } from "./logic"
+import { approvedJobs, demoSubscription, isPaidActive, PAID_DAILY_CAP, QueueError, listingFromJob, mergeStoredListings, queueDecision, requireQueueProfile, summarizeListings } from "./logic"
+import type { QueuedRun } from "./approval"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
 
@@ -106,20 +107,21 @@ export async function currentJobs() {
 
 export async function enqueueJobs(userId: string, jobIds: string[]) {
   const db = getDb()
-  if (!db) throw new Error("Database is not configured")
+  if (!db) throw new QueueError("Queue storage is not configured.", 503)
   const entitlement = await entitlementFor(userId)
-  if (!entitlement.active) throw new QueueError("Paid plan is not active")
-  const { jobs } = await currentJobs()
-  const selected = approvedJobs(jobIds, jobs)
+  if (entitlement.migrationPending) throw new QueueError("Could not verify your Paid plan. Try again later.", 503)
+  if (!entitlement.active) throw new QueueError("Paid plan is not active. Check your plan in the dashboard.", 403)
   const [profile] = await db.select({ ready: sql<boolean>`coalesce(length(${profiles.resumeData}), 0) > 0` })
     .from(profiles).where(eq(profiles.userId, userId)).limit(1)
-  if (!profile?.ready) throw new QueueError("Upload your resume and save it to your account before approving jobs")
+  requireQueueProfile(profile)
+  const { jobs } = await currentJobs()
+  const selected = approvedJobs(jobIds, jobs)
 
   // Neon batches run in one transaction. Lock first so the following statement
   // sees the last approval's committed counts even when two tabs race.
   const [, result] = await db.batch([
     db.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update"),
-    db.execute<{ used: number; fresh: number; queued: number }>(sql`
+    db.execute<{ used: number; fresh: number; runs: QueuedRun[] }>(sql`
       WITH prior AS (
         SELECT * FROM application_run WHERE "userId" = ${userId}
       ), fresh AS (
@@ -137,17 +139,17 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
           (id, "userId", "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills)
         SELECT id, ${userId}, "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills
         FROM fresh WHERE (SELECT used + fresh FROM counts) <= ${PAID_DAILY_CAP}
-        ON CONFLICT DO NOTHING RETURNING id
+        ON CONFLICT DO NOTHING RETURNING id, "jobId", company, title, location, "applyUrl", status
       )
-      SELECT used, fresh, (SELECT count(*)::int FROM inserted) AS queued FROM counts
+      SELECT used, fresh, coalesce((SELECT jsonb_agg(inserted) FROM inserted), '[]'::jsonb) AS runs FROM counts
     `),
   ])
-  const { used, fresh, queued } = result.rows[0]!
+  const { used, fresh, runs } = result.rows[0]!
   const decision = queueDecision({
     entitled: entitlement.active, requested: selected.length, usedToday: used, alreadyQueued: selected.length - fresh,
   })
-  if (!decision.allowed) throw new QueueError(decision.reason)
-  return { queued, duplicates: jobIds.length - queued, capacity: decision.capacity - queued }
+  if (!decision.allowed) throw new QueueError(decision.reason, 409)
+  return { runs, queued: runs.length, duplicates: jobIds.length - runs.length, capacity: decision.capacity - runs.length }
 }
 
 export async function storeJobs(listings: Listing[]) {
