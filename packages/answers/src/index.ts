@@ -125,9 +125,14 @@ function fromProfile(profile: ApplicationProfile, label: string) {
 
 // A numeric profile answer (e.g. years "1") may match a unique option such as
 // "1 year" or a range "0-1 years". Only a single unambiguous match is used.
+function norm(v:string){return v.toLowerCase().replace(/[^a-z0-9+]+/g," ").trim()}
 function matchOption(value: string, options: readonly string[]) {
   const exact = options.filter(option => option === value)
   if (exact.length === 1) return exact[0]
+  const n = options.filter(option => norm(option) === norm(value))
+  if (n.length === 1) return n[0]
+  const contains = options.filter(option => norm(option).includes(norm(value)) || norm(value).includes(norm(option)))
+  if (contains.length === 1 && norm(value).length >= 3) return contains[0]
   if (!/^\d+(?:\.\d+)?$/.test(value)) return undefined
   const number = Number(value)
   const matches = options.filter(option => {
@@ -143,9 +148,25 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
   const input = { kind: "input", question } as const
   const label = key(question.text)
   if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input
-  const known = fromProfile(profile, label)?.trim()
+  let known = fromProfile(profile, label)?.trim()
+  if (!known) {
+    if (/phone.*country|country.*phone|dial|calling code/.test(label)) known = /\+91|india/i.test((profile.phone??"")+" "+(profile.location??"")) ? "India +91" : undefined
+    else if (/^country|residence country|current country/.test(label)) known = /india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test(profile.location??"") ? "India" : undefined
+    else if (/first name/.test(label)) known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
+    else if (/last name|surname/.test(label)) known = profile.lastName ?? profile.fullName?.split(/\s+/).slice(1).join(" ")
+    else if (/full name|your name|candidate name/.test(label)) known = profile.fullName
+    else if (/e-?mail/.test(label)) known = profile.email
+    else if (/linkedin/.test(label)) known = linkFor(profile,"linkedin.com")
+    else if (/github/.test(label)) known = linkFor(profile,"github.com")
+    else if (/phone|mobile|telephone|whatsapp/.test(label)) known = profile.phone
+    else if (/location|city|where.*located|based/.test(label)) known = profile.location
+    else if (/notice|availability|start date|join/.test(label)) known = profile.availability
+    else if (/salary|ctc|compensation/.test(label)) known = profile.expectedCtc
+    else if (/authori[sz]ed to work|work authori/.test(label)) known = profile.workAuthorization
+    else if (/years.*experience|experience.*years/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
+  }
   const values = new Set(saved
-    .filter(item => item.userId === profile.userId && key(item.question) === label)
+    .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))
     .map(item => item.value.trim()))
   if (known) values.add(known)
   const [value] = values

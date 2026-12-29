@@ -138,9 +138,10 @@ export function queueDecision(input: {
   requested: number
   usedToday: number
   alreadyQueued: number
+  testExempt?: boolean
 }) {
   if (!input.entitled) return { allowed: false, reason: "Paid plan is not active", capacity: 0 }
-  const capacity = Math.max(0, PAID_DAILY_CAP - input.usedToday)
+  const capacity = input.testExempt ? 999 : Math.max(0, PAID_DAILY_CAP - input.usedToday)
   if (!input.requested) return { allowed: false, reason: "Select at least one job", capacity }
   if (input.requested - input.alreadyQueued > capacity) {
     return { allowed: false, reason: `Paid allows ${PAID_DAILY_CAP} applications per day. ${capacity} remain today`, capacity }

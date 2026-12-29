@@ -138,7 +138,7 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
         INSERT INTO application_run
           (id, "userId", "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills)
         SELECT id, ${userId}, "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills
-        FROM fresh WHERE (SELECT used + fresh FROM counts) <= ${PAID_DAILY_CAP}
+        FROM fresh WHERE ${entitlement.demo ? 9999 : PAID_DAILY_CAP} >= (SELECT used + fresh FROM counts)
         ON CONFLICT DO NOTHING RETURNING id, "jobId", company, title, location, "applyUrl", status
       )
       SELECT used, fresh, coalesce((SELECT jsonb_agg(inserted) FROM inserted), '[]'::jsonb) AS runs FROM counts
@@ -146,7 +146,7 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
   ])
   const { used, fresh, runs } = result.rows[0]!
   const decision = queueDecision({
-    entitled: entitlement.active, requested: selected.length, usedToday: used, alreadyQueued: selected.length - fresh,
+    entitled: entitlement.active, requested: selected.length, usedToday: used, alreadyQueued: selected.length - fresh, testExempt: !!entitlement.demo,
   })
   if (!decision.allowed) throw new QueueError(decision.reason, 409)
   return { runs, queued: runs.length, duplicates: jobIds.length - runs.length, capacity: decision.capacity - runs.length }

@@ -43,6 +43,13 @@ async function resumeApplication(request: Request) {
     if (!removed.rows.length) return NextResponse.json({ error: "Only paused, unconfirmed or failed applications can be removed." }, { status: 409 })
     return NextResponse.json({ ok: true, removed: true })
   }
+  if (body.action === "retry") {
+    const retried = await db.execute(sql`
+      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "updatedAt"=now()
+      WHERE id=${runId} AND "userId"=${user.id} AND status IN ('failed','paused') RETURNING id`)
+    if (!retried.rows.length) return NextResponse.json({ error: "Only failed or paused applications can be retried." }, { status: 409 })
+    return NextResponse.json({ ok: true, retried: true })
+  }
   const [run] = await db.select().from(applicationRuns).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
   if (body.action === "captcha-done" || body.action === "resume-done") {
     if (!run || !pausedResume(run)) return NextResponse.json({ error: "This run is not waiting for you to resume it." }, { status: 409 })

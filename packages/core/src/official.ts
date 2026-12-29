@@ -19,13 +19,15 @@ export function classifyLink(href: string): Link | null {
   const [, first, second, third] = url.pathname.split("/")
   const tenant = host.match(/^([a-z0-9-]+)\.recruitee\.com$/)?.[1]
   let source: BoardSource | undefined
+  let slug: string | undefined
   if (/^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$/.test(host) && second === "jobs" && third) source = "greenhouse"
   if (/^jobs(?:\.eu)?\.lever\.co$/.test(host) && second) source = "lever"
   if (host === "jobs.ashbyhq.com" && second) source = "ashby"
   if (host === "apply.workable.com" && second === "j" && third) source = "workable"
   if (host === "jobs.smartrecruiters.com" && second) source = "smartrecruiters"
+  if (host === "jobs.smartrecruiters.com" && first === "oneclick-ui") { source = "smartrecruiters"; slug = url.searchParams.get("dcr_ci") ?? third }
   if (tenant && first === "o" && second) source = "recruitee"
-  let slug = tenant ?? first
+  slug = slug ?? tenant ?? first
   if (/^(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io$/.test(host)
     && first === "embed" && second === "job_app" && url.searchParams.has("token")) {
     source = "greenhouse"
@@ -62,6 +64,8 @@ export function officialBoard(job: Destination) {
     const parts = url.pathname.split("/").filter(Boolean)
     if (parts.length === 2) url.pathname = "/" + parts.join("/") + "/application"
   }
+  if (board.source === "recruitee" && !/\/c\/new$/.test(url.pathname)) url.pathname = url.pathname.replace(/\/+$/, "") + "/c/new"
+  if (board.source === "workable" && !/\/apply$/.test(url.pathname)) url.pathname = url.pathname.replace(/\/+$/, "") + "/apply"
   return { ...board, url }
 }
 

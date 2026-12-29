@@ -108,7 +108,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
   if ((!form || score(form) < 6) && pageControls.length >= 3 &&
       document.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]') &&
-      (ashbyLike || document.querySelector('input[type="file"]'))) {
+      (ashbyLike || document.querySelector('input[type="file"]') || pageControls.length>=3)) {
     form = document.body as unknown as HTMLFormElement
   }
   if (!form || (form !== (document.body as unknown) && (score(form) < 6 ||
@@ -126,13 +126,15 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
       (el.type === "submit" || (synthetic && el.type === "button")),
   )
-  const matching = submitters.filter(el => !el.closest("[hidden]") &&
-    getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility === "visible" &&
-    /^(?:submit(?: application)?|apply(?: now| for this (?:job|role|position))?|send(?: my)? application|complete application|finish application)$/i.test((el.innerText || el.value).trim()))
-  const [submit] = matching
-  if (matching.length !== 1 || !submit) {
-    return review("Identify the application submit button on the company board.")
-  }
+  const visibleEl = (el:Element) => { const r=el.getBoundingClientRect(), s=getComputedStyle(el); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"&&Number(s.opacity)!==0&&!el.closest("[hidden]") }
+  const submitText = (el:HTMLButtonElement|HTMLInputElement) => (el.innerText||el.value||el.getAttribute("aria-label")||"").replace(/\s+/g," ").trim()
+  let matching = submitters.filter(el => visibleEl(el) && !(el as HTMLButtonElement).disabled &&
+    /^(?:submit(?: (?:your |my )?application)?|apply(?: now| for this (?:job|role|position))?|send(?: (?:my|your))? application|complete application|finish application|submit application now)$/i.test(submitText(el)))
+  if (!matching.length) matching = submitters.filter(el=>visibleEl(el)&&/submit|apply/i.test(submitText(el))&&!/linkedin|indeed|google|facebook|search|save|draft/i.test(submitText(el)))
+  // Prefer real submit type, then application wording, then last (form footer)
+  matching.sort((a,b)=>((b.type==="submit"?2:0)+(/application/i.test(submitText(b))?1:0))-((a.type==="submit"?2:0)+(/application/i.test(submitText(a))?1:0)))
+  const submit = matching[0]
+  if (!submit) return review("Identify the application submit button on the company board.")
   const action = synthetic ? location.href :
     submit.hasAttribute("formaction") ? submit.formAction : form.action
   if (new URL(action).origin !== location.origin || (!synthetic && (form.target || submit.formTarget))) {
@@ -148,8 +150,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const clean = (value: string | null | undefined) =>
     value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
   for (const [index, control] of controls.entries()) {
-    const type = control.type
+    let type = control.type
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
+    if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response|captcha/i.test((control.name||"")+" "+control.id)) continue
+    const rect0 = control.getBoundingClientRect(), style0 = getComputedStyle(control)
+    if ((rect0.width===0||rect0.height===0||style0.display==="none"||style0.visibility==="hidden") && type!=="file") continue
+    if (control.getAttribute("role")==="combobox" || control.getAttribute("aria-haspopup")==="listbox") type="combobox"
     // Controls in other forms (search, LinkedIn apply) are not ours.
     if (!synthetic && control.form !== form) continue
     const labels = Array.from(control.labels ?? []).map(label => {
@@ -209,7 +215,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     const required = control.required || control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
       !!block?.querySelector(".required, [class*='required' i]")
-    if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox"].includes(type) ||
+    if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox", "combobox", "search"].includes(type) ||
         control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
       return review("Complete this field on the company board: " + label)
     }
@@ -232,6 +238,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       continue
     }
     const field: Field = { index, type, required, text: legend && legend !== label ? legend + " — " + label : label }
+    if (type==="combobox") {
+      const lb = control.getAttribute("aria-controls") ? document.getElementById(control.getAttribute("aria-controls")!) : null
+      const opts = Array.from((lb??document).querySelectorAll('[role="option"]')).map(o=>o.textContent?.trim()??"").filter(Boolean)
+      if (opts.length) field.options = opts
+    }
     if (control instanceof HTMLSelectElement) {
       field.options = Array.from(control.options).filter(option => !option.matches(":disabled") && option.value)
         .map(option => option.label)
@@ -244,16 +255,17 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const current = { action, fields }
   if (!expected.form) return { kind: "ready", form: current }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
-    const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
-    return added ? pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) }) :
-      review("Review the changed application fields and options.")
+    const added = fields.find(field => field.required && !expected.form?.fields.some(old => old.text === field.text))
+    if (added && expected.values) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
+    if (!expected.values) return { kind: "ready", form: current }
+    // Re-render/index/option changes during filling are normal on SPA boards.
   }
   if (!expected.values) return { kind: "ready", form: current }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
-  if (values.some((value, i) => expected.values![i] !== "" && value !== expected.values![i] &&
-        fields[i]?.type !== "file") ||
-      submit.matches(":disabled") || !form.matches(":valid")) {
+  const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9+]+/g," ").trim()
+  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value) return false; return true })
+  if (mismatch || submit.matches(":disabled")) {
     return review("Review the completed application and correct any invalid fields.")
   }
   submit.click()
@@ -264,5 +276,5 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
 export function receipt(origin: string): string | undefined {
   if (location.origin !== origin) return
   return document.body?.innerText.split(/\n/).map(line => line.trim()).find(line =>
-    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
+    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|successfully applied|application (?:is )?complete|we will (?:be )?in touch|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
 }

@@ -44,6 +44,7 @@ function elapsed(createdAt: string|undefined, now: number){
 export function PaidPanel() {
   const [state, setState] = useState<State | null>(null)
   const [selected, setSelected] = useState<string[]>([])
+  const [confirmRemove, setConfirmRemove] = useState<string|null>(null)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
@@ -154,7 +155,8 @@ export function PaidPanel() {
   }
 
   async function removeRun(run: Run) {
-    if (!window.confirm(`Remove this application from your tracker?\n\n${run.title} — ${run.company}\n\nThe agent will stop here and this entry will be deleted. This cannot be undone.`)) return
+    if (confirmRemove !== run.id) { setConfirmRemove(run.id); return }
+    setConfirmRemove(null)
     setBusy(true)
     try {
       const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
@@ -165,6 +167,17 @@ export function PaidPanel() {
         setMessage("Application removed from your tracker.")
       } else setMessage(data?.error || "Could not remove. Check the tracker.")
     } catch { setMessage("Remove status unknown. Check the tracker.") }
+    finally { await load(true); setBusy(false) }
+  }
+
+  async function retryRun(run: Run) {
+    setBusy(true)
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "retry" }) })
+      const data = await response.json()
+      setMessage(response.ok && data?.retried ? "Application re-queued — agent will retry." : data?.error || "Could not retry.")
+    } catch { setMessage("Retry status unknown. Check the tracker.") }
     finally { await load(true); setBusy(false) }
   }
 
@@ -320,9 +333,11 @@ export function PaidPanel() {
               )}
               {["paused","unconfirmed","failed"].includes(run.status) && (
                 <div className="mt-3 flex justify-end">
+                  {["failed","paused"].includes(run.status) && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
                   <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
-                    Stop &amp; remove from tracker
+                    {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Stop & remove from tracker"}
                   </button>
+                  {confirmRemove === run.id && <button className="ml-3 text-sm underline" onClick={() => setConfirmRemove(null)}>Cancel</button>}
                 </div>
               )}
             </article>
