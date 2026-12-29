@@ -96,3 +96,27 @@ test("all provided resume/profile data answers first, asks only missing (Task 41
   assert.equal((await answer(rich, [], job, { text: "Do you have any first degree relatives working here?" })).kind, "input")
   assert.equal((await answer(rich, [], job, { text: "Current Compensation" })).kind, "input")
 })
+
+test("saved answer wins over resume extraction and reworded question (employer loop)", async () => {
+  const rich = { ...profile, headline: "Full Stack Developer",
+    resumeText: "Frontend Developer Intern at Nscon Engineering" }
+  // User typed the full legal name; resume extraction differs. Asking again
+  // after every answer was the loop - saved must win, no conflict pause.
+  assert.deepEqual(await answer(rich,
+    [{ userId: "a", question: "Current Employer Name", value: "Nscon Engineering LLP" }],
+    job, { text: "Current Employer Name" }),
+    { kind: "answer", value: "Nscon Engineering LLP", source: "saved" })
+  // Board rewords employer->company and adds a legend prefix next run.
+  assert.equal((await answer(rich,
+    [{ userId: "a", question: "Current Employer Name", value: "Nscon Engineering LLP" }],
+    job, { text: "Employment \u2014 Current Company Name *" })).kind, "answer")
+  // Newest saved value wins when timestamps are present.
+  assert.deepEqual(await answer(rich, [
+    { userId: "a", question: "Current Employer Name", value: "Old Co", updatedAt: "2026-12-29T10:00:00Z" },
+    { userId: "a", question: "Current Employer Name", value: "Nscon Engineering LLP", updatedAt: "2026-12-29T11:00:00Z" },
+  ], job, { text: "Current Employer Name" }),
+    { kind: "answer", value: "Nscon Engineering LLP", source: "saved" })
+  // Employer without "Name" still extracts from resume (chain shadow bug).
+  assert.equal((await answer(rich, [], job, { text: "Current Employer" }) as { value?: string }).value,
+    "Nscon Engineering")
+})

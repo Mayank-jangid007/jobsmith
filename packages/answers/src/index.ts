@@ -26,6 +26,7 @@ export interface SavedAnswer {
   userId: string
   question: string
   value: string
+  updatedAt?: string | Date | null
 }
 
 export interface FormQuestion {
@@ -232,10 +233,10 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label)) known = profile.workAuthorization
     else if (/^(?:total )?(?:years of experience|experience in years)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
     else if (/^(?:skills|technical skills|key skills|primary skills)$/.test(label) && profile.skills?.length) known = profile.skills.join(", ")
-    else if (/^(?:current )?(?:company|employer|organization|organisation)$/.test(label)) known = profile.headline?.match(/@\s*(.+)$/)?.[1]
+    else if (/^(?:current )?(?:company|employer|organization|organisation)(?: name)?$/.test(label))
+      known = profile.headline?.match(/@\s*(.+)$/)?.[1]?.trim() ?? fromResume(profile, label)
     else if (/^(?:state|province)$/.test(label)) known = profile.location?.split(",").map(s=>s.trim()).filter(Boolean)[1]
     else if (/^(?:city|current city)$/.test(label)) known = profile.location?.split(",")[0]?.trim()
-    else if (/^(?:current )?(?:employer|company|organization|organisation)(?: name)?$/.test(label)) known = fromResume(profile, label)
     else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label)) known = fromResume(profile, label)
     else if (/^(?:degree|highest degree|qualification|highest qualification|education level|university|college|institute|institution|school)(?: name)?$/.test(label)) known = fromResume(profile, label)
     else if (/^(?:graduation|passing|passout|completion) year$|^year of (?:graduation|passing|completion)$|^(?:cgpa|gpa|percentage|score|marks)$/.test(label)) known = fromResume(profile, label)
@@ -253,27 +254,57 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (/^(?:summary|professional summary|about you|tell us about yourself|cover letter|why (?:do you want|are you interested).{0,40})$/.test(label)) known = profile.summary
     else if (/^(?:education|highest education)$/.test(label)) known = profile.education ?? fromResume(profile, "degree")
   }
-  const raw = saved
-    .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))
+  // Canonical question identity: boards reword the same field between runs
+  // ("Current Employer Name", "Current Company Name *", a legend prefix
+  // "Employment — Current Employer Name"). Exact-text matching made the
+  // agent re-ask a question the user had already answered, forever.
+  const canon = (text: string) => norm(text)
+    .replace(/\b(?:employer|organisation|organization)\b/g, "company")
+    .replace(/\b(?:compensation|salary|ctc|pay)\b/g, "compensation")
+    .replace(/\b(?:organisation|organization)\b/g, "company")
+    .replace(/\s+/g, " ").trim()
+  const wanted = canon(label)
+  const sameQuestion = (question: string) => {
+    const got = canon(question)
+    return got === wanted ||
+      (Math.min(got.length, wanted.length) >= 8 &&
+        (got.endsWith(" " + wanted) || wanted.endsWith(" " + got)))
+  }
+  const savedValues = saved
+    .filter(item => item.userId === profile.userId && sameQuestion(item.question))
+    .sort((a, b) => String(a.updatedAt ?? "").localeCompare(String(b.updatedAt ?? "")))
     .map(item => item.value.trim()).filter(Boolean)
-  if (known) raw.push(known)
-  // The same answer saved in different spellings ("India (+91)" from one
-  // board, "India+91" from another, profile "India +91") is ONE answer, not
-  // a conflict. Counting raw spellings made every re-queue pause again on
-  // the same Phone Country question. Dedupe by normalized form; genuinely
-  // different answers still conflict and pause.
+  // A saved answer is the user's explicit latest word: it wins over a
+  // profile/resume-derived value. Pooling both and pausing on "conflict"
+  // re-asked Current Employer Name after every answer (resume extraction
+  // spelling differed from what the user typed), so the run never moved.
+  // Distinct saved values: newest wins when timestamps exist (the claim
+  // payload carries updatedAt); untimestamped distinct values still pause.
+  let raw: string[]
+  let source: "profile" | "saved"
+  if (savedValues.length) {
+    const distinct = new Map(savedValues.map(v => [norm(v), v]))
+    const stamped = saved.some(item => item.userId === profile.userId &&
+      sameQuestion(item.question) && item.updatedAt)
+    if (distinct.size > 1 && !stamped) return input
+    raw = stamped ? [savedValues[savedValues.length - 1]!] : [...distinct.values()]
+    source = "saved"
+  } else if (known) {
+    raw = [known]; source = "profile"
+  } else return input
+  // Same answer, different spellings ("India (+91)" / "India+91" /
+  // "India +91") is ONE answer, not a conflict (Phone Country loop).
   const byNorm = new Map<string, string[]>()
   for (const item of raw) byNorm.set(norm(item), [...(byNorm.get(norm(item)) ?? []), item])
   if (byNorm.size !== 1) return input
   const variants = [...byNorm.values()][0]!
-  // Prefer the spelling the board itself offers, then the profile spelling.
   const value = (question.options && variants.find(item => question.options!.includes(item))) ||
-    (known && variants.includes(known) ? known : variants[0])
+    (known && source === "profile" && variants.includes(known) ? known : variants[0])
   if (!value) return input
   if (question.options) {
     const option = matchOption(value, question.options)
     if (!option) return input
-    return { kind: "answer", value: option, source: known ? "profile" : "saved" }
+    return { kind: "answer", value: option, source }
   }
-  return { kind: "answer", value, source: known ? "profile" : "saved" }
+  return { kind: "answer", value, source }
 }

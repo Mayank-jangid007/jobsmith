@@ -257,9 +257,21 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     }
     const field: Field = { index, type, required, text: legend && legend !== label ? legend + " — " + label : label }
     if (type==="combobox") {
-      const lb = control.getAttribute("aria-controls") ? document.getElementById(control.getAttribute("aria-controls")!) : null
-      const opts = Array.from((lb??document).querySelectorAll('[role="option"]')).map(o=>o.textContent?.trim()??"").filter(Boolean)
-      if (opts.length) field.options = opts
+      // Options ONLY from this control's own listbox. Falling back to every
+      // [role=option] in the document handed Yes/No questions the Phone
+      // Country dial-code list (the one listbox Greenhouse keeps rendered),
+      // so the tracker forced a country-code "answer" and the run looped.
+      // A closed combobox has no listbox yet: no options is correct - the
+      // question is asked as free text and click-type-select matches it.
+      const ownId = control.getAttribute("aria-controls") || control.getAttribute("aria-owns")
+      const lb = ownId ? document.getElementById(ownId) : null
+      const container = control.closest("[class*='select' i], [class*='combobox' i]")
+      const scope = lb ?? (container && container.querySelectorAll('input[role="combobox"], input[aria-haspopup="listbox"]').length <= 1
+        ? container.querySelector('[role="listbox"]') : null)
+      const opts = scope ? Array.from(scope.querySelectorAll('[role="option"]'))
+        .map(o=>o.textContent?.trim()??"").filter(Boolean) : []
+      const unique = [...new Set(opts)]
+      if (unique.length) field.options = unique
     }
     if (control instanceof HTMLSelectElement) {
       field.options = Array.from(control.options).filter(option => !option.matches(":disabled") && option.value)
