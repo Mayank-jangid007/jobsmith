@@ -160,14 +160,20 @@ export async function POST(request: Request) {
     await ensureProfileStorage(db)
     const [existing] = await db.select().from(profiles)
       .where(eq(profiles.userId, userId)).limit(1)
-    const values = {
-      userId,
+    // Re-sanitize merged values: stored rows may hold NUL bytes / raw binary
+    // from before this fix, which Postgres rejects with 22021.
+    const merged = sanitizeProfile({
       ...profile,
-      // Never wipe a stored resume when a save arrives without one.
       resumeFileName: profile.resumeFileName || existing?.resumeFileName || "",
       resumeText: profile.resumeText || existing?.resumeText || "",
-      resumeData: profile.resumeData ?? existing?.resumeData ?? null,
-      resumeMediaType: profile.resumeMediaType ?? existing?.resumeMediaType ?? null,
+      resumeData: profile.resumeData ?? existing?.resumeData ?? undefined,
+      resumeMediaType: profile.resumeMediaType ?? existing?.resumeMediaType ?? undefined,
+    })
+    const values = {
+      userId,
+      ...merged,
+      resumeData: merged.resumeData ?? null,
+      resumeMediaType: merged.resumeMediaType ?? null,
       updatedAt: new Date(),
     }
     try {

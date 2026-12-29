@@ -6,7 +6,7 @@ import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
 import type { Listing } from "@jobsmith/core"
 import {
-  emptyProfile, scoreJob, splitList, type CandidateProfile,
+  emptyProfile, sanitizeProfile, scoreJob, splitList, type CandidateProfile,
 } from "../../lib/profile/profile"
 
 const storageKey = "jobsmith.profile.v1"
@@ -65,8 +65,10 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
       setBusy(false); return
     }
     try {
+      // Sanitize client-side too: strip NUL bytes from parsed text and ensure
+      // resumeData is base64 (never raw binary) before it reaches Postgres.
       const response = await fetch("/api/profile", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(profile),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sanitizeProfile(profile)),
       })
       const data = await response.json()
       setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent."
