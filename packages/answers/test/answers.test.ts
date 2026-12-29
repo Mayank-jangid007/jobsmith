@@ -41,6 +41,24 @@ test("unknown, other-user, conflicting, unsupported and sensitive answers reques
   }
 })
 
+test("same saved answer in different spellings is not a conflict (Phone Country loop)", async () => {
+  const rich = { ...profile, phone: "8875705668", location: "Gurugram, Haryana" }
+  const variants = [
+    { userId: "a", question: "Phone — Country", value: "India (+91)" },
+    { userId: "a", question: "Phone - Country", value: "India+91" },
+  ]
+  // Board offers "India +91": that exact spelling must be chosen, no pause.
+  assert.deepEqual(await answer(rich, variants, job,
+    { text: "Phone — Country", options: ["India +91", "United States +1"] }),
+    { kind: "answer", value: "India +91", source: "profile" })
+  // No options (closed combobox): still one answer, never re-asks.
+  assert.equal((await answer(rich, variants, job, { text: "Phone — Country" })).kind, "answer")
+  // Genuinely different saved answers still conflict and pause.
+  assert.equal((await answer(rich, [...variants,
+    { userId: "a", question: "Phone — Country", value: "United States +1" }],
+    job, { text: "Phone — Country" })).kind, "input")
+})
+
 test("broad labels never borrow a different profile fact", async () => {
   const rich = { ...profile, fullName: "Sam Example", phone: "+91 99999", location: "Gurugram, Haryana", yearsExperience: 1 }
   for (const text of ["Manager email", "Emergency contact phone", "Years of experience with React",

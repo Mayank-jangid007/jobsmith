@@ -160,7 +160,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     // not clearly ask for a profile fact stays unknown and pauses for input
     // (or the Gemini mapper, which must ground its value in the profile).
     const otherPerson = /manager|reference|referral|emergency|parent|guardian|spouse|previous employer|hiring/.test(label)
-    if (/phone.*country|country.*phone|dial(?:ling)? code|calling code|country code/.test(label)) known = /\+91|india/i.test((profile.phone??"")+" "+(profile.location??"")) ? "India +91" : undefined
+    if (/phone.*country|country.*phone|dial(?:ling)? code|calling code|country code/.test(label)) known = /\+91|india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test((profile.phone??"")+" "+(profile.location??"")) ? "India +91" : undefined
     else if (/^(?:current |residence |home )?country(?: of residence)?$/.test(label)) known = /india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test(profile.location??"") ? "India" : undefined
     else if (!otherPerson && /^(?:your )?first name$/.test(label)) known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
     else if (!otherPerson && /^(?:your )?(?:last name|surname|family name)$/.test(label)) known = profile.lastName ?? profile.fullName?.split(/\s+/).slice(1).join(" ")
@@ -175,12 +175,23 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label)) known = profile.workAuthorization
     else if (/^(?:total )?(?:years of experience|experience in years)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
   }
-  const values = new Set(saved
+  const raw = saved
     .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))
-    .map(item => item.value.trim()))
-  if (known) values.add(known)
-  const [value] = values
-  if (values.size !== 1 || !value) return input
+    .map(item => item.value.trim()).filter(Boolean)
+  if (known) raw.push(known)
+  // The same answer saved in different spellings ("India (+91)" from one
+  // board, "India+91" from another, profile "India +91") is ONE answer, not
+  // a conflict. Counting raw spellings made every re-queue pause again on
+  // the same Phone Country question. Dedupe by normalized form; genuinely
+  // different answers still conflict and pause.
+  const byNorm = new Map<string, string[]>()
+  for (const item of raw) byNorm.set(norm(item), [...(byNorm.get(norm(item)) ?? []), item])
+  if (byNorm.size !== 1) return input
+  const variants = [...byNorm.values()][0]!
+  // Prefer the spelling the board itself offers, then the profile spelling.
+  const value = (question.options && variants.find(item => question.options!.includes(item))) ||
+    (known && variants.includes(known) ? known : variants[0])
+  if (!value) return input
   if (question.options) {
     const option = matchOption(value, question.options)
     if (!option) return input

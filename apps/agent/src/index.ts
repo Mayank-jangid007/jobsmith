@@ -185,16 +185,25 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`).nth(optionIndex).check()
     }
     else if (field.type === "combobox") {
-      await control.click().catch(() => {})
-      await control.fill(values[i]!).catch(async () => { await control.pressSequentially(values[i]!) })
-      await page.waitForTimeout(800)
       const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
-      const opts = page.locator('[role="option"], [role="listbox"] li, .select__option')
-      const count = await opts.count().catch(() => 0)
+      // Typing the full saved spelling can filter the list to nothing when
+      // the board spells it differently ("India+91" typed, "India +91"
+      // offered). Retry with looser search terms and pick by normalized
+      // equality, so the exact board option is what gets selected.
+      const searches = [...new Set([values[i]!, norm(values[i]!),
+        norm(values[i]!).split(" ").find(t => /[a-z]/.test(t)) ?? values[i]!])]
       let picked = false
-      for (let o = 0; o < Math.min(count, 50); o++) {
-        const txt = (await opts.nth(o).innerText().catch(() => "")).trim()
-        if (norm(txt) === norm(values[i]!) || norm(txt).startsWith(norm(values[i]!) + " ")) { await opts.nth(o).click(); picked = true; break }
+      for (const term of searches) {
+        if (picked) break
+        await control.click().catch(() => {})
+        await control.fill(term).catch(async () => { await control.pressSequentially(term) })
+        await page.waitForTimeout(800)
+        const opts = page.locator('[role="option"], [role="listbox"] li, .select__option')
+        const count = await opts.count().catch(() => 0)
+        for (let o = 0; o < Math.min(count, 80); o++) {
+          const txt = (await opts.nth(o).innerText().catch(() => "")).trim()
+          if (norm(txt) === norm(values[i]!) || norm(txt).startsWith(norm(values[i]!) + " ")) { await opts.nth(o).click(); picked = true; break }
+        }
       }
       // Never fall back to the first option: a wrong country/city answer is
       // worse than a pause. Leave the typed value; final validation decides.
