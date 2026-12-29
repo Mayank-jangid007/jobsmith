@@ -29,14 +29,25 @@ export async function logIn(formData: FormData) {
   const email = normalizeEmail(String(formData.get("email") ?? ""))
   const password = String(formData.get("password") ?? "")
   try {
-    await signIn("credentials", { email, password, redirectTo: "/dashboard" })
+    await signIn("credentials", { email, password, redirectTo: afterLogin(formData) })
   } catch (error) {
     // signIn redirects on success; only credential failures land here.
     if (error instanceof Error && error.message.includes("NEXT_REDIRECT")) throw error
-    redirect(`/login?error=${encodeURIComponent("Invalid email or password.")}`)
+    const link = pendingLink(formData)
+    redirect(`/login?error=Invalid+email+or+password.${link ? `&link=${link}` : ""}`)
   }
 }
 
-export async function logInWith(provider: "google" | "github") {
-  await signIn(provider, { redirectTo: "/dashboard" })
+function pendingLink(formData: FormData) {
+  const link = formData.get("link")
+  return link === "google" || link === "github" ? link : null
+}
+
+function afterLogin(formData: FormData) {
+  const link = pendingLink(formData)
+  return link ? `/login?confirm=${link}` : "/dashboard"
+}
+
+export async function logInWith(provider: "google" | "github", formData: FormData) {
+  await signIn(provider, { redirectTo: afterLogin(formData) })
 }

@@ -352,6 +352,41 @@ Rules for this file:
   111 packages, including Playwright and the Linux Next.js and Tailwind
   binaries. No runtime dependencies or application code changed.
 
+### 2026-12-29 — Task 15 · Debug/Test · OAuthAccountNotLinked
+
+- Prompt — Fix same-email Google, GitHub and email/password sign-in without
+  allowing unverified addresses to take over an account. Run typecheck,
+  tests and build and record exact counts.
+- Model and reasoning — GPT-6 Codex, high reasoning requested.
+- Diagnosis — The configured providers used Auth.js's default refusal to
+  merge a new provider ID with an existing email. Password signup does
+  not verify mailbox ownership. An unconditional merge would leave a
+  previously registered password usable by whoever chose it.
+- Change — The sign-in callback checks Google's strict verified claim
+  or the exact address in [GitHub's authenticated email list](https://docs.github.com/en/rest/users/emails#list-email-addresses-for-the-authenticated-user).
+  It links the provider ID through the Drizzle adapter and rejects
+  mismatched sessions and provider owners. Successful OAuth sign-ins
+  record verification. Accounts without prior proof require a login
+  with the original method before linking. The same safeguard applies
+  to [Google accounts using third-party mailboxes](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+  No schema change or bulk verification of existing users.
+- Tests — 10 new offline tests cover both provider orders, password
+  authentication, repeat logins, missing or false verification, GitHub
+  failures and conflicting identities. Auth tests passed 13/13 and web
+  tests passed 52/52. The full suite ran 122 tests with 109 passed,
+  0 failed, 13 skipped for missing Chromium, 0 cancelled and 0 todo.
+  A separate React smoke check rendered 5 login states and exercised
+  redirects with mocked sign-in actions.
+- Verification limits — Root TypeScript and a focused strict check of
+  the auth helpers and tests passed. Web typecheck failed with the same
+  35 diagnostics as before editing, including 24 missing-module errors.
+  The build stopped at 5 unresolved `drizzle-orm` imports and generated
+  0 routes. npm and Chromium downloads failed DNS resolution. Automatic
+  approval rejected both retries outside the sandbox. Tests used an
+  in-memory adapter and mocked GitHub responses. The installed checkout
+  lacked Auth.js and Drizzle, so the real callback flow, live providers
+  and database were not exercised.
+
 ## Stage 6 — Refactor
 
 ### 2026-12-21 — Task 6, shared connector failures

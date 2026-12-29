@@ -6,10 +6,15 @@ import { DrizzleAdapter } from "@auth/drizzle-adapter"
 import { eq } from "drizzle-orm"
 import { getDb } from "./lib/db"
 import { users } from "./lib/db/schema"
-import { normalizeEmail, validateLogin } from "./lib/auth/validation"
-import { verifyPassword } from "./lib/auth/password"
+import { authorizePassword } from "./lib/auth/password"
+import { recordVerifiedEmail, signInWithVerifiedEmail } from "./lib/auth/linking"
 
 const db = getDb()
+const adapter = db ? DrizzleAdapter(db) : undefined
+
+async function sessionUserId(): Promise<string | undefined> {
+  return (await auth())?.user?.id
+}
 
 const providers = [
   ...(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET ? [Google] : []),
@@ -20,30 +25,25 @@ const providers = [
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
     },
-    async authorize(credentials) {
-      const email = typeof credentials?.email === "string" ? credentials.email : ""
-      const password = typeof credentials?.password === "string" ? credentials.password : ""
-      if (validateLogin({ email, password })) return null
-      const database = getDb()
-      if (!database) return null
-      const [user] = await database
-        .select()
-        .from(users)
-        .where(eq(users.email, normalizeEmail(email)))
-        .limit(1)
-      if (!user?.passwordHash) return null
-      if (!(await verifyPassword(password, user.passwordHash))) return null
-      return { id: user.id, name: user.name, email: user.email, image: user.image }
+    authorize(credentials) {
+      return authorizePassword(credentials, async email => {
+        const database = getDb()
+        if (!database) return undefined
+        const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1)
+        return user
+      })
     },
   }),
 ]
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  ...(db ? { adapter: DrizzleAdapter(db) } : {}),
+  adapter,
   providers,
   session: { strategy: "jwt" },
   pages: { signIn: "/login" },
+  events: { signIn: recordVerifiedEmail(adapter) },
   callbacks: {
+    signIn: signInWithVerifiedEmail(adapter, sessionUserId),
     jwt({ token, user }) {
       if (user?.id) token.id = user.id
       return token
