@@ -20,6 +20,8 @@ export interface Dependencies {
   answer: AnswerProvider
   // Workers may share a browser. Each run owns and closes its own context.
   getBrowser?: () => Promise<Browser>
+  // Activity thread events for the tracker (form opened, resume uploaded…).
+  onEvent?: (step: string, label: string, detail?: string, screenshot?: string) => void
   serveOffline?: (route: Route) => Promise<void>
 }
 
@@ -27,6 +29,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
   // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
   await page.waitForSelector("form input, form textarea, form select", { timeout: 8_000 }).catch(() => {})
+  deps.onEvent?.("form-opened", "Form opened", url.hostname)
   const initial = await page.evaluate(inspect, { url: url.href })
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if (!response?.ok() || initial.kind !== "ready" || await page.evaluate(receipt, url.origin)) {
@@ -71,10 +74,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     const control = page.locator("input, textarea, select").nth(field.index)
-    if (field.type === "file") await control.setInputFiles(upload!)
+    if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
     else if (field.options) await control.selectOption({ label: values[i]! })
     else await control.fill(values[i]!)
   }
+  const filled = values.filter(Boolean).length
+  deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
   return { state: "ready", form: initial.form, values } as const
 }
 
@@ -121,13 +126,20 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
+    deps.onEvent?.("submitting", "Submitting application")
     const result = await page.evaluate(inspect, {
       url: url.href, form: prepared.form, values: prepared.values,
     })
     if (result.kind === "paused") return { state: "paused", pending: result.pending }
     const handle = await page.waitForFunction(receipt, url.origin, { timeout: 10_000 })
     const confirmation = await handle.jsonValue()
-    return confirmation ? { state: "submitted", confirmation } : uncertain
+    if (confirmation) {
+      const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
+      if (shot) deps.onEvent?.("screenshot", "Screenshot proof", confirmation,
+        "data:image/jpeg;base64," + shot.toString("base64"))
+      return { state: "submitted", confirmation }
+    }
+    return uncertain
   } catch {
     // Browser errors may include answers, paths or page contents.
     return attempted ? uncertain : { state: "failed", reason: "Error " + stage + "." }

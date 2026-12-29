@@ -10,6 +10,7 @@ interface Run {
   stopReason?: string | null; pendingQuestion?: string | null
   applyUrl: string
   proof?: { pending?: { options?: string[] }; confirmation?: string; reason?: string } | null; createdAt?: string
+  activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
 }
 interface State {
   entitlement: { plan: string; active: boolean; demo?: boolean; currentPeriodEnd?: string | null }
@@ -259,6 +260,24 @@ export function PaidPanel() {
               </div>
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
+              {!!run.activity?.length && (
+                <ol className="mt-3 space-y-0 border-l border-neutral-800 pl-4" aria-label="Application activity">
+                  {run.activity.map((event, i) => (
+                    <li key={i} className="relative pb-3 last:pb-0">
+                      <span className={`absolute -left-[21px] top-1 size-2 rounded-full ${i === run.activity!.length - 1 && STATUS[run.status]?.live ? "animate-pulse bg-emerald-400" : "bg-neutral-600"}`} />
+                      <p className="text-sm"><strong>{event.label}</strong>
+                        <span className="ml-2 text-xs text-neutral-500">{new Date(event.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" })}</span></p>
+                      {event.detail && <p className="text-sm text-neutral-400">{event.detail}</p>}
+                      {event.screenshot && (
+                        <a href={event.screenshot} target="_blank" rel="noopener noreferrer">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={event.screenshot} alt="Screenshot proof of submitted application" className="mt-2 max-h-64 rounded-lg border border-neutral-800" />
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
               {active && state.queueReady && run.status === "paused" && run.stopReason === "captcha" && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">

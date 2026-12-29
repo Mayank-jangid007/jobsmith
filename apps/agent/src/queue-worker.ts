@@ -15,17 +15,17 @@ export function config(env: NodeJS.ProcessEnv) {
 // A transient user service accounts for the entire Chromium process tree.
 // Only stdin carries the claim. The queue secret stays in the supervisor.
 export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=300", "TimeoutStopSec=5", "OOMPolicy=kill"]
-export function isolated(claim: Claim): Promise<Outcome> {
-  return runChild(claim, true)
+export function isolated(claim: Claim, onEvent?: (event: object) => void): Promise<Outcome> {
+  return runChild(claim, true, onEvent)
 }
 
 // Railway has no systemd user bus. Run the same short-lived entry point
 // directly, passing only browser runtime settings and the single claim.
-export function containerRun(claim: Claim): Promise<Outcome> {
-  return runChild(claim, false)
+export function containerRun(claim: Claim, onEvent?: (event: object) => void): Promise<Outcome> {
+  return runChild(claim, false, onEvent)
 }
 
-function runChild(claim: Claim, systemd: boolean): Promise<Outcome> {
+function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
     const { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH } = process.env
@@ -47,9 +47,12 @@ function runChild(claim: Claim, systemd: boolean): Promise<Outcome> {
     child.stdout.on("data", chunk => { output += chunk })
     child.stderr?.on("data", chunk => {
       const text = String(chunk)
-      stderrTail = (stderrTail + text).slice(-4000)
+      stderrTail = (stderrTail + text.split("\n").filter(l => !l.startsWith("EVENT:")).join("\n")).slice(-4000)
       for (const line of text.split("\n")) {
         if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
+        if (line.startsWith("EVENT:") && onEvent) {
+          try { onEvent(JSON.parse(line.slice(6))) } catch { /* malformed event */ }
+        }
       }
     })
     child.on("error", reject)
@@ -89,7 +92,9 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     let outcome: Outcome
     try {
       if (active.has(claim.run.userId)) throw new Error("Duplicate user")
-      outcome = await execute(claim)
+      void post("event", { runId: claim.run.id, step: "agent-started", label: "Agent started applying" }).catch(() => {})
+      outcome = await execute(claim, event =>
+        void post("event", { runId: claim.run.id, ...event }).catch(() => {}))
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"
       outcome = { state: "unconfirmed", reason: "Run interrupted: " + detail + ". Review before retrying." }

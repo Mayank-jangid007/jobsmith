@@ -54,6 +54,8 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
     saved: claimed.savedAnswers ?? [],
   }, {
     tracker, ...offline,
+    onEvent: (step, label, detail, screenshot) =>
+      console.error("EVENT:" + JSON.stringify({ step, label, detail, screenshot })),
     entitlement: async () => claimed.entitlement ?? null,
     resume,
     answer: paidAnswerProvider,

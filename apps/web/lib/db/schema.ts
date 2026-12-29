@@ -104,6 +104,10 @@ export const jobs = pgTable("job", {
   lastSeenAt: timestamp("lastSeenAt", { mode: "date" }).defaultNow(),
 }, table => [index("job_active_posted_idx").on(table.active, table.postedAt)])
 
+export interface ActivityEvent {
+  at: string; step: string; label: string; detail?: string; screenshot?: string
+}
+
 export const applicationRuns = pgTable("application_run", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -115,6 +119,7 @@ export const applicationRuns = pgTable("application_run", {
   status: text("status").notNull().default("queued"),
   stopReason: text("stopReason"), pendingQuestion: text("pendingQuestion"),
   proof: jsonb("proof").$type<Record<string, unknown> | null>(),
+  activity: jsonb("activity").$type<ActivityEvent[]>().notNull().default([]),
   claimedBy: text("claimedBy"), claimedAt: timestamp("claimedAt", { mode: "date" }),
   submittedAt: timestamp("submittedAt", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
