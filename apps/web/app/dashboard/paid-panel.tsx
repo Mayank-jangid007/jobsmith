@@ -22,6 +22,24 @@ interface State {
 
 declare global { interface Window { Razorpay?: new (options: Record<string, unknown>) => { open: () => void } } }
 
+
+const STATUS: Record<string,{label:string;detail:string;step:number;live?:boolean}> = {
+  queued:{label:"Queued — waiting for agent",detail:"Your application is in line. The agent will start applying shortly.",step:1,live:true},
+  claimed:{label:"Applying now…",detail:"Agent is filling the official form with your saved profile and resume.",step:2,live:true},
+  submitting:{label:"Submitting…",detail:"Agent is submitting your application on the official form.",step:3,live:true},
+  paused:{label:"Paused — needs your answer",detail:"Agent stopped and is waiting for you. Answer below to continue.",step:2},
+  submitted:{label:"Applied ✓",detail:"Application submitted. Proof is saved below.",step:4},
+  unconfirmed:{label:"Unconfirmed — agent interrupted",detail:"The run was interrupted before submission could be confirmed. Review before retrying.",step:2},
+  failed:{label:"Failed",detail:"The agent could not complete this application.",step:2},
+}
+function elapsed(createdAt: string|undefined, now: number){
+  if(!createdAt) return ""
+  const sec=Math.max(0,Math.floor((now-new Date(createdAt).getTime())/1000))
+  if(sec<60) return `${sec}s ago`
+  const m=Math.floor(sec/60); if(m<60) return `${m}m ${sec%60}s ago`
+  return `${Math.floor(m/60)}h ${m%60}m ago`
+}
+
 export function PaidPanel() {
   const [state, setState] = useState<State | null>(null)
   const [selected, setSelected] = useState<string[]>([])
@@ -30,6 +48,8 @@ export function PaidPanel() {
   const [busy, setBusy] = useState(false)
   const [approval, setApproval] = useState<Approval | null>(null)
   const [queueing, setQueueing] = useState(false)
+  const [lastChecked, setLastChecked] = useState<Date | null>(null)
+  const [now, setNow] = useState(Date.now())
   const tracker = useRef<HTMLDivElement>(null)
 
   const latest = useRef(0)
@@ -40,7 +60,7 @@ export function PaidPanel() {
       const data = await response.json()
       if (id !== latest.current) return
       if (response.ok && Array.isArray(data?.runs) && data.entitlement && (trackerOnly || Array.isArray(data.jobs))) {
-        setState(previous => trackerOnly ? { ...previous, ...data } : data)
+        setState(previous => trackerOnly ? { ...previous, ...data } : data); setLastChecked(new Date())
       } else setMessage(data?.error || "Could not load Paid. Reload to try again.")
     } catch { if (id === latest.current) setMessage("Could not refresh the tracker. Reload to check its status.") }
   }
@@ -52,8 +72,9 @@ export function PaidPanel() {
   const pending = state?.runs.some(run => ["queued", "claimed"].includes(run.status))
   useEffect(() => {
     if (!pending || busy) return
-    const timer = setInterval(() => { if (!document.hidden) void load(true) }, 8000)
-    return () => clearInterval(timer)
+    const timer = setInterval(() => { if (!document.hidden) void load(true) }, 4000)
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => { clearInterval(timer); clearInterval(tick) }
   }, [pending, busy])
 
   async function demoCheckout() {
@@ -205,12 +226,25 @@ export function PaidPanel() {
       {(!active || !state.queueReady) && <ApprovalNotice result={approval} />}
       <div id="tracker" ref={tracker} className="panel p-6">
         <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
-        {pending && <p className="mt-2 text-sm text-neutral-400">Checking for new questions and receipts every 8 seconds.</p>}
+        {pending && <p className="mt-2 flex items-center gap-2 text-sm text-emerald-300" role="status"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Agent is working on your application(s) — this page updates automatically{lastChecked ? ` · last checked ${lastChecked.toLocaleTimeString("en-IN")}` : ""}.</p>}
         <div className="mt-5 grid gap-3">
           {state.runs.map(run => (
             <article key={run.id} className="rounded-xl border border-neutral-800 p-4">
               <div className="flex flex-wrap justify-between gap-2">
-                <strong>{run.title}</strong><span className="text-sm capitalize text-emerald-300">{run.status}</span>
+                <strong>{run.title}</strong>
+                <span className={`flex items-center gap-2 text-sm ${STATUS[run.status]?.live ? "text-emerald-300" : run.status==="submitted" ? "text-emerald-300" : "text-amber-300"}`}>
+                  {STATUS[run.status]?.live && <span className="inline-block size-2 animate-ping rounded-full bg-emerald-400" />}
+                  {STATUS[run.status]?.label ?? run.status}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-neutral-300">{STATUS[run.status]?.detail ?? ""}{run.createdAt ? ` · started ${new Date(run.createdAt).toLocaleString("en-IN")} (${elapsed(run.createdAt, now)})` : ""}</p>
+              <div className="mt-3 flex items-center gap-1" aria-label={`Progress step ${STATUS[run.status]?.step ?? 1} of 4`}>
+                {["Queued","Applying","Submitting","Applied"].map((step,i)=>(
+                  <span key={step} className="flex flex-1 flex-col gap-1">
+                    <span className={`h-1.5 rounded-full ${i < (STATUS[run.status]?.step ?? 1) ? "bg-emerald-400" : "bg-neutral-800"} ${STATUS[run.status]?.live && i === (STATUS[run.status]?.step ?? 1)-1 ? "animate-pulse" : ""}`} />
+                    <span className={`text-[11px] ${i < (STATUS[run.status]?.step ?? 1) ? "text-emerald-300" : "text-neutral-500"}`}>{step}</span>
+                  </span>
+                ))}
               </div>
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
