@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
-import { planGate, type Job, type PlanGate } from "@jobsmith/core"
+import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core"
 import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
@@ -21,23 +21,6 @@ export interface Dependencies {
   // Workers may share a browser. Each run owns and closes its own context.
   getBrowser?: () => Promise<Browser>
   serveOffline?: (route: Route) => Promise<void>
-}
-
-function officialUrl(job: Job) {
-  const url = URL.parse(job.applyUrl)
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.port ||
-      !/^[\w.-]+$/.test(job.slug)) return null
-  const hosts: Record<Job["source"], string[]> = {
-    headcount: [], remote: [], // Aggregated links are for manual review only.
-    greenhouse: ["boards.greenhouse.io", "job-boards.greenhouse.io"],
-    lever: ["jobs.lever.co", "jobs.eu.lever.co"],
-    ashby: ["jobs.ashbyhq.com"],
-    workable: ["apply.workable.com"],
-    smartrecruiters: ["jobs.smartrecruiters.com"],
-    recruitee: [job.slug.toLowerCase() + ".recruitee.com"],
-  }
-  return Object.hasOwn(hosts, job.source) && hosts[job.source].includes(url.hostname) &&
-    (job.source === "recruitee" || url.pathname.startsWith("/" + job.slug + "/")) ? url : null
 }
 
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
@@ -157,7 +140,7 @@ export async function apply(request: Application, deps: Dependencies): Promise<P
   }
   const decision = planGate(entitlement, "autoApply")
   if (!decision.allowed) return tracker.reject(key, decision.reason)
-  const url = officialUrl(request.job)
+  const url = officialBoard(request.job)?.url
   if (!url) return tracker.reject(key, "Unapproved application URL.")
   const id = tracker.claim(key)
   if (!id) return tracker.reject(key, "Duplicate application blocked.")

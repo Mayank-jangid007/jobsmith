@@ -7,7 +7,7 @@ import { getDb } from "../../../../lib/db"
 import { checkoutReady } from "../../../../lib/paid/readiness"
 export const runtime = "nodejs"
 export async function POST() {
-  if (!checkoutReady()) return NextResponse.json({ error: "Checkout awaits Razorpay KYC and the Oracle host" }, { status: 503 })
+  if (!checkoutReady()) return NextResponse.json({ error: "Razorpay checkout is unavailable" }, { status: 503 })
   const user = await currentUser()
   if (!user) return NextResponse.json({ error: "Sign in to buy Paid" }, { status: 401 })
   if ((await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid is already active" }, { status: 409 })

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm"
+import { desc, eq, sql } from "drizzle-orm"
 import type { Listing } from "@jobsmith/core"
 import { getSessionSafe } from "../../auth"
 import { snapshot } from "../../app/snapshot"
@@ -6,7 +6,8 @@ import { getDb } from "../db"
 import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
-import { isPaidActive, isOfficialBoardJob, jobKey, listingFromJob, mergeStoredListings, queueDecision, summarizeListings } from "./logic"
+import { demoPaymentReady } from "./readiness"
+import { approvedJobs, demoSubscription, isPaidActive, PAID_DAILY_CAP, QueueError, listingFromJob, mergeStoredListings, queueDecision, summarizeListings } from "./logic"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
 
@@ -26,10 +27,10 @@ export async function entitlementFor(userId: string) {
   if (!db) return { plan: "free" as const, active: false, status: "inactive", currentPeriodEnd: null as Date | null, migrationPending: false }
   try {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId)).limit(1)
-    const active = isPaidActive(row)
+    const active = isPaidActive(row, new Date(), demoPaymentReady())
     return {
       plan: active ? "paid" as const : "free" as const,
-      active,
+      active, demo: active && row?.provider === "demo",
       status: row?.status ?? "inactive",
       currentPeriodEnd: row?.currentPeriodEnd ?? null,
       migrationPending: false,
@@ -48,9 +49,23 @@ export async function activatePaid(userId: string, providerPaymentId: string) {
     providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date(),
   }).onConflictDoUpdate({
     target: subscriptions.userId,
-    set: { plan: "paid", status: "active", providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date() },
+    set: { plan: "paid", status: "active", provider: "razorpay", providerSubscriptionId: providerPaymentId, currentPeriodEnd: end, updatedAt: new Date() },
   })
   return end
+}
+
+export async function activateDemo(userId: string) {
+  const db = getDb()
+  if (!db || !demoPaymentReady()) return null
+  const grant = demoSubscription(userId)
+  // One guarded write prevents double clicks from extending the expiry or
+  // overwriting a live Razorpay entitlement.
+  const [created] = await db.insert(subscriptions).values(grant).onConflictDoUpdate({
+    target: subscriptions.userId,
+    set: grant,
+    setWhere: sql`${subscriptions.status} <> 'active' OR ${subscriptions.currentPeriodEnd} <= now()`,
+  }).returning({ end: subscriptions.currentPeriodEnd })
+  return created?.end ?? null
 }
 
 function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
@@ -93,37 +108,46 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
   const db = getDb()
   if (!db) throw new Error("Database is not configured")
   const entitlement = await entitlementFor(userId)
-  const { jobs: available } = await currentJobs()
-  const selected = [...new Map(jobIds.map(id => [id, available.find(job => job.id === id)] as const)).values()]
-    .filter((job): job is Listing => Boolean(job))
-  if (selected.length !== new Set(jobIds).size) throw new Error("One or more selected jobs are no longer available")
-  const ineligible = selected.filter(job => !isOfficialBoardJob(job))
-  if (ineligible.length) throw new Error("Paid applies only on official ATS forms; remove company-site or login-wall jobs")
-  const keys = selected.map(jobKey)
-  const existing = keys.length
-    ? await db.select().from(applicationRuns)
-      .where(and(eq(applicationRuns.userId, userId), inArray(applicationRuns.jobKey, keys)))
-    : []
-  const start = new Date(); start.setHours(0, 0, 0, 0)
-  const today = await db.select({ id: applicationRuns.id }).from(applicationRuns)
-    .where(and(eq(applicationRuns.userId, userId), gte(applicationRuns.createdAt, start)))
+  if (!entitlement.active) throw new QueueError("Paid plan is not active")
+  const { jobs } = await currentJobs()
+  const selected = approvedJobs(jobIds, jobs)
+  const [profile] = await db.select({ ready: sql<boolean>`coalesce(length(${profiles.resumeData}), 0) > 0` })
+    .from(profiles).where(eq(profiles.userId, userId)).limit(1)
+  if (!profile?.ready) throw new QueueError("Upload your resume and save it to your account before approving jobs")
+
+  // Neon batches run in one transaction. Lock first so the following statement
+  // sees the last approval's committed counts even when two tabs race.
+  const [, result] = await db.batch([
+    db.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update"),
+    db.execute<{ used: number; fresh: number; queued: number }>(sql`
+      WITH prior AS (
+        SELECT * FROM application_run WHERE "userId" = ${userId}
+      ), fresh AS (
+        SELECT j.* FROM jsonb_populate_recordset(NULL::application_run, ${JSON.stringify(selected)}::jsonb) j
+        WHERE NOT EXISTS (SELECT 1 FROM prior p WHERE p."jobKey" = j."jobKey"
+          OR p."jobId" = j."jobId" OR p."applyUrl" = j."applyUrl")
+        AND NOT EXISTS (SELECT 1 FROM tracker_entry t WHERE t."userId" = ${userId}
+          AND t."jobId" = j."jobId" AND t.status = 'Applied')
+      ), counts AS (
+        SELECT count(*)::int AS used, (SELECT count(*)::int FROM fresh) AS fresh
+        FROM prior WHERE ("createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date
+          = (now() AT TIME ZONE 'Asia/Kolkata')::date
+      ), inserted AS (
+        INSERT INTO application_run
+          (id, "userId", "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills)
+        SELECT id, ${userId}, "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills
+        FROM fresh WHERE (SELECT used + fresh FROM counts) <= ${PAID_DAILY_CAP}
+        ON CONFLICT DO NOTHING RETURNING id
+      )
+      SELECT used, fresh, (SELECT count(*)::int FROM inserted) AS queued FROM counts
+    `),
+  ])
+  const { used, fresh, queued } = result.rows[0]!
   const decision = queueDecision({
-    entitled: entitlement.active, requested: selected.length,
-    usedToday: today.length, alreadyQueued: existing.length,
+    entitled: entitlement.active, requested: selected.length, usedToday: used, alreadyQueued: selected.length - fresh,
   })
-  if (!decision.allowed) throw new Error(decision.reason)
-  const existingKeys = new Set(existing.map(run => run.jobKey))
-  const fresh = selected.filter(job => !existingKeys.has(jobKey(job)))
-  if (fresh.length) {
-    await db.insert(applicationRuns).values(fresh.map(job => ({
-      userId, jobKey: jobKey(job), jobId: job.id, source: job.source, slug: job.slug,
-      externalId: job.externalId, company: job.company, title: job.title, location: job.location,
-      applyUrl: job.applyUrl, skills: [...job.skills], status: "queued", updatedAt: new Date(),
-    }))).onConflictDoNothing()
-  }
-  // A paused run the user answered is re-queued by the answer endpoint; other
-  // existing runs stay as proof and are never duplicated.
-  return { queued: fresh.length, duplicates: existing.length, capacity: decision.capacity }
+  if (!decision.allowed) throw new QueueError(decision.reason)
+  return { queued, duplicates: jobIds.length - queued, capacity: decision.capacity - queued }
 }
 
 export async function storeJobs(listings: Listing[]) {

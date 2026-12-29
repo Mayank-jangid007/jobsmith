@@ -22,7 +22,9 @@ async function savedProfile(): Promise<{ signedIn: boolean; profile: CandidatePr
     }
     if (!userId) return { signedIn: true, profile: null }
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1)
-    return { signedIn: true, profile: profile ? sanitizeProfile(profile) : null }
+    const saved = profile ? sanitizeProfile(profile) : null
+    if (saved) delete saved.resumeData
+    return { signedIn: true, profile: saved }
   } catch { return { signedIn: true, profile: null } }
 }
 

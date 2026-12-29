@@ -9,10 +9,9 @@ Search by company, title or skill and filter by role, region (India, remote,
 foreign), city and remote work. Browsing needs no login. Upload a resume at
 `/profile` (PDF, DOCX or TXT), correct the parsed fields, and every listing
 is re-scored with matched and missing skills. Save, Skip and Applied are
-stored on your account when signed in, otherwise in this browser. Only the
-official posting link takes you to an application.
+stored on your account when signed in, otherwise in this browser. Use an official posting link to apply manually, or approve a batch for the Paid agent.
 
-## Current live status (23 December 2026)
+## Listing snapshot and account features (23 December 2026)
 
 - **429 real listings** in the production database after the 23 December
   refresh: **40 India, 56 remote, 333 foreign**. Counts on the site are
@@ -27,17 +26,30 @@ official posting link takes you to an application.
 - Daily digest: opt-in toggle, Brevo sending code and cron route are
   configured. No digest email is claimed as sent until a real run is
   verified in the digest log.
-- Tests: 83 total, 72 passed, 0 failed, 11 skipped locally because
-  Chromium is unavailable; CI installs Chromium and runs them.
 
 ## Plans
 
 | Plan | How it works |
 | --- | --- |
 | Free | ₹0 with explained matches, tracker, daily digest and manual applications. |
-| Paid (₹299/month, payment pending Razorpay KYC) | Includes everything in Free. Once queueing is live, the agent will use your uploaded resume and saved answers to apply on official forms. It records the confirmation state and a tracker entry for each attempt. |
+| Paid (₹299/month) | Free features plus up to 10 approved applications a day, uploaded resume, saved answers and confirmation tracking. **Demo payment (test mode)** charges ₹0 while Razorpay KYC is pending. |
 
-Paid costs ₹299/month for 30 days of access. Queueing awaits the Oracle host. Razorpay checkout code and signature tests are ready; payment activation is pending KYC and keys, so no live checkout or paid entitlement is offered yet. Signed-in Paid users approve up to 10 official ATS applications per day in the dashboard; the queue worker claims them, pauses for an unknown question, CAPTCHA, OTP or login wall, and records proof or the stop reason. It never guesses or asks for portal passwords. Run the worker with `JOBSMITH_URL` and `AGENT_WORKER_SECRET`: `node apps/agent/src/queue-worker.ts --loop`.
+### Test Paid
+
+**Only payment is simulated. Approvals can send real applications to employers.**
+The demo checkout asks for no payment details, creates no Razorpay order and
+grants the signed-in account up to 30 days of Paid access without renewal.
+
+1. Sign in at `/login`. In `/profile`, upload a resume, review the parsed fields and save to the account.
+2. In `/dashboard`, confirm **Demo payment (test mode)**. Check the test label and expiry.
+3. Open `/jobs` and review matched and missing skills. Select eligible jobs. Approve and queue only if you intend to apply. The limit resets at midnight in India. Repeat selections are counted and skipped.
+4. Open `/dashboard#tracker`. The worker claims the run and the tracker refreshes while work is pending. A missing screening answer pauses the run. Save the answer to requeue that same run. CAPTCHA, OTP, login and unsupported controls require manual attention on the board. Never enter portal credentials in Jobsmith.
+5. Check the receipt or stop reason. Only confirmed submissions appear as Applied. Review unconfirmed attempts directly with the company before taking further action.
+
+For a safe rehearsal, use `npm run test:paid` after installing Chromium.
+It runs two controlled Playwright tests with local HTML and offline browser
+contexts. Missing Chromium fails this command. No employer, Neon account,
+Railway queue or payment service is contacted.
 
 ## Run locally
 
@@ -45,6 +57,7 @@ Use Node.js 24 or newer. Run these commands from the repository root.
 
 ```sh
 npm install
+npx playwright install --only-shell chromium
 npm run typecheck
 npm test
 npm run worker
@@ -60,7 +73,7 @@ if any board fails. A partial run can still publish listings. See
 
 The website reads refreshed jobs from Neon and falls back to the last verified bundled snapshot. Vercel Cron calls `/api/cron/refresh-jobs` daily; it uses Headcount Labs, merges and dedupes listings, and stores refresh counts.
 
-The last local run skipped 11 browser tests because Chromium was unavailable.
+See [RESULT.md](RESULT.md) for the latest local checks and their limitations.
 [Push CI](.github/workflows/ci.yml) installs the Chromium headless shell and
 system dependencies before running the tests and building the web app.
 
@@ -98,22 +111,24 @@ The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in 
 
 ## Known limitations
 
-- **Payment is not live.** Razorpay checkout, signature verification and
-  webhook entitlement code are built and tested, but activation waits on
-  Razorpay KYC and production keys. The site labels this everywhere and
-  grants no paid entitlement without a verified payment.
-- **The apply agent needs a host.** The queue, claim/complete APIs and
-  Playwright worker are built; the worker must run on a machine with
-  Chromium (`JOBSMITH_URL` + `AGENT_WORKER_SECRET`). There is no
-  always-on hosted worker yet, and no real application has been submitted
-  through Paid so far.
+- Razorpay KYC is pending. **Demo payment (test mode)** is the only checkout offered during this test window.
+- The owner verified Railway polling on 29 December 2026. A heartbeat does not establish a successful browser submission. The agent supports a single native form with labeled inputs. It stops for custom controls, embedded forms and unsupported destinations.
 - Per-job resume tailoring, a LinkedIn browser extension and priority apply are coming later inside the same Paid plan.
 - Foreign listings carry a work-authorization/sponsorship warning; remote
   listings say to check country eligibility. Jobsmith does not verify
   sponsorship for you.
 
 
-## Oracle Ubuntu 24.04 ARM64 agent
+## Railway agent
+
+The root Railway config selects `apps/agent/Dockerfile` with Node 24, the locked
+agent workspaces, Chromium headless shell and its Linux libraries. Set
+`JOBSMITH_URL` to the HTTPS web origin and match `AGENT_WORKER_SECRET` on both
+hosts. The container starts `node apps/agent/src/queue-worker.ts --loop --container`.
+Each claim gets a separate Node child with a 120-second timeout. Railway
+enforces container memory limits. Run one supervisor.
+
+## Optional Oracle Ubuntu 24.04 ARM64 agent
 
 Use one dedicated unprivileged SSH login with sudo, cgroup v2 and at least
 8 GiB RAM. Run a single supervisor. Deploy the matching web routes and
@@ -145,10 +160,21 @@ the host with an empty queue before enabling paid traffic.
 
 ### Paid rollout
 
-Apply the web migrations through `0004_paid_entitlements.sql` before
+Apply the web migrations through `0005_subscription_keys.sql` before
 deploying the renamed routes. The migration keeps subscription expiry and
 activation unchanged. For the separate core Postgres adapter apply
 `packages/core/migrations/002_paid.sql` after its initial schema. Local SQLite
-upgrades on open. After verifying Oracle polling, set `AGENT_QUEUE_ENABLED`
-to `true` on the web host. Only after KYC and all Razorpay keys are ready
-set `RAZORPAY_KYC_APPROVED` to `true`. Both switches default to off.
+upgrades on open. On the web host, set `AGENT_QUEUE_ENABLED=true` and the
+matching worker secret after verifying polling.
+
+**Demo payment (test mode)** is available to all signed-in accounts when the
+queue is enabled and KYC is pending. Set `DEMO_PAYMENT_ENABLED=true` explicitly
+when copying the environment template. An unset variable defaults to enabled
+during this window. Set `DEMO_PAYMENT_ENABLED=false` to hide checkout, reject
+new demo activations and stop demo grants from authorizing queueing, answers
+or new claims. Already claimed work can finish. No new migration is required.
+
+For live checkout, disable demo access, configure the Razorpay key ID, key
+secret and webhook secret, and set `RAZORPAY_KYC_APPROVED=true` only after
+approval. This also disables demo grants. Live checkout still requires
+Razorpay verification. The two checkout paths cannot run together.

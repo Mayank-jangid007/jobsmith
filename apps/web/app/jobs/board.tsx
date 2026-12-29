@@ -23,7 +23,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
   const [view, setView] = useState<"matched" | "all">("all")
   const [viewChosen, setViewChosen] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const [paid, setPaid] = useState<{ signedIn: boolean; active: boolean; queueReady: boolean; checkoutConfigured: boolean } | null>(null)
+  const [paid, setPaid] = useState<{ signedIn: boolean; active: boolean; queueReady: boolean; checkoutMode: "demo" | "razorpay" | "unavailable"; demo: boolean } | null>(null)
   const [queueMessage, setQueueMessage] = useState("")
   const [queueBusy, setQueueBusy] = useState(false)
 
@@ -32,13 +32,13 @@ export function JobBoard({ jobs, available, initialNow, children }: {
       if (!response.ok) return
       const data = await response.json()
       if (Array.isArray(data.profile?.skills) && data.profile.skills.length)
-        setInput(current => current || data.profile.skills.join(", "))
+        setInput(data.profile.skills.join(", "))
     }).catch(() => {})
-    fetch("/api/paid/queue").then(async response => {
-      if (!response.ok) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutConfigured: false }); return }
+    fetch("/api/paid/queue?tracker").then(async response => {
+      if (!response.ok) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }); return }
       const data = await response.json()
-      setPaid({ signedIn: true, active: Boolean(data.entitlement?.active), queueReady: Boolean(data.queueReady), checkoutConfigured: Boolean(data.checkoutConfigured) })
-    }).catch(() => setPaid({ signedIn: false, active: false, queueReady: false, checkoutConfigured: false }))
+      setPaid({ signedIn: true, active: Boolean(data.entitlement?.active), queueReady: Boolean(data.queueReady), checkoutMode: data.checkoutMode, demo: Boolean(data.entitlement?.demo) })
+    }).catch(() => setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }))
     fetch("/api/tracker").then(async response => {
       if (!response.ok) return
       const data = await response.json()
@@ -82,7 +82,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
         ? `${data.queued} application(s) queued for the Paid agent. ${data.duplicates} duplicate(s) skipped. Track proof in your dashboard.`
         : data.error || "Could not queue applications")
       if (response.ok) setSelected([])
-    } catch { setQueueMessage("Could not reach the queue. Nothing was submitted.") }
+    } catch { setQueueMessage("Queue status unknown. Check your dashboard before trying again.") }
     finally { setQueueBusy(false) }
   }
 
@@ -246,7 +246,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
                   ))}
                   {agentEligible(job) ? (
                     <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:border-emerald-400">
-                      <input type="checkbox" className="size-4 accent-emerald-400" checked={selected.includes(job.id)}
+                      <input type="checkbox" className="size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={queueBusy || (selected.length >= 10 && !selected.includes(job.id))}
                         onChange={event => setSelected(current => event.target.checked
                           ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))} />
                       Select for Paid agent
@@ -268,22 +268,27 @@ export function JobBoard({ jobs, available, initialNow, children }: {
           <strong>{selected.length} selected</strong> for Paid agent
           <span className="block text-neutral-400">
             {paid === null ? "Checking your plan…"
-              : !paid.queueReady ? "Paid · ₹299/month · Up to 10 approved applications a day. Queueing awaits the Oracle host. Payment activation is pending Razorpay KYC."
-              : !paid.signedIn ? "Sign in, save your profile, then queue agent applications."
-              : paid.active ? "The agent fills approved official forms with your uploaded resume and pauses for unknown questions, CAPTCHA, OTP or login."
-              : paid.checkoutConfigured ? "Paid is ₹299/month. Activate it in your dashboard to queue agent applications."
-              : "Payment activation is pending Razorpay KYC."}
+              : !paid.signedIn ? "Sign in and save your resume before approving applications."
+              : !paid.queueReady ? "The agent queue is disabled."
+              : paid.active ? (paid.demo ? "Demo payment (test mode) · ₹0 charged. " : "") + "Approval sends real applications with your saved resume. Limit 10 per day."
+              : paid.checkoutMode === "demo" ? "Demo payment (test mode) · Activate Paid at no charge. Applications are real."
+              : paid.checkoutMode === "razorpay" ? "Activate Paid for ₹299/month in your dashboard."
+              : "Checkout is unavailable."}
           </span>
         </p>
+        {selected.length > 0 && <p className="w-full text-sm text-neutral-300">
+          {jobs.filter(job => selected.includes(job.id)).map(job => job.company + " · " + job.title).join(" / ")}
+        </p>}
         {queueMessage && <p className="w-full text-sm text-emerald-300" role="status">{queueMessage}</p>}
         <div className="ml-auto flex flex-wrap gap-2">
+          {paid?.active && <Link href="/dashboard#tracker" className="secondary px-4 py-2">Track applications</Link>}
           {selected.length > 0 && (
             <button className="secondary px-4 py-2" onClick={() => setSelected([])}>Clear</button>
           )}
           {!paid?.signedIn && paid !== null
             ? <a className="primary px-5 py-3" href="/login">Sign in for Paid agent</a>
             : paid && !paid.active
-              ? <a className="primary px-5 py-3" href="/dashboard">{paid.checkoutConfigured ? "Activate Paid" : "Paid · payment pending KYC"}</a>
+              ? <a className="primary px-5 py-3" href="/dashboard">{paid.checkoutMode === "demo" ? "Demo payment (test mode)" : "View Paid"}</a>
               : (
                 <button className="primary px-5 py-3" disabled={!paid?.queueReady || queueBusy || !selected.length} onClick={queueSelected}>
                   {queueBusy ? "Queueing…" : `Approve and queue (${selected.length})`}

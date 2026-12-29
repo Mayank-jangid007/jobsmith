@@ -99,3 +99,95 @@ test("payment keys alone cannot open checkout or queueing", async () => {
   assert.equal(checkoutReady(ready), false)
   assert.equal(checkoutReady({ ...ready, RAZORPAY_KYC_APPROVED: "true" }), true)
 })
+
+test("a direct Headcount link resolves to a tenant the engine can check again", async () => {
+  const { officialBoard } = await import("@jobsmith/core")
+  const listing = job({ source: "headcount", slug: "india", linkType: "direct-ats",
+    applyUrl: "https://boards.eu.greenhouse.io/acme/jobs/12" })
+  const board = officialBoard(listing)!
+  assert.deepEqual([board.source, board.slug], ["greenhouse", "acme"])
+  assert.ok(officialBoard({ ...listing, ...board, linkType: undefined }))
+  for (const applyUrl of ["https://jobs.lever.co/", "https://other.jobs.lever.co/acme/1", "https://acme.recruitee.com.evil.test/o/job"]) {
+    assert.equal(officialBoard({ ...listing, applyUrl }), null)
+  }
+  assert.equal(officialBoard(job({ applyUrl: "https://jobs.lever.co/other/acme/1" })), null)
+})
+
+test("demo payment only runs with the queue and stays separate from KYC checkout", async () => {
+  const { checkoutMode, checkoutReady, demoPaymentReady } = await import("../lib/paid/readiness.ts")
+  const env = { AGENT_QUEUE_ENABLED: "true", AGENT_WORKER_SECRET: "worker" }
+  assert.equal(checkoutMode({}), "unavailable")
+  assert.equal(checkoutMode({ DEMO_PAYMENT_ENABLED: "true" }), "unavailable")
+  assert.equal(checkoutMode(env), "demo")
+  assert.equal(checkoutReady(env), false)
+  assert.equal(checkoutMode({ ...env, DEMO_PAYMENT_ENABLED: "false" }), "unavailable")
+  const approved = { ...env, DEMO_PAYMENT_ENABLED: "true", RAZORPAY_KYC_APPROVED: "true" }
+  assert.equal(demoPaymentReady(approved), false)
+  assert.equal(checkoutMode(approved), "unavailable")
+  assert.equal(checkoutMode({ ...approved, RAZORPAY_KEY_ID: "id", RAZORPAY_KEY_SECRET: "key", RAZORPAY_WEBHOOK_SECRET: "hook" }), "razorpay")
+})
+
+test("demo grants are bounded, distinguishable and immediately disabled at switch-over", async () => {
+  const { demoSubscription } = await import("../lib/paid/logic.ts")
+  const now = new Date("2026-12-29T00:00Z")
+  const grant = demoSubscription("me", now)
+  assert.equal(grant.provider, "demo")
+  assert.equal(grant.providerSubscriptionId, null)
+  assert.equal(grant.currentPeriodEnd.toISOString(), "2027-01-28T00:00:00.000Z")
+  assert.equal(isPaidActive(grant, now, true), true)
+  assert.equal(isPaidActive(grant, now, false), false)
+  assert.equal(isPaidActive({ ...grant, currentPeriodEnd: null }, now, true), false)
+  assert.equal(isPaidActive(grant, grant.currentPeriodEnd, true), false)
+  assert.equal(isPaidActive({ ...grant, provider: "razorpay" }, now, false), true)
+})
+
+test("approval resolves only current server listings and never truncates a batch", async () => {
+  const { approvedJobs } = await import("../lib/paid/logic.ts")
+  const feed = job({ source: "headcount", slug: "india", id: "headcount/india/9", linkType: "direct-ats" })
+  const runs = approvedJobs([feed.id, feed.id], [feed])
+  assert.equal(runs.length, 1)
+  const alias = job({ title: "Different display title" })
+  assert.equal(approvedJobs([feed.id, alias.id], [feed, alias]).length, 1)
+  assert.deepEqual([runs[0]?.jobId, runs[0]?.source, runs[0]?.slug], [feed.id, "lever", "acme"])
+  assert.throws(() => approvedJobs([feed.id, "missing"], [feed]), /no longer/)
+  assert.throws(() => approvedJobs([feed.id], [{ ...feed, linkType: "company-site" }]), /official/)
+  assert.throws(() => approvedJobs(Array(11).fill(feed.id), [feed]), /1 to 10/)
+})
+
+test("requeue accepts only the pending question and an exact allowed choice", async () => {
+  const { screeningAnswer } = await import("../lib/paid/logic.ts")
+  const text = "Preferred shift?"
+  const run = { status: "paused", stopReason: "question", pendingQuestion: text,
+    proof: { state: "paused", pending: { kind: "question", text, options: ["Day", "Night"] } } }
+  assert.equal(screeningAnswer(run, text, " Day "), "Day")
+  assert.equal(screeningAnswer(run, text, "Yes"), null)
+  assert.equal(screeningAnswer(run, "Another question?", "Day"), null)
+  for (const status of ["claimed", "submitted", "unconfirmed", "queued"])
+    assert.equal(screeningAnswer({ ...run, status }, text, "Day"), null)
+  for (const stopReason of ["captcha", "otp", "login", "review", "resume"])
+    assert.equal(screeningAnswer({ ...run, stopReason }, text, "Day"), null)
+})
+
+test("demo checkout requires an authenticated explicit confirmation and ignores client identity", async () => {
+  const { demoCheckout } = await import("../lib/paid/demo.ts")
+  const env = { AGENT_QUEUE_ENABLED: "true", AGENT_WORKER_SECRET: "worker" }
+  const activated: string[] = []
+  const deps = {
+    currentUser: async () => ({ id: "session-user" }),
+    activateDemo: async (id: string) => { activated.push(id); return new Date("2027-01-28T00:00Z") },
+  }
+  const request = (confirmDemo = true) => new Request("https://example.test/api/billing/demo", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ confirmDemo, userId: "other", amount: 29900 }),
+  })
+  assert.equal((await demoCheckout(request(), deps, { ...env, DEMO_PAYMENT_ENABLED: "false" })).status, 403)
+  assert.equal((await demoCheckout(request(), { ...deps, currentUser: async () => null }, env)).status, 401)
+  assert.equal((await demoCheckout(request(false), deps, env)).status, 400)
+  assert.deepEqual(activated, [])
+  const response = await demoCheckout(request(), deps, env)
+  assert.deepEqual(await response.json(), {
+    mode: "demo", amountCharged: 0, plan: "paid", currentPeriodEnd: "2027-01-28T00:00:00.000Z",
+  })
+  assert.deepEqual(activated, ["session-user"])
+  assert.equal((await demoCheckout(request(), { ...deps, activateDemo: async () => null }, env)).status, 409)
+})

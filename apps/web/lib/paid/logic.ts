@@ -1,20 +1,30 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { planGate, type Job, type Listing } from "@jobsmith/core"
+import { officialBoard, planGate, type Job, type Listing } from "@jobsmith/core"
 
 export const PAID_PRICE_PAISE = 29900
 export const PAID_DAILY_CAP = 10
 
 export interface EntitlementRow {
+  provider?: string
   plan: string
   status: string
   currentPeriodEnd?: Date | string | null
 }
 
-export function isPaidActive(row: EntitlementRow | null | undefined, now = new Date()) {
+export function isPaidActive(row: EntitlementRow | null | undefined, now = new Date(), demoEnabled = false) {
+  if (row?.provider === "demo" && (!demoEnabled || !row.currentPeriodEnd)) return false
   if (!row || row.plan !== "paid") return false
   if (!planGate({ plan: row.plan, active: row.status === "active" }, "autoApply").allowed) return false
   if (!row.currentPeriodEnd) return true
   return new Date(row.currentPeriodEnd).getTime() > now.getTime()
+}
+
+export function demoSubscription(userId: string, now = new Date()) {
+  return {
+    userId, plan: "paid", status: "active", provider: "demo",
+    providerSubscriptionId: null, providerCustomerId: null,
+    currentPeriodEnd: new Date(now.getTime() + 30 * 86_400_000), updatedAt: now,
+  }
 }
 
 export function verifyHmacSha256(payload: string, signature: string, secret: string) {
@@ -33,32 +43,7 @@ export function verifyRazorpayWebhook(rawBody: string, signature: string, secret
   return verifyHmacSha256(rawBody, signature, secret)
 }
 
-const officialHosts: Record<string, (slug: string) => string[]> = {
-  greenhouse: () => ["boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"],
-  lever: () => ["jobs.lever.co", "jobs.eu.lever.co"],
-  ashby: () => ["jobs.ashbyhq.com"],
-  workable: () => ["apply.workable.com"],
-  smartrecruiters: () => ["jobs.smartrecruiters.com"],
-  recruitee: slug => [`${slug.toLowerCase()}.recruitee.com`],
-}
-
-export function isOfficialBoardJob(job: Pick<Listing, "source" | "slug" | "applyUrl" | "linkType">) {
-  if (job.linkType === "login-wall" || job.linkType === "company-site") return false
-  const url = URL.parse(job.applyUrl)
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return false
-  // Headcount rows carry the aggregator as source; a direct-ats link is
-  // eligible when its host is a known official board. The slug check is
-  // skipped there because the stored slug is Headcount's, not the board's.
-  if (job.source === "headcount") {
-    if (job.linkType !== "direct-ats") return false
-    return Object.values(officialHosts).some(hosts => hosts(job.slug).includes(url.hostname))
-      || url.hostname.endsWith(".recruitee.com")
-  }
-  const hosts = officialHosts[job.source]?.(job.slug)
-  if (!hosts || !hosts.includes(url.hostname)) return false
-  return job.source === "recruitee" || url.pathname.toLowerCase().includes(`/${job.slug.toLowerCase()}/`)
-    || url.searchParams.get("for")?.toLowerCase() === job.slug.toLowerCase()
-}
+export { isOfficialBoardJob } from "@jobsmith/core"
 
 export function jobKey(job: Pick<Listing, "company" | "title" | "location">) {
   return [job.company, job.title, job.location]
@@ -116,6 +101,27 @@ export function listingFromJob(job: Job): Listing {
   return { ...rest, remote: Boolean(job.remote), id: `${job.source}/${job.slug}/${job.externalId}` }
 }
 
+export class QueueError extends Error {}
+
+export function approvedJobs(jobIds: string[], available: Listing[]) {
+  if (!jobIds.length || jobIds.length > PAID_DAILY_CAP) throw new QueueError("Select 1 to 10 jobs")
+  const byId = new Map(available.map(job => [job.id, job]))
+  const rows = Array.from(new Set(jobIds), id => {
+    const job = byId.get(id)
+    if (!job) throw new QueueError("One or more selected jobs are no longer available")
+    const board = officialBoard(job)
+    if (!board) throw new QueueError("Paid applies only on official ATS forms")
+    return {
+      id: crypto.randomUUID(), jobKey: jobKey(job), jobId: job.id, source: board.source, slug: board.slug,
+      externalId: job.externalId, company: job.company, title: job.title, location: job.location,
+      applyUrl: job.applyUrl, skills: job.skills,
+    }
+  })
+  // Different feeds can list the same form with different titles or IDs.
+  return rows.filter((row, index) => !rows.slice(0, index).some(other =>
+    other.jobKey === row.jobKey || other.applyUrl === row.applyUrl))
+}
+
 export function queueDecision(input: {
   entitled: boolean
   requested: number
@@ -126,7 +132,7 @@ export function queueDecision(input: {
   const capacity = Math.max(0, PAID_DAILY_CAP - input.usedToday)
   if (!input.requested) return { allowed: false, reason: "Select at least one job", capacity }
   if (input.requested - input.alreadyQueued > capacity) {
-    return { allowed: false, reason: `Paid allows ${PAID_DAILY_CAP} applications per day; ${capacity} remain today`, capacity }
+    return { allowed: false, reason: `Paid allows ${PAID_DAILY_CAP} applications per day. ${capacity} remain today`, capacity }
   }
   return { allowed: true, reason: "Queued", capacity }
 }
@@ -148,7 +154,7 @@ export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
       return { state: "paused", pending: {
         kind: pending.kind.slice(0, 40), text: pending.text.trim().slice(0, 2000),
         ...(Array.isArray(pending.options)
-          ? { options: pending.options.filter((item): item is string => typeof item === "string").slice(0, 30) }
+          ? { options: pending.options.filter((item): item is string => typeof item === "string") }
           : {}),
       } }
     }
@@ -158,6 +164,20 @@ export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
     return { state: outcome.state, reason: outcome.reason.trim().slice(0, 2000) }
   }
   return null
+}
+
+export function screeningAnswer(run: {
+  status: string; stopReason: string | null; pendingQuestion: string | null; proof: unknown
+}, question: unknown, value: unknown) {
+  const proof = validateWorkerOutcome(run.proof)
+  if (run.status !== "paused" || run.stopReason !== "question" || !run.pendingQuestion ||
+      run.pendingQuestion !== question || proof?.state !== "paused" || proof.pending.kind !== "question" ||
+      proof.pending.text !== question || typeof value !== "string") return null
+  const answer = value.trim()
+  if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(run.pendingQuestion)) return null
+  const options = proof.pending.options
+  if (options && options.filter(option => option === answer).length !== 1) return null
+  return answer
 }
 
 export function secretMatches(provided: string | null, expected: string | undefined) {

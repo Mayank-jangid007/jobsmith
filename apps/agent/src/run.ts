@@ -2,13 +2,13 @@ import { DatabaseSync } from "node:sqlite"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply } from "./index.ts"
+import { apply, type Dependencies } from "./index.ts"
 
 interface Claimed {
   entitlement?: { plan: "free" | "paid"; active: boolean }
   run: {
     id: string; userId: string; jobId: string; source: string; slug: string; externalId: string
-    company: string; title: string; location: string; applyUrl: string; skills: string[]
+    company: string; title: string; location: string; applyUrl: string; skills: readonly string[]
   } | null
   profile?: {
     name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
@@ -19,7 +19,7 @@ interface Claimed {
 
 export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
 
-async function execute(claimed: Claim) {
+export async function execute(claimed: Claim, offline?: Required<Pick<Dependencies, "serveOffline" | "getBrowser">>) {
   const run = claimed.run
   const profile = claimed.profile ?? {}
   const name = profile.name?.trim() ?? ""
@@ -31,7 +31,8 @@ async function execute(claimed: Claim) {
         bytes: Buffer.from(profile.resumeData, "base64"),
       } })
     : paidResumeProvider(null)
-  const tracker = new ApplicationTracker(new DatabaseSync(":memory:"))
+  const db = new DatabaseSync(":memory:")
+  const tracker = new ApplicationTracker(db)
   const proof = await apply({
     jobId: run.jobId,
     job: {
@@ -45,11 +46,11 @@ async function execute(claimed: Claim) {
     },
     saved: claimed.savedAnswers ?? [],
   }, {
-    tracker,
+    tracker, ...offline,
     entitlement: async () => claimed.entitlement ?? null,
     resume,
     answer: paidAnswerProvider,
-  })
+  }).finally(() => db.close())
   const { runId: _localRunId, userId: _userId, jobId: _jobId, ...outcome } = proof
   return outcome
 }

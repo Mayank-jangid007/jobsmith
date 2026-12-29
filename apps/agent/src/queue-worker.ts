@@ -16,10 +16,27 @@ export function config(env: NodeJS.ProcessEnv) {
 // Only stdin carries the claim. The queue secret stays in the supervisor.
 export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=120", "TimeoutStopSec=5", "OOMPolicy=kill"]
 export function isolated(claim: Claim): Promise<Outcome> {
+  return runChild(claim, true)
+}
+
+// Railway has no systemd user bus. Run the same short-lived entry point
+// directly, passing only browser runtime settings and the single claim.
+export function containerRun(claim: Claim): Promise<Outcome> {
+  return runChild(claim, false)
+}
+
+function runChild(claim: Claim, systemd: boolean): Promise<Outcome> {
   return new Promise((resolve, reject) => {
-    const child = spawn("systemd-run", ["--user", "--pipe", "--quiet", "--wait", "--collect",
-      ...limits.map(value => "--property=" + value), process.execPath,
-      import.meta.dirname + "/run.ts"], { stdio: ["pipe", "pipe", "ignore"] })
+    const script = import.meta.dirname + "/run.ts"
+    const { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH } = process.env
+    const child = systemd
+      ? spawn("systemd-run", ["--user", "--pipe", "--quiet", "--wait", "--collect",
+          ...limits.map(value => "--property=" + value), process.execPath, script],
+          { stdio: ["pipe", "pipe", "ignore"] })
+      : spawn(process.execPath, [script], {
+          env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH },
+          timeout: 120_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "ignore"],
+        })
     let output = ""
     child.stdout.on("data", chunk => { output += chunk })
     child.on("error", reject)
@@ -100,5 +117,5 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
 if (import.meta.main) {
   const stop = new AbortController()
   for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => stop.abort())
-  await poll(config(process.env), stop.signal, isolated, fetch, console.log, process.argv.includes("--loop"))
+  await poll(config(process.env), stop.signal, process.argv.includes("--container") ? containerRun : isolated, fetch, console.log, process.argv.includes("--loop"))
 }

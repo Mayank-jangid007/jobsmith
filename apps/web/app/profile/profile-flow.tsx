@@ -61,7 +61,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
     setBusy(true)
     try { const { resumeData: _resumeData, ...localProfile } = profile; localStorage.setItem(storageKey, JSON.stringify(localProfile)) } catch { /* ignore */ }
     if (!signedIn) {
-      setStatus("Saved in this browser. Sign in to save it to your account.")
+      setStatus("Saved profile details in this browser. Sign in and upload the file again to save your resume to your account.")
       setBusy(false); return
     }
     try {
@@ -69,7 +69,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(profile),
       })
       const data = await response.json()
-      setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent. Queueing awaits the Oracle host."
+      setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent."
         : `${data.error || "Could not save profile"}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
     finally { setBusy(false) }
@@ -160,7 +160,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
 
       <aside className="panel p-6 lg:sticky lg:top-6">
         <p className="label">Re-scored matches</p>
-        <p className="mt-2 text-sm text-neutral-400">Free (₹0) includes matches, a tracker and a daily digest. With Paid (₹299/month), you can approve up to 10 applications a day using your uploaded resume. Payment awaits Razorpay KYC and queueing awaits the Oracle host.</p>
+        <p className="mt-2 text-sm text-neutral-400">Free (₹0) includes matches, a tracker and a daily digest. With Paid, you can approve up to 10 real applications a day using your uploaded resume. <Link className="underline" href="/dashboard">Check your plan</Link>.</p>
         <h2 className="mt-3 text-xl font-semibold">{profile.skills.length ? "Matched for you" : "Add skills to score jobs"}</h2>
         <div className="mt-5 grid gap-4">
           {matches.map(({ job, score, matchedSkills, missingSkills }) => (

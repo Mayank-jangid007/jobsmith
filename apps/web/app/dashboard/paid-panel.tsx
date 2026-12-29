@@ -1,17 +1,19 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
 
 interface Run {
   id: string; company: string; title: string; location: string; status: string
   stopReason?: string | null; pendingQuestion?: string | null
-  proof?: { confirmation?: string; reason?: string } | null; createdAt?: string
+  applyUrl: string
+  proof?: { pending?: { options?: string[] }; confirmation?: string; reason?: string } | null; createdAt?: string
 }
 interface State {
-  entitlement: { plan: string; active: boolean; currentPeriodEnd?: string | null }
+  entitlement: { plan: string; active: boolean; demo?: boolean; currentPeriodEnd?: string | null }
   queueReady: boolean
-  checkoutConfigured: boolean
+  checkoutMode: "demo" | "razorpay" | "unavailable"
+  totalJobs: number
   runs: Run[]
   jobs: Listing[]
 }
@@ -25,13 +27,38 @@ export function PaidPanel() {
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
 
-  async function load() {
-    const response = await fetch("/api/paid/queue")
-    const data = await response.json()
-    if (response.ok) setState(data)
-    else setMessage(data.error || "Could not load Paid")
+  const latest = useRef(0)
+  async function load(trackerOnly = false) {
+    const id = ++latest.current
+    try {
+      const response = await fetch(trackerOnly ? "/api/paid/queue?tracker" : "/api/paid/queue", { cache: "no-store" })
+      const data = await response.json()
+      if (id !== latest.current) return
+      if (response.ok) setState(previous => trackerOnly ? { ...previous, ...data } : data)
+      else setMessage(data.error || "Could not load Paid")
+    } catch { setMessage("Could not refresh the tracker. Reload to check its status.") }
   }
   useEffect(() => { void load() }, [])
+  const pending = state?.runs.some(run => ["queued", "claimed"].includes(run.status))
+  useEffect(() => {
+    if (!pending || busy) return
+    const timer = setInterval(() => { if (!document.hidden) void load(true) }, 8000)
+    return () => clearInterval(timer)
+  }, [pending, busy])
+
+  async function demoCheckout() {
+    setBusy(true)
+    try {
+      const response = await fetch("/api/billing/demo", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirmDemo: true }),
+      })
+      const data = await response.json()
+      setMessage(response.ok ? "Demo payment (test mode) · Paid activated at no charge." : data.error)
+      await load()
+    } catch { setMessage("Could not confirm demo access. Reload to check your plan.") }
+    finally { setBusy(false) }
+  }
 
   async function upgrade() {
     setBusy(true); setMessage("")
@@ -66,25 +93,24 @@ export function PaidPanel() {
     }
   }
 
-  async function queue() {
+  async function submit(run?: Run) {
     setBusy(true)
-    const response = await fetch("/api/paid/queue", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobIds: selected }),
-    })
-    const data = await response.json()
-    setMessage(response.ok ? `${data.queued} application(s) queued. ${data.duplicates} duplicate(s) skipped.` : data.error)
-    if (response.ok) setSelected([])
-    await load(); setBusy(false)
-  }
-
-  async function answer(run: Run) {
-    const response = await fetch("/api/paid/queue", {
-      method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ runId: run.id, answer: answers[run.id] }),
-    })
-    const data = await response.json()
-    setMessage(response.ok ? "Answer saved and application re-queued." : data.error)
-    await load()
+    try {
+      const response = await fetch("/api/paid/queue", {
+        method: run ? "PATCH" : "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(run ? { runId: run.id, question: run.pendingQuestion, answer: answers[run.id] } : { jobIds: selected }),
+      })
+      const data = await response.json()
+      if (!response.ok) setMessage(data.error)
+      else if (run) {
+        setAnswers(current => ({ ...current, [run.id]: "" }))
+        setMessage("Answer saved and application re-queued.")
+      } else {
+        setSelected([])
+        setMessage(data.queued + " queued. " + data.duplicates + " duplicates skipped.")
+      }
+    } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
+    finally { await load(); setBusy(false) }
   }
 
   if (!state) return <section className="panel mt-10 p-6">Loading Paid…{message && <p className="mt-2 text-sm text-red-300">{message}</p>}</section>
@@ -101,10 +127,20 @@ export function PaidPanel() {
                 ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
                 : "Free (₹0) includes matches, your tracker and a daily digest. Paid (₹299/month) adds up to 10 applications a day on official company forms with your approval and uploaded resume. The agent pauses for unknown questions, CAPTCHA, OTP or login and saves proof in your tracker."}
             </p>
-            {!state.checkoutConfigured && <p>Payment activation is pending Razorpay KYC.</p>}
-            {!state.queueReady && <p>Agent queueing awaits the Oracle host.</p>}
+            {state.entitlement.demo && <p className="mt-2 text-emerald-300">Demo payment (test mode) · ₹0 charged. Access ends early if test mode is disabled.</p>}
+            {!active && state.checkoutMode === "unavailable" && <p>Checkout is unavailable.</p>}
+            {!state.queueReady && <p>Agent queueing is disabled.</p>}
           </div>
-          {!active && state.checkoutConfigured && (
+          {!active && state.checkoutMode === "demo" && (
+            <div className="rounded-xl border border-emerald-400/50 p-4">
+              <h3 className="font-semibold text-emerald-300">Demo payment (test mode)</h3>
+              <p className="mt-2 max-w-sm text-sm leading-6">₹0 due. No payment details or renewal. Access lasts up to 30 days while test mode is enabled. Only payment is simulated. Approving jobs sends real applications.</p>
+              <button className="primary mt-4 px-5 py-3" disabled={busy} onClick={demoCheckout}>
+                Confirm demo payment · Activate Paid for ₹0
+              </button>
+            </div>
+          )}
+          {!active && state.checkoutMode === "razorpay" && (
             <button className="primary px-5 py-3" disabled={busy} onClick={upgrade}>
               Upgrade to Paid · ₹299/month
             </button>
@@ -114,41 +150,50 @@ export function PaidPanel() {
       </div>
 
       {active && state.queueReady && (
-        <div className="panel p-6">
-          <h2 className="text-xl font-semibold">Approve applications</h2>
-          <p className="mt-2 text-sm leading-6 text-neutral-400">Only official ATS forms are listed. Select a batch; nothing is submitted without this approval.</p>
+        <details className="panel p-6">
+          <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs.length} of {state.totalJobs} jobs eligible</summary>
+          <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 official forms. Approval sends real applications with your saved resume.</p>
           <div className="mt-5 grid gap-3">
             {state.jobs.map(job => (
               <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
-                <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)}
+                <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={busy || (selected.length >= 10 && !selected.includes(job.id))}
                   onChange={event => setSelected(current => event.target.checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))} />
                 <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
               </label>
             ))}
             {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
           </div>
-          <button className="primary mt-5 px-5 py-3" disabled={busy || !selected.length} onClick={queue}>
-            Queue {selected.length || ""} approved application{selected.length === 1 ? "" : "s"}
+          <button className="primary mt-5 px-5 py-3" disabled={busy || !selected.length} onClick={() => submit()}>
+            Approve and queue {selected.length || ""} application{selected.length === 1 ? "" : "s"}
           </button>
-        </div>
+        </details>
       )}
 
-      <div className="panel p-6">
-        <h2 className="text-xl font-semibold">Application queue &amp; proof</h2>
+      <div id="tracker" className="panel p-6">
+        <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
+        {pending && <p className="mt-2 text-sm text-neutral-400">Checking for new questions and receipts every 8 seconds.</p>}
         <div className="mt-5 grid gap-3">
           {state.runs.map(run => (
             <article key={run.id} className="rounded-xl border border-neutral-800 p-4">
               <div className="flex flex-wrap justify-between gap-2">
                 <strong>{run.title}</strong><span className="text-sm capitalize text-emerald-300">{run.status}</span>
               </div>
-              <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location}</p>
+              <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
               {active && state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  <input className="field mt-0 flex-1" placeholder="Your answer" value={answers[run.id] ?? ""}
-                    onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />
-                  <button className="secondary" onClick={() => answer(run)}>Save &amp; re-queue</button>
+                  {run.proof?.pending?.options ? (
+                    <select className="field mt-0 flex-1" aria-label={run.pendingQuestion} value={answers[run.id] ?? ""}
+                      onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))}>
+                      <option value="">Choose your answer</option>
+                      {run.proof.pending.options.map(option => <option key={option}>{option}</option>)}
+                    </select>
+                  ) : (
+                    <input className="field mt-0 flex-1" aria-label={run.pendingQuestion} placeholder="Your answer" autoComplete="off" value={answers[run.id] ?? ""}
+                      onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />
+                  )}
+                  <button className="secondary" disabled={busy || !answers[run.id]?.trim()} onClick={() => submit(run)}>Save &amp; re-queue</button>
                 </div>
               )}
             </article>

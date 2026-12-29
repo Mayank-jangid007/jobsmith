@@ -6,7 +6,7 @@ import { getDb } from "../../../../lib/db"
 import { checkoutReady } from "../../../../lib/paid/readiness"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
-  if (!checkoutReady()) return NextResponse.json({ error: "Payment activation awaits Razorpay KYC and the Oracle host" }, { status: 503 })
+  if (!checkoutReady()) return NextResponse.json({ error: "Razorpay checkout is unavailable" }, { status: 503 })
   const user = await currentUser(); if (!user) return NextResponse.json({ error: "Sign in first" }, { status: 401 })
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const orderId = String(body.razorpay_order_id ?? ""), paymentId = String(body.razorpay_payment_id ?? ""), signature = String(body.razorpay_signature ?? "")

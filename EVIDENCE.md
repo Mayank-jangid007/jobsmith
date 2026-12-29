@@ -714,3 +714,51 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Changes — Put the live count next to Developer jobs. A refreshed board could keep an earlier client timestamp and temporarily hide new arrivals. The shared clock now includes refreshed server time. A snapshot with a different ID could replace a stored listing and inherit its date. Stored rows now take priority for matching IDs and normalized job keys.
 - Tests — The first search fixture used “Test A”, which also matched Java. Changed it to “Test Bengaluru” to exercise the intended subset. All 18 jobs tests passed in each of UTC, Asia/Kolkata and America/Los_Angeles. Web suite 36 passed, 0 failed, 0 skipped. Full suite 104 tests, 92 passed, 0 failed, 12 skipped for missing Chromium.
 - Verification limits — Root TypeScript passed. Web typecheck reported 37 diagnostics, none in changed files. Build stopped on 5 unresolved drizzle-orm imports before route generation. A clean dependency download failed on DNS. Automatic approval rejected dependency and Chromium installation and staging in the checkout. A separate local clone is used for the commit. No live database or browser verification.
+
+## 2026-12-29 — Task 14 · Build, test and debug
+
+- Prompt — Make Paid testable from login and resume matching through approval,
+  claim, pause, answer, requeue and tracker proof. Simulate only checkout.
+  Keep Razorpay, the 10/day cap and duplicate protection. Use a controlled
+  Playwright form and leave pushing to the bridge.
+- Model and reasoning — GPT-6 Codex, high reasoning requested.
+- Build — Added **Demo payment (test mode)** to pricing, FAQ, checkout,
+  dashboard, jobs and README. A signed-in user confirms ₹0 access for up
+  to 30 days. The server stores a demo subscription without payment IDs,
+  orders or charges. With the queue explicitly enabled and KYC pending,
+  demo access defaults on if the flag is absent. Setting
+  `DEMO_PAYMENT_ENABLED=false` or approving KYC disables demo activation
+  and authorization for new work. Razorpay still has separate verification.
+- Debug — The owner verified Railway polling on 29 December. The old worker
+  only launched claims through a systemd user service. Added a Railway
+  container with Chromium and a timed child process, keeping systemd
+  support. The web and engine also disagreed about direct Headcount links
+  and EU boards. They now share the connector's board classification and
+  persist the resolved tenant. In the bundled snapshot, 12 of 16 links
+  resolved to supported boards. The other 4 were custom domains.
+- Queue and proof — A missing account upload now blocks approval. The queue
+  serializes batches per account, checks daily capacity in India time,
+  counts duplicates and rejects oversized batches. A conditional database
+  write pairs an answer with its current pause so a stale reply cannot
+  reset a claimed or completed application. The tracker refreshes during
+  work, offers the actual choices and reflects confirmed receipts as Applied.
+- Test — Added checkout, entitlement, routing, selection, answer and worker
+  checks. The container child ran locally and denied Free before browser
+  launch. A second offline browser scenario connects parsed resume skills,
+  demo entitlement, approval, a fixture queue transport, the worker and
+  the real apply engine. The strict command fails if Chromium cannot start.
+  No automated test targets a real employer.
+- Results — Root TypeScript passed. Web typecheck failed with 35 diagnostics
+  versus 37 at baseline. Full suite ran 112 tests, 99 passed, 0 failed and
+  13 browser tests skipped. All 42 web tests passed separately. The strict
+  Playwright run had 0 passes, 2 failures and 0 skips because the local
+  Chrome shell exited with SIGTRAP. The web build failed on 5 missing
+  drizzle-orm imports and produced 0 routes. Seven supplemental React
+  render checks used fixture data. An isolated diagnostic using cached
+  Drizzle 0.41 types still reported 13 dependency-related errors. It did
+  not replace the locked version or qualify as a passing typecheck.
+- Limits — npm and browser downloads failed DNS resolution. PostgreSQL
+  initialization failed on shared memory. Automatic approval rejected
+  the install, browser and database retries outside the sandbox. No live
+  account, database, Railway execution or form submission was tested.
+  No payment, push or deployment. See [RESULT.md](RESULT.md).

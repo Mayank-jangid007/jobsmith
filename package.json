@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit && npm run typecheck -w @jobsmith/web",
     "test": "node --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
+    "test:paid": "REQUIRE_PLAYWRIGHT=true node --test --test-name-pattern=controlled apps/agent/test/agent.test.ts",
     "worker": "node apps/worker/src/cli.ts",
     "dev": "npm run dev -w @jobsmith/web",
     "build": "npm run build -w @jobsmith/web"

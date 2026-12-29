@@ -120,3 +120,5 @@ export const planGate: PlanGate = (entitlement, action) => {
   const reason = allowed ? "Included in plan" : "Unavailable on this plan"
   return { allowed, reason, capabilities }
 }
+
+export { classifyLink, officialBoard, isOfficialBoardJob } from "./official.ts"

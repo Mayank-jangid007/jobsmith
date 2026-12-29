@@ -6,7 +6,7 @@ import { getDb } from "../../../../lib/db"
 import { checkoutReady } from "../../../../lib/paid/readiness"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
-  if (!checkoutReady()) return NextResponse.json({ error: "Payment activation awaits Razorpay KYC and the Oracle host" }, { status: 503 })
+  if (!checkoutReady()) return NextResponse.json({ error: "Razorpay checkout is unavailable" }, { status: 503 })
   const raw = await request.text(), secret = process.env.RAZORPAY_WEBHOOK_SECRET
   if (!secret || !verifyRazorpayWebhook(raw, request.headers.get("x-razorpay-signature") ?? "", secret)) return NextResponse.json({ error: "Invalid signature" }, { status: 400 })
   const event = JSON.parse(raw) as { event?: string; payload?: { payment?: { entity?: { id?: string; order_id?: string; status?: string } } } }

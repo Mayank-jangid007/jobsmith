@@ -50,3 +50,13 @@ test("a user keeps only the initial tab", async () => {
   events.emit("page", { ...page })
   assert.equal(closed, 1)
 })
+
+test("container runner executes the real child and preserves PlanGate without systemd", async () => {
+  const { containerRun } = await import("../src/queue-worker.ts")
+  const outcome = await containerRun({
+    entitlement: { plan: "free", active: true },
+    run: { id: "1", userId: "u", jobId: "j", source: "lever", slug: "fixture", externalId: "1",
+      company: "Fixture", title: "Developer", location: "India", applyUrl: "https://example.invalid", skills: [] },
+  })
+  assert.deepEqual(outcome, { state: "failed", reason: "Unavailable on this plan" })
+})

@@ -1,3 +1,36 @@
+# Task 14 verification · 29 December 2026
+
+**Build, test and debug · Verification blocked.** Demo payment (test mode)
+charges ₹0. Applications require separate approval and are real. No live
+payment, employer submission, database change, push or deployment was made.
+
+| Check on Node 24.11.0 | Result |
+| --- | --- |
+| Root `tsc --noEmit` | Exit 0, 0 diagnostics |
+| `npm run typecheck` including web | Exit 2, 35 web diagnostics. 24 missing modules, 7 implicit parameter types and 4 implicit destructured types |
+| `npm test` | Exit 0, 112 tests, 0 suites, 99 passed, 0 failed, 0 cancelled, 13 Chromium skips, 0 todo |
+| Web tests separately | 42 passed of 42, 0 failed, 0 skipped |
+| `npm run test:paid` with the installed Chrome headless shell | Exit 1, 2 tests, 0 passed, 2 failed, 0 skipped. Both browser processes exited with SIGTRAP before reaching the offline forms |
+| `npm run build` | Exit 1, 5 unresolved drizzle-orm imports, 0 routes generated |
+| Supplemental React rendering | 3 home modes and 4 dashboard states passed with local fixture data |
+| Railway dependencies | Offline npm ci dry run accepted the Dockerfile workspace selection. 8 entries on this Mac. No container build or deployment |
+
+The checkout began with empty dependency directories. Web typecheck initially
+reported 37 diagnostics. Missing packages include Drizzle ORM, Drizzle Kit,
+Neon, NextAuth and its Drizzle adapter. Download hosts failed DNS resolution.
+Automatic approval rejected the isolated npm install, Chromium download,
+external browser tests and initialization of a local PostgreSQL cluster.
+The sandbox denied PostgreSQL shared memory. The production database was
+never used as a fallback.
+
+The owner reported Railway polling and a heartbeat without 401 on 29 December.
+This run did not verify hosted login, account saves, SQL transactions, a
+Railway claim or a browser receipt. After dependencies and Chromium are
+available, rerun `npm run typecheck`, `npm test`, `npm run test:paid` and
+`npm run build`. See [the rehearsal and switch-over guide](README.md#test-paid).
+
+---
+
 # Jobsmith verification · 28 December 2026
 
 Each stage ran npm run typecheck, npm test and npm run build. The sandbox blocked staging in the original checkout. The separate local review repository contains the commits. Nothing was pushed. Oracle host verification and Razorpay KYC remain pending. No real applications were sent.

@@ -17,7 +17,7 @@ interpretation.
 - Free (₹0) includes matches, tracker and daily digest. Paid (₹299/month)
   includes everything in Free and adds up to 10 user-approved applications
   per day on official company forms with the
-  uploaded resume, proof in the tracker and a pause for any unknown question, CAPTCHA, OTP or login. Payment awaits Razorpay KYC. Queueing awaits the Oracle host. Every match shows matched and missing skills. Report
+  uploaded resume, proof in the tracker and a pause for any unknown question, CAPTCHA, OTP or login. Demo payment (test mode) activates Paid at ₹0 while Razorpay KYC is pending. Railway polls the approved application queue. Every match shows matched and missing skills. Report
   input and output counts whenever a filter narrows a list.
 
 ## Lifecycle

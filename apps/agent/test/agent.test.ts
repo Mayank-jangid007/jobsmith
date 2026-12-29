@@ -85,9 +85,9 @@ let unavailable: string | undefined
 async function hasBrowser(t: TestContext) {
   if (!browser && !unavailable) {
     try {
-      browser = await chromium.launch()
+      browser = await chromium.launch({ executablePath: process.env.TEST_CHROMIUM_EXECUTABLE || undefined })
     } catch (error) {
-      if (process.env.GITHUB_ACTIONS === "true") throw error
+      if (process.env.GITHUB_ACTIONS === "true" || process.env.REQUIRE_PLAYWRIGHT === "true") throw error
       if (!(error instanceof Error) || !error.message.includes("Executable doesn't exist")) throw error
       unavailable = "Chromium is missing. Run npx playwright install chromium."
     }
@@ -239,4 +239,71 @@ test("controlled local multipart form pauses, resumes and records the confirmati
   assert.equal(posts.length, 1)
   for (const value of ["Sam Example", "sam@example.test", "5550100", "resume.pdf", "fixture", "Day"])
     assert.ok(posts[0]!.includes(value))
+})
+
+test("controlled queue goes from matched resume through a question to one confirmed submission", async t => {
+  const { poll } = await import("../src/queue-worker.ts")
+  const { execute } = await import("../src/run.ts")
+  const { parseResumeText, sanitizeProfile } = await import("../../web/lib/profile/profile.ts")
+  const { matchedJobs } = await import("../../web/app/jobs/data.ts")
+  const { approvedJobs, demoSubscription, isPaidActive, screeningAnswer, validateWorkerOutcome } =
+    await import("../../web/lib/paid/logic.ts")
+  const text = "Sam Example\nsam@example.test\nTypeScript Developer in Bengaluru"
+  const profile = sanitizeProfile({ ...parseResumeText(text, "resume.txt"),
+    resumeData: Buffer.from(text).toString("base64"), resumeMediaType: "text/plain" })
+  const job = { ...request.job, source: "headcount" as const, slug: "india", linkType: "direct-ats" as const,
+    id: key.jobId, remote: false, skills: ["TypeScript", "Python"] }
+  const [match] = matchedJobs([job], profile.skills)
+  assert.equal(match?.score, 50)
+  const [approved] = approvedJobs([match!.job.id], [job])
+  const run = { ...approved!, userId: key.userId }
+  assert.equal(run.source, "lever")
+  const grant = demoSubscription(run.userId)
+  const entitlement = { plan: grant.plan, active: isPaidActive(grant, new Date(), true) }
+  assert.equal(entitlement.active, true)
+  if (!await hasBrowser(t)) return
+
+  const savedAnswers: { userId: string; question: string; value: string }[] = []
+  const history: unknown[] = []
+  const posts: string[] = []
+  const transport: typeof fetch = async (url, init) => {
+    const data = JSON.parse(String(init?.body))
+    if (String(url).endsWith("/claim")) return Response.json({ run, profile, entitlement, savedAnswers })
+    assert.equal(data.runId, run.id)
+    history.push(validateWorkerOutcome(data.outcome))
+    return Response.json({ ok: true })
+  }
+  const cycle = () => poll({ baseUrl: "https://queue.test", secret: "fixture" }, new AbortController().signal,
+    claim => execute(claim, {
+      getBrowser: async () => browser,
+      serveOffline: async route => {
+        const req = route.request()
+        if (req.url() !== job.applyUrl) return route.abort()
+        if (req.method() === "GET") return route.fulfill({ contentType: "text/html", body: `
+          <form method="post" enctype="multipart/form-data">
+            <label>Full name<input name="name" required></label>
+            <label>Email<input type="email" name="email" required></label>
+            <label>Resume<input type="file" name="resume" required></label>
+            <label>Preferred shift?<select name="shift"><option>Day</option><option>Night</option></select></label>
+            <button type="submit">Submit application</button>
+          </form>` })
+        if (req.method() !== "POST") return route.abort()
+        posts.push(req.postDataBuffer()!.toString())
+        await route.fulfill({ contentType: "text/html", body: "<main>Application received!</main>" })
+      },
+    }), transport, () => {}, false)
+
+  await cycle()
+  assert.equal(posts.length, 0)
+  const question = "Preferred shift?"
+  const paused = { state: "paused", pending: { kind: "question", text: question, options: ["Day", "Night"] } }
+  assert.deepEqual(history, [paused])
+  const answer = screeningAnswer({ status: "paused", stopReason: "question", pendingQuestion: question, proof: history[0] }, question, "Night")
+  assert.ok(answer)
+  savedAnswers.push({ userId: run.userId, question, value: answer })
+  await cycle()
+  assert.deepEqual(history, [paused, { state: "submitted", confirmation: "Application received!" }])
+  assert.equal(posts.length, 1)
+  for (const field of ["Sam Example", "sam@example.test", "resume.txt", "Night"]) assert.ok(posts[0]!.includes(field))
+  assert.equal(browser.contexts().length, 0)
 })

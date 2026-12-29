@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server"
-import { and, asc, eq, gt, isNull, lt, or, sql } from "drizzle-orm"
+import { and, asc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm"
 import { nextUserJob, secretMatches } from "../../../../lib/paid/logic"
 import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
-import { queueReady } from "../../../../lib/paid/readiness"
+import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     .innerJoin(history, eq(history.userId, runs.userId))
     .innerJoin(subscriptions, eq(subscriptions.userId, runs.userId))
     .where(and(eq(runs.status, "queued"), eq(subscriptions.plan, "paid"), eq(subscriptions.status, "active"),
+      or(ne(subscriptions.provider, "demo"), demoPaymentReady() ? gt(subscriptions.currentPeriodEnd, new Date()) : undefined),
       or(isNull(subscriptions.currentPeriodEnd), gt(subscriptions.currentPeriodEnd, new Date()))))
     .orderBy(asc(runs.createdAt), asc(runs.id))
   const run = nextUserJob(queued, [...busy.map((row: { userId: string }) => row.userId), ...(body.busy ?? [])])

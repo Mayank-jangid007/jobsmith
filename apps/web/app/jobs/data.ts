@@ -110,34 +110,7 @@ export function matchedJobs(jobs: readonly Listing[], skills: string[]) {
   }).sort((a, b) => b.score - a.score || (b.job.postedAt ?? "").localeCompare(a.job.postedAt ?? ""))
 }
 
-const officialHosts: Record<string, (slug: string) => string[]> = {
-  greenhouse: () => ["boards.greenhouse.io", "job-boards.greenhouse.io", "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"],
-  lever: () => ["jobs.lever.co", "jobs.eu.lever.co"],
-  ashby: () => ["jobs.ashbyhq.com"],
-  workable: () => ["apply.workable.com"],
-  smartrecruiters: () => ["jobs.smartrecruiters.com"],
-  recruitee: slug => [`${slug.toLowerCase()}.recruitee.com`],
-}
-
-// Mirror of the server rule: the Paid agent only fills official ATS
-// forms, never company-site or login-wall links.
-export function agentEligible(job: Pick<Listing, "source" | "slug" | "applyUrl" | "linkType">) {
-  if (job.linkType === "login-wall" || job.linkType === "company-site") return false
-  const url = URL.parse(job.applyUrl)
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return false
-  // Headcount rows carry the aggregator as source; a direct-ats link is
-  // eligible when its host is a known official board. The slug check is
-  // skipped there because the stored slug is Headcount's, not the board's.
-  if (job.source === "headcount") {
-    if (job.linkType !== "direct-ats") return false
-    return Object.values(officialHosts).some(hosts => hosts(job.slug).includes(url.hostname))
-      || url.hostname.endsWith(".recruitee.com")
-  }
-  const hosts = officialHosts[job.source]?.(job.slug)
-  if (!hosts || !hosts.includes(url.hostname)) return false
-  return job.source === "recruitee" || url.pathname.toLowerCase().includes(`/${job.slug.toLowerCase()}/`)
-    || url.searchParams.get("for")?.toLowerCase() === job.slug.toLowerCase()
-}
+export { isOfficialBoardJob as agentEligible } from "@jobsmith/core"
 
 const indiaDay = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
