@@ -141,6 +141,17 @@ export function PaidPanel() {
     if (result.kind !== "queued") void load(true)
   }
 
+  async function captchaDone(run: Run) {
+    setBusy(true)
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "captcha-done" }) })
+      const data = await response.json()
+      setMessage(response.ok && data?.ok === true ? "CAPTCHA marked done — agent re-queued and will retry the form." : data?.error || "Could not resume. Check the tracker.")
+    } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
+    finally { await load(true); setBusy(false) }
+  }
+
   async function submit(run: Run) {
     setBusy(true)
     try {
@@ -249,6 +260,15 @@ export function PaidPanel() {
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
+              {active && state.queueReady && run.status === "paused" && run.stopReason === "captcha" && (
+                <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
+                  <p className="text-sm text-amber-200">CAPTCHA aaya hai — agent ruk gaya hai. Official form khol kar CAPTCHA complete karo, phir yahan batao, agent dobara try karega.</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
+                    <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>CAPTCHA done — resume agent</button>
+                  </div>
+                </div>
+              )}
               {active && state.queueReady && run.status === "paused" && run.stopReason === "question" && run.pendingQuestion && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   {run.proof?.pending?.options ? (

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor } from "../../../../lib/paid/server"
-import { isOfficialBoardJob, screeningAnswer } from "../../../../lib/paid/logic"
+import { isOfficialBoardJob, screeningAnswer, captchaResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
@@ -35,6 +35,16 @@ async function resumeApplication(request: Request) {
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
   const [run] = await db.select().from(applicationRuns).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
+  if (body.action === "captcha-done") {
+    if (!run || !captchaResume(run)) return NextResponse.json({ error: "This run is not waiting on a CAPTCHA." }, { status: 409 })
+    const resumed = await db.execute(sql`
+      UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
+        "claimedBy" = NULL, proof = NULL, "updatedAt" = now()
+      WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused' AND "stopReason" = 'captcha'
+        AND proof = ${JSON.stringify(run.proof)}::jsonb RETURNING id`)
+    if (!resumed.rows.length) return NextResponse.json({ error: "This CAPTCHA pause has already changed." }, { status: 409 })
+    return NextResponse.json({ ok: true })
+  }
   const answer = run && screeningAnswer(run, body.question, body.answer)
   if (!run || !answer) return NextResponse.json({ error: "Check the current question and allowed answers." }, { status: 409 })
 

@@ -191,6 +191,12 @@ export function screeningAnswer(run: {
   return answer
 }
 
+export function captchaResume(run: { status: string; stopReason: string | null; proof: unknown }) {
+  const proof = validateWorkerOutcome(run.proof)
+  return run.status === "paused" && run.stopReason === "captcha" &&
+    proof?.state === "paused" && proof.pending.kind === "captcha"
+}
+
 export function secretMatches(provided: string | null, expected: string | undefined) {
   if (!provided || !expected) return false
   const a = Buffer.from(provided)

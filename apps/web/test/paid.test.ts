@@ -191,3 +191,12 @@ test("demo checkout requires an authenticated explicit confirmation and ignores 
   assert.deepEqual(activated, ["session-user"])
   assert.equal((await demoCheckout(request(), { ...deps, activateDemo: async () => null }, env)).status, 409)
 })
+
+test("captcha resume accepts only a paused captcha run", async () => {
+  const { captchaResume } = await import("../lib/paid/logic.ts")
+  const run = { status: "paused", stopReason: "captcha",
+    proof: { state: "paused", pending: { kind: "captcha", text: "Complete the CAPTCHA on the company board." } } }
+  assert.equal(captchaResume(run), true)
+  assert.equal(captchaResume({ ...run, status: "claimed" }), false)
+  assert.equal(captchaResume({ ...run, stopReason: "question" }), false)
+})
