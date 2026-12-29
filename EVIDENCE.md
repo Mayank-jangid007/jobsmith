@@ -870,3 +870,17 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   + invisible captcha + optional date field, and broad-label answers.
   No live employer submission in this task; live board outcome still
   needs one real run after deploy.
+
+## Task 42 — saved-answer loop, wrong dropdown options, page.goto retry (29 Dec 2026)
+- Live NICE run looped on "Current Employer Name" after the answer was
+  saved, Yes/No dropdowns offered phone-country dial codes, and
+  page.goto intermittently failed with net::ERR_FAILED.
+- Root causes: saved+profile values pooled as "conflict" and exact-text
+  question matching; combobox options scanned from the whole document;
+  single goto attempt and route abort on the main document; fill failure
+  re-asked the known question.
+- Fix: saved answer wins with canonical question identity, own-listbox
+  combobox options only (+ tracker/server stale-option guard), 3x goto
+  retry + same-board document fallback, fill retry then exact failure.
+  Regression tests added in answers + agent suites. Live re-test pending
+  deploy; tests not run in this environment (see commit report).
