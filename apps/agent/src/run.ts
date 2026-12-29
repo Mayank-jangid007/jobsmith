@@ -14,6 +14,7 @@ interface Claimed {
     name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
     location?: string; headline?: string; links?: string[]; summary?: string; education?: string
     expectedCtc?: string; availability?: string; workAuthorization?: string
+    resumeText?: string; targetRoles?: string[]; preferredCities?: string[]; workMode?: string
     resumeFileName?: string; resumeData?: string; resumeMediaType?: string
   } | null
   savedAnswers?: { userId: string; question: string; value: string }[]
@@ -55,6 +56,11 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
       education: profile.education || undefined, expectedCtc: profile.expectedCtc || undefined,
       availability: profile.availability || undefined,
       workAuthorization: profile.workAuthorization || undefined,
+      // All provided data reaches the agent: full resume text, target
+      // roles/cities and work mode included. Ask only what is missing.
+      resumeText: profile.resumeText || undefined,
+      targetRoles: profile.targetRoles ?? [], preferredCities: profile.preferredCities ?? [],
+      workMode: profile.workMode || undefined,
     },
     saved: claimed.savedAnswers ?? [],
   }, {

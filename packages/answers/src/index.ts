@@ -14,6 +14,12 @@ export interface ApplicationProfile extends Profile {
   expectedCtc?: string
   availability?: string
   workAuthorization?: string
+  // Everything the user provided at signup/profile save. The agent must
+  // answer from this first and ask only what is genuinely missing.
+  resumeText?: string
+  targetRoles?: readonly string[]
+  preferredCities?: readonly string[]
+  workMode?: string
 }
 
 export interface SavedAnswer {
@@ -136,6 +142,17 @@ function matchOption(value: string, options: readonly string[]) {
   const contains = options.filter(option => hasPhrase(tokens(option), tokens(value)) ||
     hasPhrase(tokens(value), tokens(option)))
   if (contains.length === 1 && norm(value).length >= 2) return contains[0]
+  const lpa = value.match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+  if (lpa) {
+    const n = Number(lpa[1])
+    const m = options.filter(option => {
+      const r = option.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)/)
+      if (r) return n >= Number(r[1]) && n <= Number(r[2])
+      const one = option.match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+      return one ? Number(one[1]) === n : false
+    })
+    if (m.length === 1) return m[0]
+  }
   if (!/^\d+(?:\.\d+)?$/.test(value)) return undefined
   const number = Number(value)
   const matches = options.filter(option => {
@@ -145,6 +162,46 @@ function matchOption(value: string, options: readonly string[]) {
     return single ? Number(single[1]) === number : false
   })
   return matches.length === 1 ? matches[0] : undefined
+}
+
+
+// Facts that live only in the uploaded resume text (employer, degree,
+// college, CGPA, graduation year, current pay). Extract, never invent:
+// no match in the provided text means the field pauses and asks.
+function resumeLines(profile: ApplicationProfile) {
+  return (profile.resumeText ?? "").split(/\n/).map(l => l.trim()).filter(Boolean)
+}
+function fromResume(profile: ApplicationProfile, label: string): string | undefined {
+  const text = profile.resumeText ?? ""
+  const lines = resumeLines(profile)
+  const grab = (re: RegExp) => text.match(re)?.[1]?.trim().replace(/[.,;]+$/, "")
+  if (/^(?:current )?(?:employer|company|organization|organisation)(?: name)?$/.test(label)) {
+    return grab(/(?:current employer|employer|company)\s*[:\-]\s*([^\n,;]{2,80})/i)
+      ?? profile.headline?.match(/@\s*(.+)$/)?.[1]?.trim()
+      ?? lines.find(l => /\b(?:intern|developer|engineer)\b/i.test(l) && /\bat\b/i.test(l))
+          ?.match(/\bat\s+([A-Z][A-Za-z0-9&.\- ]{2,60}?)(?:\s*[|,\-–(]|$)/)?.[1]?.trim()
+      ?? lines.find(l => /^[A-Z][A-Za-z0-9&.\- ]{2,60}\s*[—\-–|]\s*(?:frontend|backend|full|software|web|developer|engineer|intern)/i.test(l))
+          ?.split(/\s*[—\-–|]\s*/)[0]?.trim()
+  }
+  if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label))
+    return grab(/(?:current (?:compensation|salary|ctc)|salary|stipend)\s*[:\-]?\s*((?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?\s*(?:lpa|lakhs?|per month|\/month|pm)?)/i)
+  if (/^(?:degree|highest degree|qualification|highest qualification|education level)$/.test(label))
+    return grab(/\b(B\.?Tech|B\.?E\.?|BCA|MCA|M\.?Tech|B\.?Sc|M\.?Sc|B\.?Com|MBA|Bachelor(?:'s)?(?: of [A-Za-z ]+)?|Master(?:'s)?(?: of [A-Za-z ]+)?)\b/i)
+      ?? profile.education
+  if (/^(?:university|college|institute|institution|school)(?: name)?$/.test(label))
+    return lines.find(l => /(university|institute|college)/i.test(l))?.slice(0, 120) ?? profile.education
+  if (/^(?:graduation|passing|passout|completion) year$|^year of (?:graduation|passing|completion)$/.test(label)) {
+    const edu = lines.filter(l => /(b\.?tech|bca|mca|bachelor|master|university|institute|college|education)/i.test(l)).join(" ")
+    return (edu.match(/\b(20\d{2})\b/g) ?? []).sort().at(-1)
+  }
+  if (/^(?:cgpa|gpa|percentage|score|marks)$/.test(label))
+    return grab(/(?:cgpa|gpa)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*\/\s*10)?)/i)
+      ?? grab(/(\d+(?:\.\d+)?\s*%)/)
+  if (/^(?:projects?|describe (?:a|your) project|project description)$/.test(label)) {
+    const i = lines.findIndex(l => /^projects?$/i.test(l))
+    if (i >= 0) return lines.slice(i + 1, i + 5).join(" ").slice(0, 800) || undefined
+  }
+  return undefined
 }
 
 export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, question) => {
@@ -178,6 +235,23 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (/^(?:current )?(?:company|employer|organization|organisation)$/.test(label)) known = profile.headline?.match(/@\s*(.+)$/)?.[1]
     else if (/^(?:state|province)$/.test(label)) known = profile.location?.split(",").map(s=>s.trim()).filter(Boolean)[1]
     else if (/^(?:city|current city)$/.test(label)) known = profile.location?.split(",")[0]?.trim()
+    else if (/^(?:current )?(?:employer|company|organization|organisation)(?: name)?$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:degree|highest degree|qualification|highest qualification|education level|university|college|institute|institution|school)(?: name)?$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:graduation|passing|passout|completion) year$|^year of (?:graduation|passing|completion)$|^(?:cgpa|gpa|percentage|score|marks)$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:projects?|describe (?:a|your) project|project description)$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:target|preferred|desired) (?:role|roles|position|job title)$/.test(label)) known = profile.targetRoles?.join(", ")
+    else if (/^(?:preferred|desired) (?:location|locations|city|cities)$/.test(label)) known = profile.preferredCities?.join(", ")
+    else if (/^(?:work mode|preferred work mode|mode of work)$/.test(label)) known = profile.workMode
+    else if (/^(?:notice period)(?: in days)?$/.test(label) && /immediate/i.test(profile.availability ?? "")) known = /in days/.test(label) ? "0" : profile.availability
+    else if (/relocat/.test(label) && (profile.preferredCities?.length || /any/i.test(profile.workMode ?? ""))) known = "Yes"
+    else if (/^(?:hybrid|remote|work from home|on[- ]?site)/.test(label) && profile.workMode) known = /any/i.test(profile.workMode) || label.includes(profile.workMode.toLowerCase()) ? "Yes" : undefined
+    else if (/^(?:do you have|have you (?:worked|used)|experience (?:with|in))\b/.test(label) && profile.skills?.length) {
+      const hit = profile.skills.find(skill => label.includes(skill.toLowerCase()))
+      if (hit) known = "Yes"
+    }
+    else if (/^(?:summary|professional summary|about you|tell us about yourself|cover letter|why (?:do you want|are you interested).{0,40})$/.test(label)) known = profile.summary
+    else if (/^(?:education|highest education)$/.test(label)) known = profile.education ?? fromResume(profile, "degree")
   }
   const raw = saved
     .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))

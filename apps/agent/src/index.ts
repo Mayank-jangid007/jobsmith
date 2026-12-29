@@ -47,6 +47,13 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
   if (/summary|about|cover|why|describe|tell us/.test(q)) facts.summary = profile.summary
   if (/education|degree|qualification|college|university/.test(q)) facts.education = profile.education
   if (/title|role|headline/.test(q)) facts.headline = profile.headline
+  facts.skills = profile.skills
+  facts.targetRoles = profile.targetRoles
+  facts.preferredCities = profile.preferredCities
+  facts.workMode = profile.workMode
+  // Resume text is provided data: the mapper may copy employer/degree/
+  // college/projects from it instead of pausing to ask what user gave.
+  if (profile.resumeText) facts.resumeText = profile.resumeText.slice(0, 6000)
   const prompt = "Map this job application field to the candidate facts. Reply ONLY JSON {\"value\": string|null}. " +
     "If options are given, value must be exactly one option. Use only facts given; if unknown return null. " +
     "Country/phone-country: derive from phone/location (India +91 if Indian). Yes/No: answer from facts only.\n" +

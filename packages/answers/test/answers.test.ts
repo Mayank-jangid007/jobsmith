@@ -70,3 +70,29 @@ test("broad labels never borrow a different profile fact", async () => {
     { text: "Gender", options: ["Male", "Female"] }),
     { kind: "answer", value: "Male", source: "saved" })
 })
+
+test("all provided resume/profile data answers first, asks only missing (Task 41)", async () => {
+  const rich = { ...profile, skills: ["React", "Node.js"], yearsExperience: 1,
+    location: "Gurugram, Haryana", availability: "Immediate", expectedCtc: "5 LPA",
+    education: "BCA, Lucky Institute of Professional Studies, Jodhpur 2026, CGPA 7.2",
+    targetRoles: ["Full Stack Developer"], preferredCities: ["Pune", "Bengaluru"], workMode: "Any",
+    resumeText: ["Mayank Jangid", "Frontend Developer Intern at Nscon Engineering LLP",
+      "BCA, Lucky Institute of Professional Studies, Jodhpur, 2026, CGPA 7.2",
+      "Projects", "Splitza marketplace"].join("\n") }
+  const val = async (text: string, options?: string[]) =>
+    (await answer(rich, [], job, { text, options }) as { value?: string }).value
+  assert.equal(await val("Current Employer Name"), "Nscon Engineering LLP")
+  assert.equal(await val("Degree"), "BCA")
+  assert.match(await val("College Name") ?? "", /Lucky Institute/)
+  assert.equal(await val("Graduation Year"), "2026")
+  assert.equal(await val("CGPA"), "7.2")
+  assert.equal(await val("Preferred Location"), "Pune, Bengaluru")
+  assert.equal(await val("Work Mode"), "Any")
+  assert.equal(await val("Notice Period in days"), "0")
+  assert.equal(await val("Expected Compensation", ["0-3 LPA", "3-6 LPA", "6-10 LPA"]), "3-6 LPA")
+  assert.equal(await val("Do you have experience with React?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Are you willing to relocate?", ["Yes", "No"]), "Yes")
+  // Not in provided data: still asks, never invents.
+  assert.equal((await answer(rich, [], job, { text: "Do you have any first degree relatives working here?" })).kind, "input")
+  assert.equal((await answer(rich, [], job, { text: "Current Compensation" })).kind, "input")
+})

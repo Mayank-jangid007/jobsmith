@@ -196,3 +196,8 @@ expected tracker outcome.
 - Agent must use provided profile/saved data first (name, email, phone+country from +91/location, city/state/country from location, skills, links, education, CTC, availability, work auth, years); Gemini only maps a field to those facts, never invents.
 - React-select combobox chosen value is read from single-value element, not cleared input.
 - A required field that fails to fill pauses as that exact question, never a generic error; optional failures are skipped.
+
+## Provided-data-first rule (Task 41)
+- Claim sends the FULL saved profile; run.ts must pass ALL of it to the agent (resumeText, targetRoles, preferredCities, workMode included). Dropping a provided field and then asking the user for it is a bug.
+- Answer order: saved answer / profile field -> derived from location/phone -> extracted from resumeText (current employer, degree, college/university, graduation year, CGPA, projects, current pay only if written) -> Gemini mapping over profile+resumeText -> ask user.
+- Ask ONLY what is genuinely not in provided data (e.g. relatives at company, other offers, familiarity). Never invent; no resume match = pause and ask.
