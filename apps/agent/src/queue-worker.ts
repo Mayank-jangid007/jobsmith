@@ -14,7 +14,7 @@ export function config(env: NodeJS.ProcessEnv) {
 
 // A transient user service accounts for the entire Chromium process tree.
 // Only stdin carries the claim. The queue secret stays in the supervisor.
-export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=120", "TimeoutStopSec=5", "OOMPolicy=kill"]
+export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=300", "TimeoutStopSec=5", "OOMPolicy=kill"]
 export function isolated(claim: Claim): Promise<Outcome> {
   return runChild(claim, true)
 }
@@ -32,19 +32,38 @@ function runChild(claim: Claim, systemd: boolean): Promise<Outcome> {
     const child = systemd
       ? spawn("systemd-run", ["--user", "--pipe", "--quiet", "--wait", "--collect",
           ...limits.map(value => "--property=" + value), process.execPath, script],
-          { stdio: ["pipe", "pipe", "ignore"] })
+          { stdio: ["pipe", "pipe", "pipe"] })
       : spawn(process.execPath, [script], {
           env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH },
-          timeout: 120_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "ignore"],
+          timeout: 300_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
         })
     let output = ""
+    let stderrTail = ""
+    let stage = "starting"
+    const started = Date.now()
+    const beat = setInterval(() => console.log(JSON.stringify({
+      event: "run-heartbeat", stage, elapsedSec: Math.round((Date.now() - started) / 1000),
+    })), 15_000)
     child.stdout.on("data", chunk => { output += chunk })
+    child.stderr?.on("data", chunk => {
+      const text = String(chunk)
+      stderrTail = (stderrTail + text).slice(-4000)
+      for (const line of text.split("\n")) {
+        if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
+      }
+    })
     child.on("error", reject)
     child.stdin.on("error", () => {}) // early termination is handled on close
     child.stdin.end(JSON.stringify(claim))
-    child.on("close", code => {
-      if (code !== 0) return reject(new Error("Run stopped"))
-      try { resolve(JSON.parse(output)) } catch { reject(new Error("Missing proof")) }
+    child.on("close", (code, signal) => {
+      clearInterval(beat)
+      const tail = stderrTail.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+        .replace(/[A-Za-z0-9+/=_-]{40,}/g, "[redacted]").trim().slice(-500)
+      console.log(JSON.stringify({ event: "child-exit", code, signal, stage,
+        elapsedSec: Math.round((Date.now() - started) / 1000), stderrTail: tail }))
+      if (code !== 0) return reject(new Error(
+        `Run stopped at ${stage} (exit ${code ?? signal ?? "unknown"})` + (tail ? ": " + tail.split("\n").at(-1) : "")))
+      try { resolve(JSON.parse(output)) } catch { reject(new Error("Missing proof at " + stage)) }
     })
   })
 }
@@ -71,8 +90,9 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     try {
       if (active.has(claim.run.userId)) throw new Error("Duplicate user")
       outcome = await execute(claim)
-    } catch {
-      outcome = { state: "unconfirmed", reason: "Run interrupted. Review before retrying." }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"
+      outcome = { state: "unconfirmed", reason: "Run interrupted: " + detail + ". Review before retrying." }
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       try {

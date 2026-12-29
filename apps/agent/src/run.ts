@@ -56,8 +56,19 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
 }
 
 if (import.meta.main) {
-  let payload = ""
-  process.stdin.setEncoding("utf8")
-  for await (const chunk of process.stdin) payload += chunk
-  process.stdout.write(JSON.stringify(await execute(JSON.parse(payload))))
+  const started = Date.now()
+  console.error("STAGE:starting")
+  const beat = setInterval(() =>
+    console.error("STAGE:alive " + Math.round((Date.now() - started) / 1000) + "s"), 15_000)
+  try {
+    let payload = ""
+    process.stdin.setEncoding("utf8")
+    for await (const chunk of process.stdin) payload += chunk
+    console.error("STAGE:applying")
+    process.stdout.write(JSON.stringify(await execute(JSON.parse(payload))))
+    console.error("STAGE:done")
+  } catch (error) {
+    console.error("STAGE:failed " + (error instanceof Error ? error.message.slice(0, 300) : "unknown"))
+    process.exitCode = 1
+  } finally { clearInterval(beat) }
 }

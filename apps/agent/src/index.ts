@@ -82,7 +82,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
   let stage = "opening an isolated browser context"
   try {
     const { getBrowser, serveOffline } = deps
-    const browser = getBrowser ? await getBrowser() : await chromium.launch()
+    const browser = getBrowser ? await getBrowser() : await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
     if (!getBrowser) ownedBrowser = browser
     context = await browser.newContext({ serviceWorkers: "block", offline: !!serveOffline })
     context.setDefaultTimeout(10_000)
