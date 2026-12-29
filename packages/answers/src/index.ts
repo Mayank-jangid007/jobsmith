@@ -124,7 +124,7 @@ function fromProfile(profile: ApplicationProfile, label: string) {
 
 // A numeric profile answer (e.g. years "1") may match a unique option such as
 // "1 year" or a range "0-1 years". Only a single unambiguous match is used.
-function norm(v:string){return v.toLowerCase().replace(/[^a-z0-9+]+/g," ").trim()}
+function norm(v:string){return v.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
 function matchOption(value: string, options: readonly string[]) {
   const exact = options.filter(option => option === value)
   if (exact.length === 1) return exact[0]
@@ -174,6 +174,10 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, _job, q
     else if (/expected (?:salary|ctc|compensation)|salary expectation/.test(label)) known = profile.expectedCtc
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label)) known = profile.workAuthorization
     else if (/^(?:total )?(?:years of experience|experience in years)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
+    else if (/^(?:skills|technical skills|key skills|primary skills)$/.test(label) && profile.skills?.length) known = profile.skills.join(", ")
+    else if (/^(?:current )?(?:company|employer|organization|organisation)$/.test(label)) known = profile.headline?.match(/@\s*(.+)$/)?.[1]
+    else if (/^(?:state|province)$/.test(label)) known = profile.location?.split(",").map(s=>s.trim()).filter(Boolean)[1]
+    else if (/^(?:city|current city)$/.test(label)) known = profile.location?.split(",")[0]?.trim()
   }
   const raw = saved
     .filter(item => item.userId === profile.userId && (key(item.question) === label || norm(item.question)===norm(label)))

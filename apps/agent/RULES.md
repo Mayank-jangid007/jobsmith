@@ -190,3 +190,9 @@ behaviour, `packages/answers/test/answers.test.ts` for answer rules.
 No automated test ever targets a real employer. A fix is "verified"
 only after tests pass and, for board behaviour, one live run shows the
 expected tracker outcome.
+
+## Provided-data rule (Task 40)
+- Same answer in different spellings (India+91 / India +91 / India (+91)) is ONE answer: normalization ignores punctuation/plus/spacing everywhere (answers, combobox, mismatch, Gemini).
+- Agent must use provided profile/saved data first (name, email, phone+country from +91/location, city/state/country from location, skills, links, education, CTC, availability, work auth, years); Gemini only maps a field to those facts, never invents.
+- React-select combobox chosen value is read from single-value element, not cleared input.
+- A required field that fails to fill pauses as that exact question, never a generic error; optional failures are skipped.

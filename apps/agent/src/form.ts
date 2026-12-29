@@ -266,8 +266,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
         .map(option => option.label)
     }
     fields.push(field)
+    // React-select comboboxes clear the input after picking; the chosen
+    // option lives in a sibling single-value element, not control.value.
+    const comboValue = type === "combobox"
+      ? (control.closest("[class*='select' i], [class*='combobox' i]")?.querySelector("[class*='singleValue' i], [class*='single-value' i]")?.textContent?.trim() || control.value)
+      : ""
     values.push(control instanceof HTMLInputElement && type === "file" ? control.files?.[0]?.name ?? "" :
-      control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" : control.value)
+      control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
+      type === "combobox" ? comboValue : control.value)
   }
   if (!fields.length) return review("Check the empty application form.")
   const current = { action, fields }
@@ -285,8 +291,8 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   if (!expected.values) return { kind: "ready", form: current }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
-  const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9+]+/g," ").trim()
-  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value&&(normV(value)===normV(exp)||normV(value).startsWith(normV(exp)+" "))) return false; return true })
+  const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()
+  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if(fields[i]?.type==="combobox"&&value&&(normV(value)===normV(exp)||normV(value).startsWith(normV(exp)+" ")||normV(exp).startsWith(normV(value)+" "))) return false; return true })
   if (mismatch || submit.matches(":disabled")) {
     return review("Review the completed application and correct any invalid fields.")
   }
@@ -298,5 +304,5 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
 export function receipt(origin: string): string | undefined {
   if (location.origin !== origin) return
   return document.body?.innerText.split(/\n/).map(line => line.trim()).find(line =>
-    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|successfully applied|application (?:is )?complete|we will (?:be )?in touch|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
+    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|successfully applied|application (?:is )?complete|we will (?:be )?in touch|application (?:was )?sent|submitted successfully|your application is (?:in|complete)|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
 }

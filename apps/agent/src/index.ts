@@ -63,7 +63,7 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
     const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
     const value = (JSON.parse(text) as { value?: unknown }).value
     if (typeof value !== "string" || !value.trim()) return null
-    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
     if (question.options && !question.options.includes(value)) {
       return question.options.find(o => norm(o) === norm(value)) ?? null
     }
@@ -178,6 +178,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     const control = page.locator("input, textarea, select").nth(field.index)
+    try {
     if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
     else if (field.type === "radio" || field.type === "checkbox") {
       const optionIndex = field.options?.indexOf(values[i]!) ?? -1
@@ -185,7 +186,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`).nth(optionIndex).check()
     }
     else if (field.type === "combobox") {
-      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
+      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
       // Typing the full saved spelling can filter the list to nothing when
       // the board spells it differently ("India+91" typed, "India +91"
       // offered). Retry with looser search terms and pick by normalized
@@ -210,12 +211,15 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (!picked) await control.press("Enter").catch(() => {})
     }
     else if (field.options) await control.selectOption({ label: values[i]! }).catch(async () => {
-      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim()
+      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
       const labels = await control.locator("option").allInnerTexts()
       const match = labels.find(l => norm(l) === norm(values[i]!))
       if (match) await control.selectOption({ label: match }); else throw new Error("option not found: " + field.text)
     })
     else await control.fill(values[i]!)
+    } catch {
+      if (field.required) return { state: "paused", pending: { kind: "question", text: field.text, ...(field.options && { options: field.options }) } } as const
+    }
   }
   const filled = values.filter(Boolean).length
   deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
