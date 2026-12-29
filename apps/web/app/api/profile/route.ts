@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { getSessionSafe } from "../../../auth"
 import { getDb } from "../../../lib/db"
 import { profiles, users } from "../../../lib/db/schema"
@@ -7,40 +7,135 @@ import { sanitizeProfile } from "../../../lib/profile/profile"
 
 export const runtime = "nodejs"
 
-async function currentUserId() {
+type Db = NonNullable<ReturnType<typeof getDb>>
+
+// Live Neon was provisioned by hand and may be missing columns the Drizzle
+// schema expects (resumeData / resumeMediaType were added in migration 0002,
+// which is not run automatically on deploy). Create/alter idempotently before
+// every read/write so profile storage self-heals instead of failing with a
+// masked "migration is pending" error.
+async function ensureProfileStorage(db: Db) {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "profile" (
+      "userId" text PRIMARY KEY NOT NULL REFERENCES "user"("id") ON DELETE cascade,
+      "name" text, "headline" text, "email" text, "phone" text, "location" text,
+      "yearsExperience" real,
+      "skills" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "links" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "summary" text, "education" text,
+      "targetRoles" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "preferredCities" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "workMode" text, "expectedCtc" text, "availability" text,
+      "workAuthorization" text, "resumeFileName" text, "resumeText" text,
+      "resumeData" text, "resumeMediaType" text,
+      "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now()
+    )`)
+  await db.execute(sql`
+    ALTER TABLE "profile"
+      ADD COLUMN IF NOT EXISTS "name" text,
+      ADD COLUMN IF NOT EXISTS "headline" text,
+      ADD COLUMN IF NOT EXISTS "email" text,
+      ADD COLUMN IF NOT EXISTS "phone" text,
+      ADD COLUMN IF NOT EXISTS "location" text,
+      ADD COLUMN IF NOT EXISTS "yearsExperience" real,
+      ADD COLUMN IF NOT EXISTS "skills" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS "links" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS "summary" text,
+      ADD COLUMN IF NOT EXISTS "education" text,
+      ADD COLUMN IF NOT EXISTS "targetRoles" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS "preferredCities" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS "workMode" text,
+      ADD COLUMN IF NOT EXISTS "expectedCtc" text,
+      ADD COLUMN IF NOT EXISTS "availability" text,
+      ADD COLUMN IF NOT EXISTS "workAuthorization" text,
+      ADD COLUMN IF NOT EXISTS "resumeFileName" text,
+      ADD COLUMN IF NOT EXISTS "resumeText" text,
+      ADD COLUMN IF NOT EXISTS "resumeData" text,
+      ADD COLUMN IF NOT EXISTS "resumeMediaType" text,
+      ADD COLUMN IF NOT EXISTS "createdAt" timestamp DEFAULT now(),
+      ADD COLUMN IF NOT EXISTS "updatedAt" timestamp DEFAULT now()`)
+}
+
+// Resolve to a user row that actually exists, so the profile FK cannot fail:
+// prefer the row matching the session email, otherwise create the row for the
+// session id (OAuth/JWT sessions can carry an id with no matching row).
+async function resolveUserId(db: Db): Promise<string | null> {
   const session = await getSessionSafe()
   if (!session?.user) return null
-  if (session.user.id) return session.user.id
-  const db = getDb()
-  if (!db || !session.user.email) return null
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, session.user.email)).limit(1)
-  return user?.id ?? null
+  const email = session.user.email ?? null
+  if (email) {
+    const [byEmail] = await db.select({ id: users.id }).from(users)
+      .where(eq(users.email, email)).limit(1)
+    if (byEmail) return byEmail.id
+  }
+  if (!session.user.id) return null
+  await db.insert(users)
+    .values({ id: session.user.id, email, name: session.user.name ?? null })
+    .onConflictDoNothing()
+  const [byId] = await db.select({ id: users.id }).from(users)
+    .where(eq(users.id, session.user.id)).limit(1)
+  if (byId) return byId.id
+  if (email) {
+    const [byEmail] = await db.select({ id: users.id }).from(users)
+      .where(eq(users.email, email)).limit(1)
+    return byEmail?.id ?? null
+  }
+  return null
+}
+
+function errorDetail(error: unknown) {
+  const err = error as { code?: string; message?: string; cause?: { code?: string; message?: string } }
+  const code = err?.code ?? err?.cause?.code ?? "unknown"
+  const message = (err?.cause?.message ?? err?.message ?? String(error)).slice(0, 300)
+  return `${code}: ${message}`
 }
 
 export async function GET() {
-  const userId = await currentUserId()
-  if (!userId) return NextResponse.json({ error: "Sign in to load your saved profile" }, { status: 401 })
   const db = getDb()
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   try {
+    const userId = await resolveUserId(db)
+    if (!userId) return NextResponse.json({ error: "Sign in to load your saved profile" }, { status: 401 })
+    await ensureProfileStorage(db)
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1)
-    const safe = profile ? sanitizeProfile(profile) : null; if (safe) delete safe.resumeData; return NextResponse.json({ profile: safe })
-  } catch {
-    return NextResponse.json({ error: "Profile storage migration is pending" }, { status: 503 })
+    const safe = profile ? sanitizeProfile(profile) : null
+    if (safe) delete safe.resumeData
+    return NextResponse.json({ profile: safe })
+  } catch (error) {
+    console.error("[profile] GET failed:", error)
+    return NextResponse.json(
+      { error: "Profile storage failed", detail: errorDetail(error) }, { status: 503 })
   }
 }
 
 export async function POST(request: Request) {
-  const userId = await currentUserId()
-  if (!userId) return NextResponse.json({ error: "Sign in to save your profile" }, { status: 401 })
   const db = getDb()
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   const profile = sanitizeProfile(await request.json().catch(() => null))
   try {
-    await db.insert(profiles).values({ userId, ...profile, updatedAt: new Date() })
-      .onConflictDoUpdate({ target: profiles.userId, set: { ...profile, updatedAt: new Date() } })
-    const safe = { ...profile }; delete safe.resumeData; return NextResponse.json({ ok: true, profile: safe })
-  } catch {
-    return NextResponse.json({ error: "Profile storage migration is pending" }, { status: 503 })
+    const userId = await resolveUserId(db)
+    if (!userId) return NextResponse.json({ error: "Sign in to save your profile" }, { status: 401 })
+    await ensureProfileStorage(db)
+    const [existing] = await db.select().from(profiles)
+      .where(eq(profiles.userId, userId)).limit(1)
+    const values = {
+      userId,
+      ...profile,
+      // Never wipe a stored resume when a save arrives without one.
+      resumeFileName: profile.resumeFileName || existing?.resumeFileName || "",
+      resumeText: profile.resumeText || existing?.resumeText || "",
+      resumeData: profile.resumeData ?? existing?.resumeData ?? null,
+      resumeMediaType: profile.resumeMediaType ?? existing?.resumeMediaType ?? null,
+      updatedAt: new Date(),
+    }
+    await db.insert(profiles).values(values)
+      .onConflictDoUpdate({ target: profiles.userId, set: values })
+    const safe = { ...profile }
+    delete safe.resumeData
+    return NextResponse.json({ ok: true, profile: safe, resumeStored: Boolean(values.resumeData) })
+  } catch (error) {
+    console.error("[profile] POST failed:", error)
+    return NextResponse.json(
+      { error: "Profile storage failed", detail: errorDetail(error) }, { status: 503 })
   }
 }
