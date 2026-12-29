@@ -1,29 +1,26 @@
-# Task 13 — New job badge (do after Task 12, separate commit)
-Reasoning-Effort: medium
+# Task 14 — Paid agent testable end to end, demo payment only
+Reasoning-Effort: high
 
-Owner request 25 Dec 2026: users must see which jobs arrived today.
-Do this after Task 12 above, as its own separate large product-named
-commit.
+Read AGENTS.md, docs/PLAN.md, EVIDENCE.md first. Follow AGENTS.md.
+Stage: Build/Test/Debug. One large task, one big change. Bridge pushes.
+Rubric: lifecycle depth 30, Codex capability 25, reasoning discipline 20,
+working result 15, originality 10. Write EVIDENCE for this stage.
 
-1. A job first seen today (Asia/Kolkata calendar date) shows a clear
-   "New" tag on the jobs page list, the matched-for-you list and the
-   job detail view. The tag removes itself automatically once the job
-   is more than 1 day old — computed from dates at render time, no
-   manual cleanup, no cron needed for the tag.
-2. Jobs page header shows how many jobs are new today, e.g.
-   "12 new today", computed from the same first-seen dates and
-   matching the tags actually shown (respecting the active
-   India/Remote/Foreign filter if counts are shown per filter).
-3. Use the stored first-seen/created date already in the database
-   (job table created/first-seen column). If no such column exists,
-   add it with a migration: existing rows keep their real stored
-   date or a clearly documented backfill, refresh upserts must never
-   overwrite first-seen on re-fetch, and only genuinely new rows get
-   today's date. Snapshot fallback data must not fake "New" tags.
-4. Timezone correctness: "today" means Asia/Kolkata date, not UTC
-   or server date. Cover the boundary with tests (job seen 23:59 IST
-   yesterday is not new; job seen 00:01 IST today is new; tag gone
-   after 1 day).
-5. Update EVIDENCE.md truthfully with exact test counts. Typecheck,
-   full tests and web build; exact numbers in RESULT.md. One big
-   product-named commit for this task.
+Context: Agent worker now runs on Railway and polls the queue (verified
+29 Dec 2026, heartbeat, no 401). Paid queueing is blocked only because
+Razorpay KYC is pending. Owner decision: make every step work now so we
+and judges can test apply end to end; ONLY the payment step is demo.
+
+1. Demo payment clearly labelled: a "Demo payment (test mode)" checkout
+   that activates Paid entitlement without real money, labelled demo/test
+   everywhere it appears (pricing, checkout, dashboard, FAQ, README,
+   EVIDENCE). Never claim real payment. Keep Razorpay code intact for
+   KYC switch-over; demo path removable by env flag.
+2. Full flow testable: login, resume upload/save, matched jobs, select
+   jobs, approve, queue, agent claims, applies on official form, pauses
+   on unknown question, answer requeues, proof in tracker. Fix any broken
+   step. 10/day cap and duplicate protection stay.
+3. No real application submission in automated tests; controlled local
+   form test must pass with real Playwright engine.
+4. Typecheck, full tests, web build with exact numbers in RESULT.md.
+   Update EVIDENCE.md truthfully.
