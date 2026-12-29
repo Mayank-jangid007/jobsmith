@@ -25,6 +25,8 @@ export interface Dependencies {
 
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
   const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
+  // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
+  await page.waitForSelector("form input, form textarea, form select", { timeout: 8_000 }).catch(() => {})
   const initial = await page.evaluate(inspect, { url: url.href })
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if (!response?.ok() || initial.kind !== "ready" || await page.evaluate(receipt, url.origin)) {
@@ -38,7 +40,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (const field of initial.form.fields) {
     const question = { text: field.text, ...(field.options && { options: field.options }) }
     if (field.type === "file") {
-      if (upload || !/^(?:upload (?:your )?)?(?:résumé|resume|cv)\s*\*?$/i.test(field.text)) {
+      const isResume = /\b(?:résumé|resume|cv)\b/i.test(field.text) && !/cover letter/i.test(field.text)
+      if (upload || !isResume) {
+        // An optional extra file (e.g. cover letter) must not block applying.
+        if (!field.required) { values.push(""); continue }
         return { state: "paused", pending: { kind: "review", text: "Provide the requested file: " + field.text } } as const
       }
       const result = await deps.resume(profile.userId, job)
@@ -52,6 +57,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const answer = await deps.answer(profile, personal, job, question)
       if (answer.kind === "input" || !answer.value.trim() ||
           (field.options && field.options.filter(option => option === answer.value).length !== 1)) {
+        // Unknown optional fields are left blank; only required ones pause
+        // the run to ask the user (tracker question + email notification).
+        if (!field.required) { values.push(""); continue }
         return { state: "paused", pending: { kind: "question", ...question } } as const
       }
       values.push(answer.value)
@@ -61,6 +69,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (const [i, field] of initial.form.fields.entries()) {
     const check = await page.evaluate(inspect, { url: url.href, form: initial.form })
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
+    if (!values[i]) continue
     const control = page.locator("input, textarea, select").nth(field.index)
     if (field.type === "file") await control.setInputFiles(upload!)
     else if (field.options) await control.selectOption({ label: values[i]! })
@@ -116,7 +125,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       url: url.href, form: prepared.form, values: prepared.values,
     })
     if (result.kind === "paused") return { state: "paused", pending: result.pending }
-    const handle = await page.waitForFunction(receipt, url.origin, { timeout: 4_000 })
+    const handle = await page.waitForFunction(receipt, url.origin, { timeout: 10_000 })
     const confirmation = await handle.jsonValue()
     return confirmation ? { state: "submitted", confirmation } : uncertain
   } catch {

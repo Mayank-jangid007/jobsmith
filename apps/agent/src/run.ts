@@ -12,6 +12,8 @@ interface Claimed {
   } | null
   profile?: {
     name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
+    location?: string; headline?: string; links?: string[]; summary?: string; education?: string
+    expectedCtc?: string; availability?: string; workAuthorization?: string
     resumeFileName?: string; resumeData?: string; resumeMediaType?: string
   } | null
   savedAnswers?: { userId: string; question: string; value: string }[]
@@ -43,6 +45,11 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
       userId: run.userId, skills: profile.skills ?? [], yearsExperience: profile.yearsExperience ?? undefined,
       fullName: name || undefined, firstName: firstName || undefined,
       lastName: rest.join(" ") || undefined, email: profile.email || undefined, phone: profile.phone || undefined,
+      location: profile.location || undefined, headline: profile.headline || undefined,
+      links: profile.links ?? [], summary: profile.summary || undefined,
+      education: profile.education || undefined, expectedCtc: profile.expectedCtc || undefined,
+      availability: profile.availability || undefined,
+      workAuthorization: profile.workAuthorization || undefined,
     },
     saved: claimed.savedAnswers ?? [],
   }, {

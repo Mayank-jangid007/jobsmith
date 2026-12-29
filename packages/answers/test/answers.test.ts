@@ -15,6 +15,18 @@ test("only exact, unambiguous profile and saved answers have a source", async ()
     { kind: "answer", value: "Yes", source: "saved" })
 })
 
+test("profile location, links and years ranges answer common ATS fields", async () => {
+  const rich = { ...profile, yearsExperience: 1, location: "Gurugram, Haryana",
+    links: ["https://linkedin.com/in/sam", "https://github.com/sam", "https://sam.dev"] }
+  assert.equal((await answer(rich, [], job, { text: "Current location *" })).kind, "answer")
+  assert.deepEqual(await answer(rich, [], job, { text: "LinkedIn URL" }),
+    { kind: "answer", value: "https://linkedin.com/in/sam", source: "profile" })
+  assert.deepEqual(await answer(rich, [], job, { text: "Portfolio" }),
+    { kind: "answer", value: "https://sam.dev", source: "profile" })
+  assert.deepEqual(await answer(rich, [], job, { text: "Total experience", options: ["0-1 years", "2-4 years"] }),
+    { kind: "answer", value: "0-1 years", source: "profile" })
+})
+
 test("unknown, other-user, conflicting, unsupported and sensitive answers request input", async () => {
   for (const question of [
     { text: "Years of experience with TS" }, { text: "Manager email" },

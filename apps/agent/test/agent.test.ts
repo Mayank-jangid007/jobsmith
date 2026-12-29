@@ -145,8 +145,17 @@ test("offline form fills, uploads, confirms, closes and blocks another run", asy
   assert.equal(browser.contexts().length, 0)
 })
 
+test("unknown optional fields are left blank and do not block submission", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t,
+    "<label>How did you hear about us?<input></label><label>Cover letter<input type='file'></label>")
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
 for (const [description, kind, extra] of [
-  ["an unknown question", "question", "<label>Preferred shift?<select><option>Day</option><option>Night</option></select></label>"],
+  ["an unknown question", "question", "<label>Preferred shift?<select required><option value=''>Choose</option><option>Day</option><option>Night</option></select></label>"],
   ["a CAPTCHA widget", "captcha", '<div class="g-recaptcha"></div>'],
   ["a login wall", "login", '<input type="password">'],
   ["an OTP input", "otp", '<input autocomplete="one-time-code">'],
@@ -284,7 +293,7 @@ test("controlled queue goes from matched resume through a question to one confir
             <label>Full name<input name="name" required></label>
             <label>Email<input type="email" name="email" required></label>
             <label>Resume<input type="file" name="resume" required></label>
-            <label>Preferred shift?<select name="shift"><option>Day</option><option>Night</option></select></label>
+            <label>Preferred shift?<select name="shift" required><option value="">Choose</option><option>Day</option><option>Night</option></select></label>
             <button type="submit">Submit application</button>
           </form>` })
         if (req.method() !== "POST") return route.abort()

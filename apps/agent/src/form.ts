@@ -4,6 +4,7 @@ import type { Pending } from "@jobsmith/core/tracker"
 interface Field extends FormQuestion {
   index: number
   type: string
+  required: boolean
 }
 
 export interface Form {
@@ -51,7 +52,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const [submit] = submitters
   if (submitters.length !== 1 || !submit || submit.closest("[hidden]") ||
       getComputedStyle(submit).display === "none" || getComputedStyle(submit).visibility !== "visible" ||
-      !/^(?:submit(?: application)?|apply(?: now)?)$/i.test((submit.innerText || submit.value).trim())) {
+      !/^(?:submit(?: application)?|apply(?: now| for this (?:job|role|position))?|send(?: my)? application|complete application|finish application)$/i.test((submit.innerText || submit.value).trim())) {
     return review("Identify the application submit button on the company board.")
   }
   const action = submit.hasAttribute("formaction") ? submit.formAction : form.action
@@ -82,7 +83,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
     const legend = control.closest("fieldset")?.querySelector("legend")?.textContent?.trim()
-    const field: Field = { index, type, text: legend ? legend + " — " + label : label }
+    const required = control.required || control.getAttribute("aria-required") === "true" ||
+      /\*\s*$/.test(label)
+    const field: Field = { index, type, required, text: legend ? legend + " — " + label : label }
     if (control instanceof HTMLSelectElement) {
       field.options = Array.from(control.options).filter(option => !option.matches(":disabled") && option.value)
         .map(option => option.label)
@@ -104,7 +107,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       review("Review the changed application fields and options.")
   }
   if (!expected.values) return { kind: "ready", form: current }
-  if (JSON.stringify(values) !== JSON.stringify(expected.values) ||
+  // An empty expected value means an optional field deliberately left blank;
+  // a select may still show its default option label.
+  if (values.some((value, i) => expected.values![i] !== "" && value !== expected.values![i]) ||
       submit.matches(":disabled") || !form.matches(":valid")) {
     return review("Review the completed application and correct any invalid fields.")
   }
@@ -116,5 +121,5 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
 export function receipt(origin: string): string | undefined {
   if (location.origin !== origin) return
   return document.body?.innerText.split(/\n/).map(line => line.trim()).find(line =>
-    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received)(?: successfully)?|we (?:have )?received your application|thank you for applying)[.!]?$/i.test(line))
+    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
 }
