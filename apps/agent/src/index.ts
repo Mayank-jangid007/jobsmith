@@ -236,10 +236,23 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // not), click only a normalized-exact visible option, and verify
       // the selection landed in the single/multi-value element.
       const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-      const tokenSet = (v: string) => norm(v).split(" ").filter(Boolean).sort().join(" ")
-      const matches = (option: string, wanted: string) =>
-        norm(option) === norm(wanted) || tokenSet(option) === tokenSet(wanted) ||
-        norm(option).startsWith(norm(wanted) + " ")
+      const tokens = (v: string) => norm(v).split(" ").filter(Boolean)
+      const tokenSet = (v: string) => tokens(v).sort().join(" ")
+      // Greenhouse phone-country shows the full "India (+91)" in the menu
+      // but only the dial code "+91" (or only the name) as the selected
+      // single-value. Requiring the full text back rejected a correct
+      // pick and failed the run live after Task 44. A value whose tokens
+      // are a non-empty subset of the wanted tokens (dial code alone,
+      // name alone) is the same selection; a different country shares no
+      // such subset ("91" is not in "united states 1", "india" is not in
+      // "indonesia 62" as a whole token).
+      const matches = (option: string, wanted: string) => {
+        const o = tokens(option), w = tokens(wanted)
+        if (!o.length || !w.length) return false
+        return norm(option) === norm(wanted) || tokenSet(option) === tokenSet(wanted) ||
+          norm(option).startsWith(norm(wanted) + " ") ||
+          o.every(t => w.includes(t)) || w.every(t => o.includes(t))
+      }
       const selectedText = () => control.evaluate(el => {
         // Real Greenhouse nesting: input sits in .select__input-container,
         // the chosen value in a SIBLING .select__single-value under
@@ -263,8 +276,20 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       }).catch(() => "")
       const pickOne = async (wanted: string): Promise<boolean> => {
         const alpha = wanted.replace(/\+?\d[\d\s-]*$/g, "").trim()
-        const searches = [...new Set([alpha, wanted, norm(wanted),
-          norm(wanted).split(" ").find(t => /[a-z]/.test(t)) ?? wanted].filter(Boolean))]
+        const dial = wanted.match(/\+?\d[\d\s-]*$/)?.[0]?.trim()
+        const searches = [...new Set([alpha, wanted, norm(wanted), dial,
+          norm(wanted).split(" ").find(t => /[a-z]/.test(t)) ?? wanted].filter(Boolean) as string[])]
+        const verified = async () => {
+          const chosen = await selectedText()
+          if (chosen && chosen.split(",").some(part => matches(part, wanted))) return true
+          const typed = await control.inputValue().catch(() => "")
+          // Typed search text alone is not a selection: only a full
+          // value left in a closed combobox counts here. The dial-code/
+          // name-only subset rule applies to the single-value element.
+          return !!typed && (norm(typed) === norm(wanted) || tokenSet(typed) === tokenSet(wanted)) &&
+            (await control.getAttribute("aria-expanded").catch(() => null)) !== "true"
+        }
+        let lastSeen = ""
         for (const term of searches) {
           await control.scrollIntoViewIfNeeded().catch(() => {})
           await control.click({ timeout: 3_000 }).catch(async () => {
@@ -285,17 +310,51 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
                 .filter(o => o.shown && o.text)
                 .map(({ index, text }) => ({ index, text }))).catch(() => [])
           }
-          const hit = visible.find(o => matches(o.text, wanted))
+          // Exact/token-set match first; subset (dial-code/name-only)
+          // matches only when no exact option is offered.
+          const exact = visible.find(o => norm(o.text) === norm(wanted) ||
+            tokenSet(o.text) === tokenSet(wanted))
+          const hit = exact ?? visible.find(o => matches(o.text, wanted))
+          lastSeen = visible.slice(0, 5).map(o => o.text).join(" | ") || "no visible options"
           if (hit) {
-            await page.locator('[role="option"], [role="listbox"] li, .select__option')
-              .nth(hit.index).click({ timeout: 3_000 }).catch(() => {})
+            const option = page.locator('[role="option"], [role="listbox"] li, .select__option')
+              .nth(hit.index)
+            // React-select commits on mousedown; a plain click can be
+            // intercepted by the menu overlay and silently do nothing.
+            // Try click, force click, then a real mousedown+click on the
+            // exact option element, verifying after each.
+            await option.click({ timeout: 3_000 }).catch(() => {})
             await page.waitForTimeout(300)
-            const chosen = await selectedText()
-            if (chosen && chosen.split(",").some(part => matches(part, wanted))) return true
-            if (!chosen && (await control.inputValue().catch(() => "")) &&
-                matches(await control.inputValue().catch(() => ""), wanted)) return true
+            if (await verified()) return true
+            await option.click({ timeout: 3_000, force: true }).catch(() => {})
+            await page.waitForTimeout(300)
+            if (await verified()) return true
+            await option.evaluate(el => {
+              for (const type of ["mousedown", "mouseup", "click"])
+                el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+            }).catch(() => {})
+            await page.waitForTimeout(300)
+            if (await verified()) return true
+          }
+          // Keyboard path (the documented Greenhouse recipe): type, then
+          // ArrowDown+Enter - but only when the highlighted option is the
+          // wanted one. Blind Enter could commit a wrong country.
+          const highlighted = await page.evaluate(() => {
+            const el = document.querySelector(
+              '[role="option"][aria-selected="true"], .select__option--is-focused, [role="option"].focused')
+            return el?.textContent?.trim() ?? ""
+          }).catch(() => "")
+          if (highlighted && matches(highlighted, wanted)) {
+            await control.press("Enter").catch(() => {})
+            await page.waitForTimeout(300)
+            if (await verified()) return true
           }
         }
+        // Exact failure evidence in the tracker thread instead of a bare
+        // field name: what options were visible and what value stuck.
+        deps.onEvent?.("diagnostic", "Combobox check",
+          field.text + ": wanted \"" + wanted + "\", saw [" + lastSeen +
+          "], selected \"" + (await selectedText()) + "\"")
         return false
       }
       const value = values[i]!

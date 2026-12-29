@@ -919,3 +919,22 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   apps/agent/src/index.ts selectedText and apps/agent/src/form.ts
   read-back; fixture updated to realistic Greenhouse nesting; worker
   logs deployed commit at startup for deploy verification.
+
+## Task 45 — Phone Country still failing after Task 44 + Railway check (30 Dec 2026)
+- Live NICE run still failed "Could not fill required field:
+  Phone — Country" after the Task 44 ancestor-climb fix.
+- Root cause: Greenhouse phone-country menu label is "India (+91)" but
+  the selected single-value renders only the dial code "+91".
+  Verification required the full wanted text, so a correct pick was
+  rejected on every search term; submit read-back had the same flaw.
+- Fix: token-subset matching (dial code/name alone) in pick
+  verification and read-back, exact-before-subset ranking, click /
+  force-click / mousedown / highlighted-Enter pick strategies,
+  dial-code search term, "Combobox check" diagnostic event.
+- Railway server issue found in code: queue-worker child env dropped
+  GEMINI_API_KEY/GEMINI_MODEL, so Gemini mapping never ran on Railway
+  even if the key is set there. Child now receives both; queue secret
+  still stays in the supervisor. No Railway connector/log access from
+  here, so deployed-commit confirmation needs the Railway dashboard
+  worker-start log line.
+- Fixture now renders single-value as "+91" only, like the real board.

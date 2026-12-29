@@ -430,9 +430,13 @@ test("react-select Phone Country and skills comboboxes select by typing (Task 43
             }, 50)
           })
         }
+        // Real Greenhouse phone-country: menu shows "India (+91)" but the
+        // selected single-value shows only the dial code "+91". Verifying
+        // the full text back rejected the correct pick live (Task 45).
         wire("pc", "pc-lb", ["United States (+1)", "British Indian Ocean Territory (+246)",
           "India (+91)", "Indonesia (+62)"],
-          item => document.querySelector(".select__single-value").textContent = item)
+          item => document.querySelector(".select__single-value").textContent =
+            item.match(/\\(\\+\\d+\\)/)?.[0].slice(1, -1) ?? item)
         wire("sk", "sk-lb", ["React", "Node.js", "Python"], item => {
           const chip = document.createElement("span")
           chip.className = "select__multi-value"; chip.textContent = item
@@ -452,7 +456,7 @@ test("react-select Phone Country and skills comboboxes select by typing (Task 43
     profile: { ...request.profile, phone: "+91 8875705668", location: "Gurugram, Haryana",
       skills: ["React", "Node.js"] } }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof) + " logs=" + logs.join(";"))
-  assert.deepEqual(JSON.parse(logs.at(-1)!), ["India (+91)", "React|Node.js"])
+  assert.deepEqual(JSON.parse(logs.at(-1)!), ["+91", "React|Node.js"])
 })
 
 test("common dropdown radio checkbox fields fill without sticking (Task 43)", async t => {

@@ -329,8 +329,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   if (!expected.values) return { kind: "ready", form: current }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
+  // Greenhouse phone-country single-value shows only "+91" after picking
+  // "India (+91)": a chosen token subset (dial code or name alone) of the
+  // expected answer is the same selection, not a mismatch (Task 45).
   const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()
-  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if((fields[i]?.type==="combobox"||fields[i]?.type==="checkbox")&&value){ const chosen=value.split(",").map(normV).filter(Boolean); const wanted=exp.split(",").map(normV).filter(Boolean); if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")))) return false } return true })
+  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if((fields[i]?.type==="combobox"||fields[i]?.type==="checkbox")&&value){ const chosen=value.split(",").map(normV).filter(Boolean); const wanted=exp.split(",").map(normV).filter(Boolean); const subset=(a:string,b:string)=>{const at=a.split(" ").filter(Boolean),bt=b.split(" ").filter(Boolean);return at.length>0&&at.every(t=>bt.includes(t))}; if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")||subset(part,w)||subset(w,part)))) return false } return true })
   if (mismatch || submit.matches(":disabled")) {
     return review("Review the completed application and correct any invalid fields.")
   }

@@ -258,3 +258,17 @@ expected tracker outcome.
 - The worker logs its deployed commit at startup
   (RAILWAY_GIT_COMMIT_SHA) so "pushed but live still fails" can be
   checked against the actual running build.
+
+## Task 45 — dial-code selected value + Railway Gemini env (30 Dec 2026)
+- Greenhouse phone-country menu offers "India (+91)" but the selected
+  single-value shows only "+91" (or only the name). Selection
+  verification and submit read-back accept a non-empty token subset of
+  the wanted answer (dial code alone / name alone); exact matches rank
+  before subset matches, and typed search text alone never verifies.
+- Combobox pick tries click, force click, then mousedown+click on the
+  exact option, then Enter only when the highlighted option matches.
+  Failure emits a "Combobox check" diagnostic (wanted, visible options,
+  selected text) to the tracker thread.
+- Railway worker child process must receive GEMINI_API_KEY/GEMINI_MODEL
+  (queue secret stays in the supervisor); without it the Gemini
+  fallback silently never ran on the server.

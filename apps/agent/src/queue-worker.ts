@@ -36,13 +36,20 @@ export function containerRun(claim: Claim, onEvent?: (event: object) => void): P
 function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
-    const { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH } = process.env
+    // The child gets browser runtime settings plus the Gemini mapping
+    // key/model (the agent's field-mapping fallback reads them in the
+    // child). The queue secret never leaves the supervisor. Without
+    // this, GEMINI_API_KEY set on Railway silently never reached the
+    // agent and every unknown field paused (Task 45).
+    const { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH,
+      GEMINI_API_KEY, GEMINI_MODEL } = process.env
     const child = systemd
       ? spawn("systemd-run", ["--user", "--pipe", "--quiet", "--wait", "--collect",
           ...limits.map(value => "--property=" + value), process.execPath, script],
           { stdio: ["pipe", "pipe", "pipe"] })
       : spawn(process.execPath, [script], {
-          env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH },
+          env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH,
+            GEMINI_API_KEY, GEMINI_MODEL },
           timeout: 300_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
         })
     let output = ""
