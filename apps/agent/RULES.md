@@ -244,3 +244,17 @@ expected tracker outcome.
   required consent silently blocks submit forever.
 - Genuinely personal unknowns (relatives, other offers, familiarity)
   still pause and ask once; the saved answer is reused after that.
+
+## Task 44 — combobox value read-back climbs ancestors (30 Dec 2026)
+- Real Greenhouse nesting puts the combobox input inside
+  .select__input-container and the chosen value in a sibling
+  .select__single-value. closest("[class*='select']") stops at the input
+  container and reads empty after a correct pick, failing the run with
+  "Could not fill required field: Phone — Country" even on the fixed
+  build. Selection verification and read-back climb ancestors (max 8)
+  until the value element appears, stopping before any ancestor that
+  holds a second combobox. Test fixtures must use realistic board
+  nesting, not a flattened approximation.
+- The worker logs its deployed commit at startup
+  (RAILWAY_GIT_COMMIT_SHA) so "pushed but live still fails" can be
+  checked against the actual running build.

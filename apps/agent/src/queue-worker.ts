@@ -154,6 +154,11 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
 }
 
 if (import.meta.main) {
+  // Which build is actually running: Railway injects the deployed commit.
+  // "Fix pushed but live still fails" is undebuggable without this line.
+  console.log(JSON.stringify({ event: "worker-start",
+    commit: process.env.RAILWAY_GIT_COMMIT_SHA ?? "unknown",
+    deployment: process.env.RAILWAY_DEPLOYMENT_ID ?? "unknown" }))
   const stop = new AbortController()
   for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => stop.abort())
   await poll(config(process.env), stop.signal, process.argv.includes("--container") ? containerRun : isolated, fetch, console.log, process.argv.includes("--loop"))

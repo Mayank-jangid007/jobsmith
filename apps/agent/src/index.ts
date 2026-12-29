@@ -241,11 +241,25 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         norm(option) === norm(wanted) || tokenSet(option) === tokenSet(wanted) ||
         norm(option).startsWith(norm(wanted) + " ")
       const selectedText = () => control.evaluate(el => {
-        const box = el.closest("[class*='select' i], [class*='combobox' i]") ?? el.parentElement
-        const chips = Array.from(box?.querySelectorAll(
-          "[class*='multiValue' i], [class*='multi-value' i], [class*='singleValue' i], [class*='single-value' i]") ?? [])
-          .map(n => n.textContent?.trim() ?? "").filter(Boolean)
-        return chips.join(", ")
+        // Real Greenhouse nesting: input sits in .select__input-container,
+        // the chosen value in a SIBLING .select__single-value under
+        // .select__value-container. closest("[class*='select']") stops at
+        // the input container, which holds no value element, so a correct
+        // pick read back empty and the run failed "Could not fill
+        // required field: Phone — Country" live (Task 44). Climb ancestors
+        // until the value element appears, but never past an ancestor
+        // holding a second combobox (that would read another field).
+        let node: Element | null = el
+        for (let depth = 0; depth < 8 && node; depth++) {
+          node = node.parentElement
+          if (!node) break
+          if (node.querySelectorAll('input[role="combobox"], input[aria-haspopup="listbox"]').length > 1) break
+          const chips = Array.from(node.querySelectorAll(
+            "[class*='multiValue' i], [class*='multi-value' i], [class*='singleValue' i], [class*='single-value' i]"))
+            .map(n => n.textContent?.trim() ?? "").filter(Boolean)
+          if (chips.length) return chips.join(", ")
+        }
+        return ""
       }).catch(() => "")
       const pickOne = async (wanted: string): Promise<boolean> => {
         const alpha = wanted.replace(/\+?\d[\d\s-]*$/g, "").trim()

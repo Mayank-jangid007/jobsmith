@@ -396,12 +396,18 @@ test("react-select Phone Country and skills comboboxes select by typing (Task 43
     req.frame().page().on("console", event => { if (event.type() === "log") logs.push(event.text()) })
     await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
       <label for="pc">Phone — Country</label>
-      <span class="select__control"><span class="select__single-value"></span>
-        <input id="pc" role="combobox" aria-haspopup="listbox" aria-controls="pc-lb" aria-required="true"></span>
+      <div class="select"><div class="select__control"><div class="select__value-container">
+        <span class="select__single-value"></span>
+        <div class="select__input-container">
+          <input id="pc" role="combobox" aria-haspopup="listbox" aria-controls="pc-lb" aria-required="true">
+        </div></div></div></div>
       <div role="listbox" id="pc-lb"></div>
       <label for="sk">Skills</label>
-      <span class="select__control"><span class="sk-chips"></span>
-        <input id="sk" role="combobox" aria-haspopup="listbox" aria-controls="sk-lb"></span>
+      <div class="select"><div class="select__control"><div class="select__value-container">
+        <span class="sk-chips"></span>
+        <div class="select__input-container">
+          <input id="sk" role="combobox" aria-haspopup="listbox" aria-controls="sk-lb">
+        </div></div></div></div>
       <div role="listbox" id="sk-lb"></div>
       <button type="submit">Submit application</button></form>
       <script>

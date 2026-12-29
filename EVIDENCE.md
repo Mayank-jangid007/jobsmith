@@ -905,3 +905,17 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   pass with sandboxed Chromium, including new react-select Phone
   Country + skills and common dropdown/radio/checkbox regressions.
   Live board re-test pending deploy.
+
+## Task 44 — Phone Country still failing live after Task 43 (30 Dec 2026)
+- Live NICE runs at 11:58 PM and 12:03 AM IST still failed "Could not
+  fill required field: Phone — Country" after the Task 43 push
+  (c7ce7f3, 11:55 PM IST).
+- Root cause: selection verification and read-back used
+  closest("[class*='select']"), which on real Greenhouse stops at
+  .select__input-container; the single-value element is its sibling, so
+  a correct pick read back empty. The Task 43 test fixture used
+  flattened markup where closest() happened to contain the value.
+- Fix: climb ancestors (max 8, stop at a second combobox) in both
+  apps/agent/src/index.ts selectedText and apps/agent/src/form.ts
+  read-back; fixture updated to realistic Greenhouse nesting; worker
+  logs deployed commit at startup for deploy verification.

@@ -292,13 +292,23 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     // text left in the input is NOT a selection: counting it let an
     // unselected Phone — Country pass the read-back check ("india" is a
     // prefix of "india 91") and submit with no country chosen.
-    const comboBox = type === "combobox"
-      ? control.closest("[class*='select' i], [class*='combobox' i]") : null
-    const comboValue = type !== "combobox" ? "" : comboBox
-      ? Array.from(comboBox.querySelectorAll(
+    // Climb ancestors for the value element: on real Greenhouse the input
+    // is nested in .select__input-container and the single-value is its
+    // sibling, so closest("[class*='select']") never sees the chosen
+    // option and read-back reported empty after a correct pick (Task 44).
+    // Stop before an ancestor holding a second combobox.
+    let comboValue = ""
+    if (type === "combobox") {
+      let node: Element | null = control
+      for (let depth = 0; depth < 8 && node && !comboValue; depth++) {
+        node = node.parentElement
+        if (!node) break
+        if (node.querySelectorAll('input[role="combobox"], input[aria-haspopup="listbox"]').length > 1) break
+        comboValue = Array.from(node.querySelectorAll(
           "[class*='multiValue' i], [class*='multi-value' i], [class*='singleValue' i], [class*='single-value' i]"))
           .map(el => el.textContent?.trim() ?? "").filter(Boolean).join(", ")
-      : control.value
+      }
+    }
     values.push(control instanceof HTMLInputElement && type === "file" ? control.files?.[0]?.name ?? "" :
       control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
       type === "combobox" ? comboValue : control.value)
