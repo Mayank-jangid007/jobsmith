@@ -166,8 +166,39 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
       .map(clean).filter(Boolean) as string[]
+    // Ashby renders some core fields with no linked <label>, empty name and
+    // label text in a sibling/ancestor div. Infer those core fields from
+    // type/autocomplete/id/data-testid, then by position (first text = Name),
+    // instead of pausing with "Identify application field N".
+    const hint = [control.id, control.name, control.getAttribute("autocomplete"),
+      control.getAttribute("data-testid"), control.getAttribute("aria-label"),
+      control.getAttribute("placeholder")].join(" ").toLowerCase()
+    const ancestorLabel = (() => {
+      let node: Element | null = control
+      for (let depth = 0; depth < 6 && node; depth++) {
+        node = node.parentElement
+        const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend")
+        const value = clean(found?.textContent)
+        if (value && value.length <= 80) return value
+        const prev = clean(node?.previousElementSibling?.textContent)
+        if (prev && prev.length <= 80 && !prev.includes("\n")) return prev
+      }
+      return undefined
+    })()
+    const inferred =
+      type === "file" ? "Resume" :
+      type === "email" || /e-?mail/.test(hint) ? "Email" :
+      type === "tel" || /phone|mobile|telephone/.test(hint) ? "Phone" :
+      /resume|cv|cover/.test(hint) ? "Resume" :
+      /full.?name|your name|^name$|candidate.?name/.test(hint) ? "Name" :
+      /linkedin/.test(hint) ? "LinkedIn" :
+      /github/.test(hint) ? "GitHub" :
+      /portfolio|website|url/.test(hint) ? "Portfolio" :
+      /location|city/.test(hint) ? "Location" :
+      ancestorLabel ??
+      (type === "text" && !fields.some(field => /^(?:full )?name$/i.test(field.text)) ? "Name" : undefined)
     const label = names[0] ?? clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
-      .replace(/[_-]+/g, " "))
+      .replace(/[_-]+/g, " ")) ?? inferred
     if (!label) {
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
