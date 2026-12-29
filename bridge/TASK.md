@@ -1,12 +1,8 @@
-# Task 16 — Fix resume parsing garbage and links
+# Task 17 — Fix Approve & queue button doing nothing
 Reasoning-Effort: high
-
-Read AGENTS.md, EVIDENCE.md first. Stage: Debug/Test.
-Bugs found by owner testing 29 Dec 2026:
-1. Resume upload summary shows garbage/binary characters. Parser must
-   extract clean text only; strip non-printable/binary junk; summary
-   must be readable sentences or empty, never garbage.
-2. Links field shows all links mixed in one line. Split into separate
-   links list, each link its own entry, clickable.
-Test with a real PDF resume fixture. Typecheck, tests, build, numbers.
-Update EVIDENCE.md debug stage.
+Read AGENTS.md, EVIDENCE.md. Stage Debug/Test.
+Live bug 29 Dec: demo Paid active, 1 job selected, click Approve & queue
+does nothing visible, no tracker entry. Also queue API must return clear
+error shown in UI (missing profile/resume etc), never silent.
+Fix root cause, show success/error message, tracker entry appears.
+Test queue API + UI state. Typecheck tests build numbers. EVIDENCE.
