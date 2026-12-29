@@ -186,7 +186,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       return undefined
     })()
     const inferred =
-      type === "file" ? "Resume" :
+      type === "file" ? (/cover/.test(hint) || /cover letter/i.test(ancestorLabel ?? "")
+        ? "Cover Letter"
+        : fields.some(field => field.type === "file") ? "Additional file" : "Resume") :
       type === "email" || /e-?mail/.test(hint) ? "Email" :
       type === "tel" || /phone|mobile|telephone/.test(hint) ? "Phone" :
       /resume|cv|cover/.test(hint) ? "Resume" :
@@ -249,7 +251,8 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   if (!expected.values) return { kind: "ready", form: current }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
-  if (values.some((value, i) => expected.values![i] !== "" && value !== expected.values![i]) ||
+  if (values.some((value, i) => expected.values![i] !== "" && value !== expected.values![i] &&
+        fields[i]?.type !== "file") ||
       submit.matches(":disabled") || !form.matches(":valid")) {
     return review("Review the completed application and correct any invalid fields.")
   }

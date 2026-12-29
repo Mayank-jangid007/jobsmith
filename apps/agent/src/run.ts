@@ -26,11 +26,16 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
   const profile = claimed.profile ?? {}
   const name = profile.name?.trim() ?? ""
   const [firstName, ...rest] = name.split(/\s+/)
-  const resume = profile.resumeData
+  // Saved resume may arrive as a data URL; strip the prefix so the bytes
+  // decoded for upload are the real file, not an empty/garbled buffer.
+  const resumeBytes = profile.resumeData
+    ? Buffer.from(profile.resumeData.replace(/^data:[^;]+;base64,/, ""), "base64")
+    : Buffer.alloc(0)
+  const resume = resumeBytes.length
     ? paidResumeProvider({ userId: run.userId, file: {
-        name: profile.resumeFileName || "resume.pdf",
+        name: (profile.resumeFileName || "resume.pdf").replace(/[/\\]/g, "-"),
         mediaType: profile.resumeMediaType || "application/pdf",
-        bytes: Buffer.from(profile.resumeData, "base64"),
+        bytes: resumeBytes,
       } })
     : paidResumeProvider(null)
   const db = new DatabaseSync(":memory:")

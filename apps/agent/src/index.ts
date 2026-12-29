@@ -68,11 +68,15 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     const question = { text: field.text, ...(field.options && { options: field.options }) }
     if (field.type === "file") {
       const isResume = /\b(?:résumé|resume|cv)\b/i.test(field.text) && !/cover letter/i.test(field.text)
-      if (upload || !isResume) {
+      if (!isResume) {
         // An optional extra file (e.g. cover letter) must not block applying.
         if (!field.required) { values.push(""); continue }
         return { state: "paused", pending: { kind: "review", text: "Provide the requested file: " + field.text } } as const
       }
+      // Ashby renders a second unlabeled file control that also maps to
+      // "Resume". Reuse the saved resume for it instead of pausing in a
+      // loop asking for a file the profile already provided.
+      if (upload) { values.push(upload.name); continue }
       const result = await deps.resume(profile.userId, job)
       if (!result.ok) return { state: "paused", pending: { kind: "resume", text: result.reason } } as const
       const { file } = result
