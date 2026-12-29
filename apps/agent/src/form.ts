@@ -59,18 +59,33 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return points
   }
   const forms = Array.from(document.forms).sort((a, b) => score(b) - score(a))
-  const form = forms[0]
-  if (!form || score(form) < 6 ||
-      !form.querySelector('input[type="email"], input[name="email" i], input[type="file"]')) {
+  let form = forms[0]
+  // Ashby (jobs.ashbyhq.com) is a React SPA: the application is rendered as
+  // divs with no <form> element at all, so document.forms is empty even
+  // though a live form is on screen. Fall back to the page itself when it
+  // clearly holds an application (email + resume/name controls).
+  const pageControls = document.querySelectorAll("input, textarea, select")
+  const ashbyLike = /ashbyhq\.com$/i.test(location.hostname) ||
+    !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
+  if ((!form || score(form) < 6) && pageControls.length >= 3 &&
+      document.querySelector('input[type="email"], input[name*="email" i], input[autocomplete="email"]') &&
+      (ashbyLike || document.querySelector('input[type="file"]'))) {
+    form = document.body as unknown as HTMLFormElement
+  }
+  if (!form || (form !== (document.body as unknown) && (score(form) < 6 ||
+      !form.querySelector('input[type="email"], input[name="email" i], input[type="file"]')))) {
     return review("Review the application page. No application form was found.")
   }
+  const synthetic = form === (document.body as unknown)
   if (Array.from(form.querySelectorAll("*")).some(element => element.shadowRoot) ||
-      form.querySelector('[contenteditable]:not([contenteditable=false]), [role="combobox"]:not(select), [role="textbox"]:not(input, textarea)')) {
+      form.querySelector('[contenteditable]:not([contenteditable=false]), [role="textbox"]:not(input, textarea)')) {
     return review("Review embedded or custom application controls on the company board.")
   }
-  const submitters = Array.from(form.elements).filter(
+  const submitPool = synthetic ? Array.from(document.querySelectorAll("button, input")) : Array.from(form.elements)
+  const submitters = submitPool.filter(
     (el): el is HTMLButtonElement | HTMLInputElement =>
-      (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit",
+      (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
+      (el.type === "submit" || (synthetic && el.type === "button")),
   )
   const matching = submitters.filter(el => !el.closest("[hidden]") &&
     getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility === "visible" &&
@@ -79,8 +94,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   if (matching.length !== 1 || !submit) {
     return review("Identify the application submit button on the company board.")
   }
-  const action = submit.hasAttribute("formaction") ? submit.formAction : form.action
-  if (new URL(action).origin !== location.origin || form.target || submit.formTarget) {
+  const action = synthetic ? location.href :
+    submit.hasAttribute("formaction") ? submit.formAction : form.action
+  if (new URL(action).origin !== location.origin || (!synthetic && (form.target || submit.formTarget))) {
     return review("Verify the application destination on the company board.")
   }
 
@@ -96,7 +112,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     const type = control.type
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
     // Controls in other forms (search, LinkedIn apply) are not ours.
-    if (control.form !== form) continue
+    if (!synthetic && control.form !== form) continue
     const labels = Array.from(control.labels ?? []).map(label => {
       const copy = label.cloneNode(true) as HTMLElement
       copy.querySelectorAll("input, textarea, select").forEach(child => child.remove())

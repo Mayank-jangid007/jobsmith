@@ -28,7 +28,13 @@ export interface Dependencies {
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
   const response = await page.goto(url.href, { waitUntil: "domcontentloaded" })
   // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
-  await page.waitForSelector("form input, form textarea, form select", { timeout: 8_000 }).catch(() => {})
+  // Ashby renders without a <form>; wait for application controls anywhere.
+  await page.waitForSelector(
+    'form input, input[type="email"], input[name*="email" i], input[autocomplete="email"], input[type="file"]',
+    { timeout: 15_000 }).catch(() => {})
+  await page.waitForFunction(() =>
+    document.querySelectorAll("input, textarea, select").length >= 3,
+    undefined, { timeout: 10_000 }).catch(() => {})
   deps.onEvent?.("form-opened", "Form opened", url.hostname)
   const initial = await page.evaluate(inspect, { url: url.href })
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
