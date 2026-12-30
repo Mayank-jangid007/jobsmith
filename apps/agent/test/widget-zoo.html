@@ -46,6 +46,6 @@ document.getElementById("auth").addEventListener("change",e=>{
     e.target.value==="No"?"block":"none";});
 document.getElementById("zoo").addEventListener("submit",e=>{
   e.preventDefault();
-  fetch("/apply/submit",{method:"POST",body:"x"}).catch(()=>{});
+  fetch("https://zoo.example.com/apply/submit",{method:"POST",body:"x"}).catch(()=>{});
   document.body.insertAdjacentHTML("beforeend","<p>Application submitted</p>");});
 </script></body></html>

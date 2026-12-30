@@ -1417,3 +1417,16 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   by first-seen so today's arrivals show first with the New badge.
 - Verification — Typecheck pass, paid+jobs+remote tests 50/50 pass,
   production build pass. Live refresh count recorded after deploy.
+
+### 2026-12-30 — Agent upgrade (6d8bc7c) local test, widget-zoo dry-run fixture
+
+- Test on this system: typecheck pass; full suite 189 tests, 147 pass,
+  42 skip, 0 fail; production build pass. Widget zoo run in sandbox
+  Chromium: scan found 13 fields, honeypot skipped, text/select/
+  combobox/checkbox adapters verified by read-back, conditional
+  "Explain" field detected after auth=No.
+- What was wrong — Dry-run guard blocked nothing: the zoo form fetched
+  relative "/apply/submit" from a setContent page (about:blank base),
+  so no request was ever made and the guard was never exercised.
+- Fix — Zoo fixture fetches absolute https://zoo.example.com/apply/submit;
+  guard now blocks and records the POST. Zoo test passes end to end.
