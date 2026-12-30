@@ -629,3 +629,15 @@ regression test:
   (Resume / Resume/CV / Cover Letter), a file field never becomes a
   text question once a filename is present, and a renamed field with
   the same id+type is the same field. Fill and submit continue.
+- Full improvement audit (Task 73, 30 Dec 2026): multi-step wizards
+  fill each step and click Next/Continue (stage cap 6, only the final
+  submit submits); date/month/week/time/datetime/range, native
+  datalist, select-multiple, contenteditable rich text and div
+  role=radio/checkbox/switch cards are fillable fields, with provided
+  answers normalized to the control format; honeypot/off-page trap
+  fields and hidden login/OTP modals never pause or get filled;
+  cookie banners are dismissed (Reject first) before filling;
+  embedded same-board iframe forms open directly; closed/already-
+  applied pages pause with that exact reason; a resume/cover file
+  the field's accept list would reject pauses exactly before upload;
+  confirmation is also read inside embedded frames.

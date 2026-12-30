@@ -1326,3 +1326,174 @@ test("validation banner anywhere on page is found (Task 67)", async t => {
   assert.ok(errors.some(e => /correct the highlighted/.test(e.message)), JSON.stringify(errors))
   assert.ok(alerts.some(a => /correct the highlighted/.test(a)), JSON.stringify(alerts))
 })
+
+test("multi-step wizard: Next step fills, final step submits (Task 73 audit)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form method="post">
+      <div id="step1">
+        <label>Full name *<input id="name" required></label>
+        <label>Email<input id="email" type="email" required></label>
+        <button type="button" id="next">Next</button>
+      </div>
+      <div id="step2" style="display:none">
+        <label>Can you relocate?<select id="move" required>
+          <option value="">Choose</option><option value="n">No</option><option value="y">Yes</option>
+        </select></label>
+        <label>Resume<input id="cv" type="file" required></label>
+        <button type="submit">Submit application</button>
+      </div>
+    </form>
+    <script>
+      document.querySelector("#next").onclick = () => {
+        if (!document.querySelector("#name").value || !document.querySelector("#email").value) return
+        document.querySelector("#step1").style.display = "none"
+        document.querySelector("#step2").style.display = "block"
+      }
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value, document.querySelector("#move").value,
+          document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions,
+    [JSON.stringify(["Sam Example", "sam@example.test", "y", "resume.pdf"])])
+})
+
+test("every design: date/range/multi-select/rich-text/custom choices, honeypot + hidden login + cookie banner ignored (Task 73 audit)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <div class="cookie-consent" style="position:fixed;inset:0;background:#fff;z-index:9">
+      <p>We use cookies.</p><button id="reject">Reject all</button>
+    </div>
+    <div style="opacity:0;position:absolute;left:-9999px">
+      <label>Password<input type="password"></label>
+    </div>
+    <form method="post">
+      <label>Full name *<input id="name" required></label>
+      <label>Email<input id="email" type="email" required></label>
+      <label>Date of birth *<input id="dob" type="date" required></label>
+      <label>Frontend rating *<input id="rating" type="range" min="1" max="5" required></label>
+      <label>Skills *<select id="skills" multiple required>
+        <option>React</option><option>Node</option><option>Python</option>
+      </select></label>
+      <div role="radiogroup" aria-label="Can you relocate?">
+        <div role="radio" aria-checked="false" tabindex="0">Yes</div>
+        <div role="radio" aria-checked="false" tabindex="0">No</div>
+      </div>
+      <div role="checkbox" aria-checked="false" tabindex="0"
+        aria-label="I agree to the privacy policy">I agree to the privacy policy</div>
+      <label>Cover letter</label>
+      <div id="cover" contenteditable="true" aria-label="Cover letter"></div>
+      <label>Resume<input id="cv" type="file" required></label>
+      <input name="website" style="position:absolute;left:-9999px;width:200px;height:30px">
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      document.querySelector("#reject").onclick = () =>
+        document.querySelector(".cookie-consent").remove()
+      document.querySelectorAll("[role=radio]").forEach(el => el.onclick = () => {
+        document.querySelectorAll("[role=radio]").forEach(o =>
+          o.setAttribute("aria-checked", String(o === el)))
+      })
+      document.querySelector("[role=checkbox]").onclick = event =>
+        event.currentTarget.setAttribute("aria-checked", "true")
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([
+          document.querySelector("#dob").value,
+          document.querySelector("#rating").value,
+          [...document.querySelector("#skills").selectedOptions].map(o => o.label),
+          document.querySelector("[role=radio][aria-checked=true]")?.textContent,
+          document.querySelector("[role=checkbox]").getAttribute("aria-checked"),
+          document.querySelector("#cover").textContent.trim(),
+          document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const req: Application = { ...request, saved: [
+    { userId: key.userId, question: "Can you relocate?", value: "Yes" },
+    { userId: key.userId, question: "Date of birth", value: "07/08/2005" },
+    { userId: key.userId, question: "Frontend rating", value: "4" },
+    { userId: key.userId, question: "Skills", value: "React, Node" },
+    { userId: key.userId, question: "Instruction: cover letter",
+      value: "Cover letter: I build full stack products." },
+  ] }
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(req, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions, [JSON.stringify(["2005-08-07", "4",
+    ["React", "Node"], "Yes", "true",
+    "I build full stack products.", "resume.pdf"])])
+})
+
+test("resume accept mismatch pauses exactly, nothing uploaded or submitted (Task 73 audit)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form method="post">${standard.replace('id="cv" type="file"',
+      'id="cv" type="file" accept=".docx"')}
+      <button type="submit">Submit application</button></form>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused", JSON.stringify(proof))
+  assert.equal(proof.pending.kind, "resume")
+  assert.match(proof.pending.text, /\.docx/)
+  assert.deepEqual(submissions, [])
+})
+
+test("field value normalization + accept matching (Task 73 audit)", async () => {
+  const { normalizeFieldValue, acceptsFile } = await import("../src/index.ts")
+  assert.equal(normalizeFieldValue("date", "7 Aug 2005"), "2005-08-07")
+  assert.equal(normalizeFieldValue("date", "07/08/2005"), "2005-08-07")
+  assert.equal(normalizeFieldValue("month", "Aug 2026"), "2026-08")
+  assert.equal(normalizeFieldValue("time", "6:05 pm"), "18:05")
+  assert.equal(normalizeFieldValue("range", "4 / 5"), "4")
+  assert.equal(normalizeFieldValue("number", "5 LPA"), "5")
+  assert.equal(acceptsFile(".pdf,.docx", "resume.pdf", "application/pdf"), true)
+  assert.equal(acceptsFile(".docx", "resume.pdf", "application/pdf"), false)
+  assert.equal(acceptsFile("application/pdf", "resume.pdf", "application/pdf"), true)
+  assert.equal(acceptsFile(undefined, "resume.pdf", "application/pdf"), true)
+})
+
+test("embedded iframe form opens directly and submits (Task 73 audit)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = setup(t)
+  const submissions: string[] = []
+  let listening = false
+  deps.getBrowser = async () => browser
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.method() !== "GET") return route.abort()
+    if (!listening) { listening = true
+      req.frame().page().on("console", event => {
+        if (event.type() === "log") submissions.push(event.text()) }) }
+    if (req.url().includes("embed=1"))
+      return route.fulfill({ contentType: "text/html",
+        body: `<!doctype html><form method="post">${standard}
+          <button type="submit">Submit application</button></form>
+          <script>document.forms[0].addEventListener("submit", event => {
+            event.preventDefault()
+            console.log(document.querySelector("#name").value)
+            document.body.textContent = "Application received!" })</script>` })
+    return route.fulfill({ contentType: "text/html",
+      body: `<!doctype html><h1>Careers</h1>
+        <iframe src="https://jobs.lever.co/fixture/123/apply?embed=1"></iframe>` })
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions, ["Sam Example"])
+})
+
+test("closed job page pauses exactly, no retry loop (Task 73 audit)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t,
+    `<!doctype html><h1>Developer</h1><p>This position has been filled.</p>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused", JSON.stringify(proof))
+  assert.match(proof.pending.text, /closed or the position is filled/)
+  assert.deepEqual(submissions, [])
+})

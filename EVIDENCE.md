@@ -1579,3 +1579,27 @@ production build pass. Live refresh count recorded after deploy.
   and filename proof in the activity. Full suite 203 pass / 0 fail /
   1 skip (sandbox Chromium), root + web typecheck pass, production
   build pass.
+### 2026-12-30 — Task 73, agent full improvement audit
+
+- Prompt — Audit every possibility: form designs, fields, submit,
+  captcha, login, OTP, upload, validation, confirmation, retry,
+  screenshot, email, queue; current code/tests/live failures (Hevo);
+  implement safe high-impact gaps, tests, push; report done/not done.
+- Audit findings — Already covered before this task: visible-only
+  captcha, login/signup wall, OTP/security code, same-page question
+  wait, cover letter generation, upload filename proof, submit
+  network proof, screenshot on every outcome, two-email rule, queue
+  lease/heartbeat/line-buffer. Gaps found: multi-step wizards paused
+  "identify submit"; date/range/select-multiple/rich-text/custom
+  div choices were review pauses; honeypot and hidden login modal
+  could pause; cookie banner intercepted fills; embedded iframe
+  form invisible; closed/already-applied generic; accept-list file
+  mismatch failed silently; confirmation in iframe missed. The
+  adapters/scan/resolve/ai/state modules from the upgrade are not
+  wired into the live apply path (dead code, tests only).
+- Fix — All gaps above implemented in form.ts/index.ts with dry-run
+  fixtures: wizard Next->submit, combined design form (date, range,
+  multi-select, custom radio/checkbox, rich-text cover letter,
+  honeypot, hidden password, cookie banner), accept mismatch pause,
+  embedded iframe submit, closed-job exact pause, normalization unit
+  tests. No real submission in tests.

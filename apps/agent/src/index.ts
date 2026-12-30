@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
 import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core"
-import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
+import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
 import { inspect, pageAlerts, receipt, securityCodePrompt, validationErrors } from "./form.ts"
@@ -13,6 +13,96 @@ import { inspect, pageAlerts, receipt, securityCodePrompt, validationErrors } fr
 // fill. An attribute selector matches any id verbatim. One helper, used
 // by fill, file refill and text refill alike - no raw "#"+id anywhere.
 export const cssId = (id: string) => `[id=${JSON.stringify(id)}]`
+
+// Field.index counts this exact selector in inspect() (form.ts),
+// custom div controls included; every nth() locator must use it too.
+export const CONTROL_SELECTOR =
+  "input, textarea, select, [contenteditable]:not([contenteditable=false]), " +
+  "[role=radio], [role=checkbox], [role=switch]"
+
+// Provided answers arrive in human formats ("07/08/2005", "Immediate",
+// "5 LPA"); native date/month/time/range controls only accept their
+// own format and silently read back blank otherwise, which used to
+// pause as a mismatch question. Normalize from the provided value
+// only - an unparseable value is returned unchanged so the board /
+// pre-submit check surfaces it exactly.
+export function normalizeFieldValue(type: string, value: string): string {
+  const v = value.trim()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5,
+    jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
+  const parseDate = (text: string): { y: number; m: number; d: number } | null => {
+    if (/^(?:immediate|immediately|today|now|available now)$/i.test(text)) {
+      const now = new Date()
+      return { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() }
+    }
+    let m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)
+    if (m) return { y: +m[1]!, m: +m[2]!, d: +m[3]! }
+    m = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/)
+    if (m) return { y: +m[3]!, m: +m[2]!, d: +m[1]! }
+    m = text.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})/)
+    if (m && months[m[2]!.slice(0, 3).toLowerCase()])
+      return { y: +m[3]!, m: months[m[2]!.slice(0, 3).toLowerCase()]!, d: +m[1]! }
+    m = text.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/)
+    if (m && months[m[1]!.slice(0, 3).toLowerCase()])
+      return { y: +m[3]!, m: months[m[1]!.slice(0, 3).toLowerCase()]!, d: +m[2]! }
+    return null
+  }
+  if (type === "date" || type === "datetime-local" || type === "week") {
+    const date = parseDate(v)
+    if (!date) return v
+    const iso = `${date.y}-${pad(date.m)}-${pad(date.d)}`
+    if (type === "date") return iso
+    if (type === "week") {
+      const d = new Date(Date.UTC(date.y, date.m - 1, date.d))
+      const day = (d.getUTCDay() + 6) % 7
+      d.setUTCDate(d.getUTCDate() - day + 3)
+      const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4))
+      const week = 1 + Math.round(((d.getTime() - first.getTime()) / 86400000 -
+        3 + ((first.getUTCDay() + 6) % 7)) / 7)
+      return `${d.getUTCFullYear()}-W${pad(week)}`
+    }
+    const time = v.match(/(\d{1,2}):(\d{2})\s*(am|pm)?/i)
+    let hh = time ? +time[1]! : 9
+    if (time?.[3]?.toLowerCase() === "pm" && hh < 12) hh += 12
+    if (time?.[3]?.toLowerCase() === "am" && hh === 12) hh = 0
+    return `${iso}T${pad(hh)}:${time ? time[2] : "00"}`
+  }
+  if (type === "month") {
+    const date = parseDate(v) ??
+      (() => { const m = v.match(/^(\d{1,2})[/-](\d{4})$/)
+        return m ? { y: +m[2]!, m: +m[1]!, d: 1 } : null })() ??
+      (() => { const m = v.match(/^([A-Za-z]{3,9})\.?\s+(\d{4})$/)
+        const mon = m && months[m[1]!.slice(0, 3).toLowerCase()]
+        return mon ? { y: +m[2]!, m: mon, d: 1 } : null })()
+    return date ? `${date.y}-${pad(date.m)}` : v
+  }
+  if (type === "time") {
+    const m = v.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i)
+    if (!m) return v
+    let hh = +m[1]!
+    if (m[3]?.toLowerCase() === "pm" && hh < 12) hh += 12
+    if (m[3]?.toLowerCase() === "am" && hh === 12) hh = 0
+    return `${pad(hh)}:${m[2] ?? "00"}`
+  }
+  if (type === "range" || type === "number") {
+    const n = v.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/)
+    return n ? n[0] : v
+  }
+  return v
+}
+
+// Does a file input's accept list allow this file? Uploading a PDF
+// into a .docx-only field (or Cover_Letter.txt into pdf-only) fails
+// registration silently; planning pauses exactly instead.
+export function acceptsFile(accept: string | undefined, name: string, mime: string): boolean {
+  if (!accept?.trim()) return true
+  const ext = "." + (name.split(".").pop() ?? "").toLowerCase()
+  return accept.split(",").map(t => t.trim().toLowerCase()).some(token =>
+    token === "*/*" || token === ext ||
+    (token.endsWith("/*") && mime.toLowerCase().startsWith(token.slice(0, -1))) ||
+    token === mime.toLowerCase())
+}
 
 // Board file uploads go to object storage (Greenhouse/Ashby post the
 // resume + cover letter to an S3 bucket before submit). These requests
@@ -376,13 +466,27 @@ export async function proofShot(page: Page, deps: Dependencies, label: string, d
   return false
 }
 
-async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
+type Prepared =
+  | { state: "paused"; pending: Pending }
+  | { state: "failed"; reason: string }
+  | { state: "ready";
+      form: Extract<ReturnType<typeof inspect>, { kind: "ready" }>["form"];
+      values: string[];
+      upload: { name: string; mimeType: string; buffer: Buffer } | undefined;
+      url: URL;
+      fillAnswered: (qs: { text: string; options?: readonly string[] }[]) =>
+        Promise<number[] | null> }
+
+async function prepare(page: Page, url: URL, request: Application, deps: Dependencies,
+  stage = 1): Promise<Prepared> {
   // Boards intermittently fail the first navigation (net::ERR_FAILED from
   // a dropped route fetch / CDN reset) and load fine seconds later.
   // Retrying the same question/run by hand was the only recovery; retry
   // here instead. Pre-submit only, so a retry can never double-apply.
   let response: Awaited<ReturnType<Page["goto"]>> | undefined
-  for (let attempt = 1; ; attempt++) {
+  // Stage > 1 is a multi-step wizard step reached by clicking Next on
+  // the same page: never navigate again (that would restart step 1).
+  for (let attempt = 1; stage === 1; attempt++) {
     try {
       response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30_000 })
       break
@@ -395,7 +499,24 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   }
   // Emit immediately: the SPA wait below can take ~30s, and emitting only
   // after it made the thread look like the pause came 1s after opening.
-  deps.onEvent?.("form-opened", "Form opened", url.hostname)
+  deps.onEvent?.("form-opened", stage > 1 ? "Form step " + stage + " opened" : "Form opened", url.hostname)
+  // Cookie/consent banner overlaying the form intercepts fill clicks.
+  // Prefer Reject/Decline, then Close, then Accept-cookies only.
+  await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll("button, a, [role=button]"))
+      .filter(el => { const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 })
+    const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim()
+    const banner = (el: Element) => !!el.closest(
+      '[class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i], [aria-label*="cookie" i]')
+    const pick = els.find(el => banner(el) && /^(?:reject(?: all)?|decline|only necessary|necessary only)$/i.test(text(el)))
+      ?? els.find(el => banner(el) && /^(?:close|dismiss|×|x)$/i.test(text(el)))
+      ?? els.find(el => banner(el) && /^(?:accept(?: all)?(?: cookies)?|allow(?: all)?(?: cookies)?|got it|i agree)$/i.test(text(el)))
+    if (pick) (pick as HTMLElement).click()
+    return !!pick
+  }).then(clicked => { if (clicked)
+    deps.onEvent?.("diagnostic", "Cookie banner dismissed", "form was covered by a consent banner") })
+    .catch(() => {})
   // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
   // Poll the real inspection instead of one-shot selector waits: a selector
   // can match a shell/search control long before the application renders,
@@ -406,8 +527,37 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   let initial = await page.evaluate(inspect, { url: url.href })
   for (let waited = 0; initial.kind === "paused" && initial.pending.kind === "review" &&
        transient.test(initial.pending.text) && waited < 30_000; waited += 1_000) {
+    // Embedded iframe form will never appear in the main document;
+    // stop polling and open the embed instead of waiting 30s.
+    if (await page.evaluate(() => !!document.querySelector("iframe[src]")).catch(() => false)) break
     await page.waitForTimeout(1_000)
     initial = await page.evaluate(inspect, { url: url.href })
+  }
+  if (initial.kind === "paused" && /No application form|did not load/.test(initial.pending.text)) {
+    // Embedded board iframe (Greenhouse embed on a company page): the
+    // form lives in a same-board-family iframe, invisible to the main
+    // document scan. Navigate to that official embed URL directly.
+    const embed = await page.evaluate(() => {
+      const frames = Array.from(document.querySelectorAll("iframe[src]"))
+      const hit = frames.find(f => {
+        try {
+          const u = new URL((f as HTMLIFrameElement).src)
+          return /(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/i
+            .test(u.hostname) && /apply|application|embed|job/i.test(u.pathname + u.search)
+        } catch { return false }
+      })
+      return hit ? (hit as HTMLIFrameElement).src : null
+    }).catch(() => null)
+    if (embed && embed !== page.url()) {
+      deps.onEvent?.("diagnostic", "Embedded application form",
+        "Opening the official board form embedded in this page.")
+      await page.goto(embed, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {})
+      url = new URL(page.url())
+      initial = await page.evaluate(inspect, { url: url.href })
+      for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 20_000; w += 1_000) {
+        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href })
+      }
+    }
   }
   if (initial.kind === "paused" && /No application form|submit button|did not load/.test(initial.pending.text)) {
     // SmartRecruiters/Workable posting pages: form is behind I'm interested/Apply.
@@ -439,7 +589,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   if (seen) deps.onEvent?.("diagnostic", "Page check",
     `"${seen.title}" · ${seen.controls} controls · ${seen.forms} forms · ${seen.email} email · ${seen.file} file · ${seen.bodyChars} chars`)
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
-  if (!response?.ok() || initial.kind !== "ready" || await page.evaluate(receipt, url.origin)) {
+  if ((stage === 1 && !response?.ok()) || initial.kind !== "ready" ||
+      await page.evaluate(receipt, url.origin)) {
     return { state: "failed", reason: "Application page unavailable or already contains a receipt." } as const
   }
 
@@ -480,6 +631,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           // Tailscale submitted with cover letter blank and board said
           // "Cover Letter is required" (30 Dec 2026).
           const coverText = savedCover && !/^skip$/i.test(savedCover) ? savedCover : generatedCover
+          if (coverText && !acceptsFile(field.accept, "Cover_Letter.txt", "text/plain")) {
+            if (!field.required) { values.push(""); sources.push("left blank (optional, .txt not accepted)"); continue }
+            return { state: "paused", pending: { kind: "review", text:
+              "The cover letter field only accepts " + field.accept +
+              "; the agent's generated Cover_Letter.txt would be rejected. Nothing was submitted." } } as const
+          }
           if (coverText) {
             uploads.set(fieldIndex, { name: "Cover_Letter.txt", mimeType: "text/plain",
               buffer: Buffer.from(coverText) })
@@ -498,6 +655,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Ashby renders a second unlabeled file control that also maps to
       // "Resume". Reuse the saved resume for it instead of pausing in a
       // loop asking for a file the profile already provided.
+      if (upload && !acceptsFile(field.accept, upload.name, upload.mimeType))
+        return { state: "paused", pending: { kind: "resume", text:
+          "This resume field only accepts " + field.accept + "; your saved resume (" +
+          upload.name + ") would be rejected. Nothing was submitted." } } as const
       if (upload) { uploads.set(fieldIndex, upload); values.push(upload.name); sources.push("your uploaded resume"); continue }
       const result = await deps.resume(profile.userId, job)
       if (!result.ok) return { state: "paused", pending: { kind: "resume", text: result.reason } } as const
@@ -505,6 +666,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       upload = { name: file.name, mimeType: file.mediaType,
         buffer: "path" in file ? await readFile(file.path) : Buffer.from(file.bytes) }
       if (!upload.buffer.length) return { state: "failed", reason: "Resume is empty." } as const
+      if (!acceptsFile(field.accept, upload.name, upload.mimeType))
+        return { state: "paused", pending: { kind: "resume", text:
+          "This resume field only accepts " + field.accept + "; your saved resume (" +
+          upload.name + ") would be rejected. Nothing was submitted." } } as const
       uploads.set(fieldIndex, upload)
       values.push(file.name); sources.push("your uploaded resume")
     } else if (/cover letter/i.test(field.text) &&
@@ -521,9 +686,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         const g = await geminiAnswer(profile, personal, job, question)
         if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
-      if (answer.kind === "input" || !answer.value.trim() ||
-          (field.options && field.type !== "combobox" && field.type !== "checkbox" &&
-           field.options.filter(option => option === answer.value).length !== 1)) {
+      const optionOk = !field.options || field.type === "combobox" ||
+        (field.type === "checkbox" || field.type === "select-multiple"
+          ? answer.kind === "answer" && answer.value.split(",").map(v => v.trim())
+              .filter(Boolean).every(part => field.options!.includes(part))
+          : answer.kind === "answer" &&
+            field.options.filter(option => option === answer.value).length === 1)
+      if (answer.kind === "input" || !answer.value.trim() || !optionOk) {
         // Unknown optional fields are left blank; only required ones pause
         // the run to ask the user (tracker question + email notification).
         if (!field.required && !/cover letter/i.test(field.text)) { values.push(""); sources.push("left blank (optional)"); continue }
@@ -531,7 +700,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           ? { text: field.text + " — write your cover letter text, or write skip" } : question)
         unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
       }
-      values.push(answer.value)
+      values.push(normalizeFieldValue(field.type, answer.value))
       sources.push(viaGemini ? "mapped from your profile" : answer.source === "saved" ? "your saved answer" : "your profile")
     }
   }
@@ -559,7 +728,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const field = initial.form.fields[fieldIdx]!
       if (field.type !== "combobox" || qs[k]!.options?.length) continue
       const control = field.id ? page.locator(cssId(field.id))
-        : page.locator("input, textarea, select").nth(field.index)
+        : page.locator(CONTROL_SELECTOR).nth(field.index)
       await control.scrollIntoViewIfNeeded().catch(() => {})
       await control.click({ timeout: 3_000 }).catch(() => {})
       if ((await control.getAttribute("aria-expanded").catch(() => null)) !== "true")
@@ -594,7 +763,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         uploads.set(fieldIdx, { name: "Cover_Letter.txt", mimeType: "text/plain",
           buffer: Buffer.from(answer) })
         values[fieldIdx] = "Cover_Letter.txt"
-      } else values[fieldIdx] = answer
+      } else values[fieldIdx] = normalizeFieldValue(field.type, answer)
       sources[fieldIdx] = "your answer (same page)"
     }
     deps.onEvent?.("answered", "Answer received — filling only that field",
@@ -629,7 +798,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     const controlId = fresh?.id ?? field.id
     const control = controlId
       ? page.locator(cssId(controlId))
-      : page.locator("input, textarea, select").nth(fresh?.index ?? field.index)
+      : page.locator(CONTROL_SELECTOR).nth(fresh?.index ?? field.index)
     try {
     if (field.type === "file") {
       // Re-upload of the same file fires no change event unless cleared
@@ -672,11 +841,37 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Checkbox groups (skills, consent) can need several boxes; radio
       // exactly one. Custom-styled boards hide the real input, so a failed
       // check() falls back to clicking its label instead of failing.
-      const wanted = field.type === "checkbox"
+      let wanted = field.type === "checkbox"
         ? values[i]!.split(",").map(s => s.trim()).filter(Boolean) : [values[i]!]
+      // Consent/switch answer is Yes/true; the only option is the
+      // statement itself ("I agree to..."). Pick that sole option.
+      if (field.options?.length === 1 && wanted.length === 1 &&
+          /^(?:yes|true|agree|i agree)$/i.test(wanted[0]!) &&
+          !field.options.includes(wanted[0]!)) wanted = [field.options[0]!]
       const group = page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`)
       let checked = 0
       for (const want of wanted) {
+        if (field.custom) {
+          // Div choice cards: click the exact role element with this
+          // option text inside this question's group, verify aria-checked.
+          const ok = await page.evaluate(({ type, want, group }) => {
+            const els = Array.from(document.querySelectorAll(
+              type === "radio" ? "[role=radio]" : "[role=checkbox], [role=switch]"))
+            const el = els.find(e => {
+              if ((e.textContent ?? "").replace(/\s+/g, " ").trim() !== want) return false
+              const container = e.closest('[role="radiogroup"], [role="group"], fieldset')
+              if (!group || !container) return true
+              return container.getAttribute("aria-label") === group ||
+                (container.querySelector("legend")?.textContent ?? "")
+                  .replace(/\s+/g, " ").trim() === group
+            })
+            if (!el) return false
+            if (el.getAttribute("aria-checked") !== "true") (el as HTMLElement).click()
+            return el.getAttribute("aria-checked") === "true"
+          }, { type: field.type, want, group: field.text }).catch(() => false)
+          if (ok) checked++
+          continue
+        }
         const optionIndex = field.options?.indexOf(want) ?? -1
         if (optionIndex < 0) continue
         const box = group.nth(optionIndex)
@@ -927,6 +1122,20 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         throw new Error("combobox option not selected: " + field.text)
       }
     }
+    else if (field.type === "richtext") {
+      // Contenteditable cover-letter/about box: click, clear, insert
+      // text as real input events so the board's state updates.
+      await control.scrollIntoViewIfNeeded().catch(() => {})
+      await control.click({ timeout: 3_000 })
+      await control.press("Control+A").catch(() => {})
+      await page.keyboard.insertText(values[i]!)
+      const shown = await control.evaluate(el => (el.textContent ?? "").trim()).catch(() => "")
+      if (!shown) throw new Error("rich text did not register: " + field.text)
+    }
+    else if (field.type === "select-multiple") {
+      await control.selectOption(values[i]!.split(",").map(v => v.trim())
+        .filter(Boolean).map(label => ({ label })))
+    }
     else if (field.options) await control.selectOption({ label: values[i]! }).catch(async () => {
       const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
       const labels = await control.locator("option").allInnerTexts()
@@ -945,7 +1154,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Comboboxes already tried every search term above; typing the value
       // without selecting an option is not filled, it just looks filled.
       if (field.type !== "file" && field.type !== "radio" && field.type !== "checkbox" &&
-          field.type !== "combobox" && !field.options) {
+          field.type !== "combobox" && field.type !== "richtext" && !field.options) {
         try {
           await control.click({ timeout: 3_000 })
           await control.pressSequentially(values[i]!, { delay: 10 })
@@ -981,19 +1190,20 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Still uploading (progress bar, input replaced): re-uploading is
       // impossible; the pre-submit check waits for the filename.
       if (check.uploading.includes(field.text)) continue
-      const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator("input, textarea, select").nth(fresh.index)
+      const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator(CONTROL_SELECTOR).nth(fresh.index)
       await control.setInputFiles(fileUpload).catch(() => {})
       if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {})
       await page.waitForTimeout(2_000)
       deps.onEvent?.("diagnostic", "Refilled field", field.text + " (file, filename not shown in the board UI)")
       continue
     }
-    if (!["text","email","tel","url","number","textarea","search"].includes(field.type)) continue
+    if (!["text","email","tel","url","number","textarea","search",
+          "date","month","week","time","datetime-local","range"].includes(field.type)) continue
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
     if (check.kind !== "ready") break
     const fresh = check.form.fields.find(f => f.text === field.text && f.type === field.type)
     if (!fresh) continue
-    const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator("input, textarea, select").nth(fresh.index)
+    const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator(CONTROL_SELECTOR).nth(fresh.index)
     const current = await control.inputValue().catch(() => "")
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
     const digits = (v: string) => v.replace(/\D/g, "")
@@ -1029,7 +1239,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     const same = (shown: string, planned: string, type: string) => {
       if (shown === planned || norm(shown) === norm(planned)) return true
       if (digits(shown).length >= 7 && digits(shown) === digits(planned)) return true
-      if ((type === "combobox" || type === "checkbox") && shown) {
+      if ((type === "combobox" || type === "checkbox" || type === "select-multiple") && shown) {
         // Whole-value Yes/No semantic first: the option text itself can
         // contain commas, so the split below would break it apart.
         const whole = norm(planned)
@@ -1157,6 +1367,33 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     }
   }
   break
+  }
+  // Multi-step wizard: this step is filled and verified, no submit
+  // yet, a Next/Continue button is showing. Click it and plan the
+  // next step on the same page (stage cap 6; a step that never
+  // advances pauses exactly instead of looping). Nothing is
+  // submitted by a Next click.
+  if (initial.form.nextStep) {
+    if (stage >= 6) return { state: "paused", pending: { kind: "review",
+      text: "This multi-step form did not reach a final submit step after " +
+        stage + " steps. Nothing was submitted." } } as const
+    const clicked = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll(
+        "button, input[type=button], input[type=submit], [role=button], a"))
+        .filter(el => { const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 })
+      const el = els.find(e => /^(?:next|continue|save and continue|continue application|next step|proceed)$/i
+        .test(((e as HTMLElement).innerText || (e as HTMLInputElement).value ||
+          e.textContent || "").replace(/\s+/g, " ").trim()))
+      if (el) { (el as HTMLElement).click(); return true }
+      return false
+    }).catch(() => false)
+    if (!clicked) return { state: "paused", pending: { kind: "review",
+      text: "Identify the Next button on this multi-step form. Nothing was submitted." } } as const
+    deps.onEvent?.("diagnostic", "Multi-step form — step " + stage + " done",
+      "Clicked Next; planning step " + (stage + 1) + " on the same page. Nothing submitted yet.")
+    await page.waitForTimeout(1_500)
+    return prepare(page, new URL(page.url()), request, deps, stage + 1)
   }
   return { state: "ready", form: initial.form, values, upload, url: new URL(page.url()),
     // Post-submit validation questions also resume on the same page:
@@ -1391,6 +1628,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       fieldErrors = []
       for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
         confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
+        // Confirmation can render inside an embedded board iframe.
+        if (!confirmation) for (const frame of page.frames()) {
+          if (frame === page.mainFrame()) continue
+          confirmation = await frame.evaluate(receipt, prepared.url.origin).catch(() => undefined)
+          if (confirmation) break
+        }
         if (confirmation) break
         codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
         if (!codePrompt) codePrompt = /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i
@@ -1491,7 +1734,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         const controlId = error?.id ?? field.id
         const control = controlId
           ? page.locator(cssId(controlId))
-          : page.locator("input, textarea, select").nth(field.index)
+          : page.locator(CONTROL_SELECTOR).nth(field.index)
         try {
           if (field.type === "file" && prepared.upload) await control.setInputFiles(prepared.upload)
           else if (field.type === "radio" || field.type === "checkbox") {

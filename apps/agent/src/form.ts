@@ -7,6 +7,14 @@ interface Field extends FormQuestion {
   required: boolean
   name?: string
   id?: string
+  // Custom div controls (role=radio/checkbox/switch, contenteditable
+  // rich text) have no native input to check()/fill(); the filler
+  // clicks/types on the element itself.
+  custom?: boolean
+  // File input accept list, so planning can pause exactly when the
+  // provided resume/cover file type is not accepted instead of
+  // uploading and failing registration.
+  accept?: string
 }
 
 export interface Form {
@@ -19,6 +27,10 @@ export interface Form {
   // anything). The final pre-click inspection re-checks; only if it is
   // still missing after filling does the run pause with that reason.
   submitMissing?: boolean
+  // Multi-step wizard: no submit yet, but a visible Next/Continue
+  // button. Prepare fills this step, clicks Next, and plans the next
+  // step on the same page instead of pausing "identify submit".
+  nextStep?: boolean
 }
 
 type Inspection =
@@ -41,9 +53,6 @@ type Inspection =
 export function inspect(expected: { url: string; form?: Form; values?: string[] }): Inspection {
   const pause = (pending: Pending): Inspection => ({ kind: "paused", pending })
   const review = (text: string) => pause({ kind: "review", text })
-  const hints = Array.from(document.querySelectorAll("input, textarea, select")).map(control =>
-    ["aria-label", "placeholder", "autocomplete"].map(name => control.getAttribute(name)).join(" "))
-  const text = [document.body.innerText, ...hints].join("\n")
   // Only pause for a VISIBLE captcha challenge. Boards (Lever Hevo live,
   // 30 Dec 2026: empty form in the screenshot, CAPTCHA pause one second
   // after page check, nothing filled or submitted) embed invisible
@@ -129,14 +138,25 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // Login/OTP pause only on a visible credential control or an explicit
   // prompt. A "Sign in" nav link, footer text or a hidden honeypot field on
   // an otherwise open application form must not pause the run.
+  // shown() also rejects opacity-0 / aria-hidden / off-page controls:
+  // a hidden login modal or honeypot password field in the DOM must
+  // not pause an otherwise open application form (audit, 30 Dec 2026).
   const visibleControl = (selector: string) =>
-    Array.from(document.querySelectorAll(selector)).some(el => {
-      const r = el.getBoundingClientRect(), st = getComputedStyle(el)
-      return r.width > 0 && r.height > 0 && st.display !== "none" &&
-        st.visibility !== "hidden" && !el.closest("[hidden]")
-    })
+    Array.from(document.querySelectorAll(selector)).some(el => shown(el, 20, 10))
+  const visibleOtpText = (() => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement
+      const value = (node.textContent ?? "").trim()
+      if (!parent || !value || parent.closest("script, style, noscript")) continue
+      if (/enter (?:the )?(?:otp|one[- ]time|verification|authentication) code/i.test(value) &&
+          shown(parent)) return true
+    }
+    return false
+  })()
   if (visibleControl('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="verification code" i], input[aria-label*="one-time" i]') ||
-      /enter (?:the )?(?:otp|one[- ]time|verification|authentication) code/i.test(text)) {
+      visibleOtpText) {
     return pause({ kind: "otp", text: "Complete one-time verification directly on the company board." })
   }
   if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
@@ -169,6 +189,13 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       "enter your id/password only on the official form; the agent will never ask for your password." })
   }
 
+  // Closed / already-applied pages have no form; a generic "no form
+  // found" pause invites a retry that can never work or duplicates.
+  const pageText = document.body?.innerText ?? ""
+  if (/position (?:has been |is )?filled|no longer accepting (?:applications|candidates)|applications? (?:are )?closed|this job (?:posting )?(?:has expired|is no longer available)|job (?:has )?expired/i.test(pageText))
+    return review("This job is closed or the position is filled on the company board. Nothing was submitted; do not retry this job.")
+  if (/you (?:have )?already applied|already submitted (?:an|your) application|application already (?:exists|submitted|received)/i.test(pageText))
+    return review("The board says you already applied to this job. Nothing was submitted again; do not reapply.")
   // Boards redirect (trailing slash, Lever posting -> /apply); compare the
   // normalized path, not the exact href.
   const normalize = (href: string) => {
@@ -182,7 +209,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // Pick the application form: the one with an email/resume field and the
   // most controls, instead of requiring exactly one form on the page.
   const score = (candidate: HTMLFormElement) => {
-    const controls = Array.from(candidate.querySelectorAll("input, textarea, select"))
+    const controls = Array.from(candidate.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]"))
     let points = Math.min(controls.length, 8)
     if (candidate.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]')) points += 6
     if (candidate.querySelector('input[type="file"]')) points += 6
@@ -195,7 +222,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // divs with no <form> element at all, so document.forms is empty even
   // though a live form is on screen. Fall back to the page itself when it
   // clearly holds an application (email + resume/name controls).
-  const pageControls = document.querySelectorAll("input, textarea, select")
+  const pageControls = document.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]")
   const ashbyLike = /ashbyhq\.com$/i.test(location.hostname) ||
     !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
   if ((!form || score(form) < 6) && pageControls.length >= 3 &&
@@ -208,9 +235,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return review("Review the application page. No application form was found.")
   }
   const synthetic = form === (document.body as unknown)
-  if ((!synthetic && Array.from(form.querySelectorAll("*")).some(element =>
-        element.shadowRoot?.querySelector("input, textarea, select"))) ||
-      form.querySelector('[contenteditable]:not([contenteditable=false]), [role="textbox"]:not(input, textarea)')) {
+  // Shadow-DOM controls stay a review pause (Playwright locators here
+  // cannot address them by the field index); contenteditable rich
+  // text and role=radio/checkbox/switch are handled as fields below.
+  if (!synthetic && Array.from(form.querySelectorAll("*")).some(element =>
+        element.shadowRoot?.querySelector("input, textarea, select"))) {
     return review("Review embedded or custom application controls on the company board.")
   }
   // Submit control detection. Lever's real button is not reliably a
@@ -269,8 +298,19 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // Highest score wins; ties go to the later element (form footer).
   scored.sort((a, b) => b.points - a.points || b.order - a.order)
   const submit = scored[0]?.el
+  // Multi-step wizard (audit, 30 Dec 2026): step 1 has Next/Continue,
+  // no submit. That is not a missing submit button - prepare fills
+  // this step, clicks Next, and plans the following step. Only the
+  // final step's submit click can submit anything.
+  const nextStep = !submit && pool.some(el => visibleEl(el) &&
+    !((el as HTMLButtonElement).form && !synthetic &&
+      (el as HTMLButtonElement).form !== form) &&
+    /^(?:next|continue|save and continue|continue application|next step|proceed)$/i
+      .test(submitText(el)))
   if (!submit && expected.values)
-    return review("Identify the application submit button on the company board.")
+    return review(nextStep
+      ? "This is a multi-step form and the final submit step was not reached."
+      : "Identify the application submit button on the company board.")
   const submitMissing = !submit
   const action = synthetic || !submit ? (synthetic ? location.href : form.action) :
     submit.hasAttribute("formaction") ? (submit as HTMLButtonElement).formAction : form.action
@@ -282,8 +322,13 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const fields: Field[] = []
   const values: string[] = []
   const groups = new Map<string, Field>()
+  // Native controls plus custom div controls boards actually use:
+  // contenteditable rich text (cover letter) and role=radio/checkbox/
+  // switch choice cards. Field.index counts this exact selector, and
+  // the filler locates by the same selector, so indexes stay aligned.
   const controls = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-    "input, textarea, select",
+    "input, textarea, select, [contenteditable]:not([contenteditable=false]), " +
+    "[role=radio], [role=checkbox], [role=switch]",
   )
   const clean = (value: string | null | undefined) =>
     value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
@@ -302,7 +347,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return copy.textContent ?? undefined
   }
   for (const [index, control] of controls.entries()) {
-    let type = control.type
+    const role = control.getAttribute("role")
+    const custom = !(control instanceof HTMLInputElement ||
+      control instanceof HTMLTextAreaElement || control instanceof HTMLSelectElement)
+    let type = custom
+      ? role === "radio" ? "radio"
+      : role === "checkbox" || role === "switch" ? "checkbox"
+      : "richtext"
+      : control.type
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
     if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response|captcha/i.test((control.name||"")+" "+control.id)) continue
     // React-select renders an aria-hidden dummy "requiredInput" beside
@@ -317,9 +369,18 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     // and submit silently blocked. Their label still names the field.
     if ((rect0.width===0||rect0.height===0||style0.display==="none"||style0.visibility==="hidden") &&
         type!=="file" && type!=="radio" && type!=="checkbox") continue
+    // Honeypot / off-page trap fields: sized but parked at -9999px, or
+    // named as a bot trap. Filling one marks the application as spam;
+    // pausing to identify it blocks a real form (audit, 30 Dec 2026).
+    if (type!=="file" && type!=="radio" && type!=="checkbox" &&
+        (rect0.right <= 0 || rect0.left >= document.documentElement.clientWidth ||
+         /honeypot|bot[-_ ]?trap|spam[-_ ]?trap|leave (?:this|it) (?:field )?blank|do not fill/i
+           .test((control.name||"")+" "+control.id+" "+
+             (control.getAttribute("aria-label")??"")))) continue
     if (control.getAttribute("role")==="combobox" || control.getAttribute("aria-haspopup")==="listbox") type="combobox"
     // Controls in other forms (search, LinkedIn apply) are not ours.
-    if (!synthetic && control.form !== form) continue
+    if (!synthetic && !custom && control.form !== form) continue
+    if (!synthetic && custom && !form.contains(control)) continue
     const labels = Array.from(control.labels ?? []).map(label => textOf(label)?.trim())
     const labelledBy = control.getAttribute("aria-labelledby")?.split(/\s+/)
       .map(id => textOf(document.getElementById(id))).join(" ")
@@ -327,6 +388,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     const block = control.closest("li, .application-question, .field") ?? control.closest("div")
     const blockLabel = textOf(block?.querySelector(".application-label, [class*='label' i]"))
     const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label"),
+      custom && (type === "radio" || type === "checkbox") ? clean(textOf(control)) : undefined,
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
       .map(clean).filter(Boolean) as string[]
@@ -362,7 +424,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       let node: Element | null = control
       for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
         node = node.parentElement
-        if (node.querySelectorAll("input, textarea, select").length > 1) break
+        if (node.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]").length > 1) break
         const value = clean(textOf(node))
         if (value && value.length >= 3 && value.length <= 160) return value
       }
@@ -431,13 +493,20 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
     const legend = clean(textOf(control.closest("fieldset")?.querySelector("legend"))) ??
+      clean(control.closest('[role="radiogroup"], [role="group"]')?.getAttribute("aria-label")) ??
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
     const required = control.required || control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
       /[✱*]/.test(ancestorLabel ?? "") ||
       !!block?.querySelector(".required, [class*='required' i]")
-    if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox", "combobox", "search"].includes(type) ||
-        control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
+    // Date/month/week/time/datetime/range, native datalist text and
+    // select-multiple are fillable designs, not review pauses: the
+    // filler normalizes the provided answer to the control's format.
+    if (!["text", "email", "tel", "url", "number", "textarea", "select-one",
+          "select-multiple", "file", "radio", "checkbox", "combobox", "search",
+          "date", "month", "week", "time", "datetime-local", "range", "richtext"].includes(type) ||
+        control.matches(":disabled, [readonly]") ||
+        control.getAttribute("aria-disabled") === "true") {
       // An unsupported OPTIONAL control (date picker, readonly prefill) must
       // not block the whole application; a required one pauses for the user.
       if (!required) continue
@@ -445,13 +514,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     }
     if (type === "radio" || type === "checkbox") {
       // One question per group, options are the choice labels (Lever cards/EEO).
-      const key = type + ":" + (control.name || label)
+      const key = type + ":" + (control.name || legend || label)
       const existing = groups.get(key)
       const option = label
       if (existing) {
         existing.options = [...(existing.options ?? []), option]
         existing.required = existing.required || required
-        if ((control as HTMLInputElement).checked) {
+        if ((control as HTMLInputElement).checked ||
+            control.getAttribute("aria-checked") === "true") {
           const at = fields.indexOf(existing)
           // Checkbox groups can hold several checked options (skills);
           // read back all of them or the mismatch check false-pauses.
@@ -460,13 +530,18 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
         continue
       }
       const field: Field = { index, type, required, name: control.name, id: control.id || undefined,
+        ...(custom && { custom: true }),
         text: legend && legend !== option ? legend : label, options: [option] }
       groups.set(key, field)
       fields.push(field)
-      values.push((control as HTMLInputElement).checked ? option : "")
+      values.push((control as HTMLInputElement).checked ||
+        control.getAttribute("aria-checked") === "true" ? option : "")
       continue
     }
     const field: Field = { index, type, required, id: control.id || undefined,
+      ...(custom && { custom: true }),
+      ...(type === "file" && control.getAttribute("accept") &&
+        { accept: control.getAttribute("accept")! }),
       text: type !== "file" && legend && legend !== label ? legend + " — " + label : label }
     if (type==="combobox") {
       // Options ONLY from this control's own listbox. Falling back to every
@@ -531,7 +606,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       }
     }
     values.push(type === "file" ? fileValue :
-      control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
+      type === "richtext" ? (control.textContent ?? "").trim() :
+      control instanceof HTMLSelectElement
+        ? Array.from(control.selectedOptions).map(o => o.label).join(", ") :
       type === "combobox" ? comboValue : control.value)
   }
   const uploads: Record<string, string> = {}
@@ -551,7 +628,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   }
   if (!fields.length && !Object.keys(uploads).length)
     return review("Check the empty application form.")
-  const current = { action, fields, ...(submitMissing && { submitMissing: true }) }
+  const current = { action, fields, ...(submitMissing && { submitMissing: true }), ...(nextStep && { nextStep: true }) }
   if (!expected.form) return { kind: "ready", form: current, values, uploads, uploading }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
     // A file field is never a text question: once a filename is shown
@@ -584,14 +661,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // field's expected answer and paused a correctly filled form.
   const mismatched = expected.form.fields.flatMap((oldField,i)=>{
     const exp=expected.values![i]!; if(!exp||oldField.type==="file") return []
-    const at=fields.findIndex(f=>f.text===oldField.text&&f.type===oldField.type)
+    const at=oldField.id ? fields.findIndex(f=>f.id===oldField.id) : fields.findIndex(f=>f.text===oldField.text&&f.type===oldField.type)
     if(at<0) return [oldField.text+" (missing)"]
     const value=values[at]!
     if(value===exp||normV(value)===normV(exp)) return []
     // Phone boards reformat "+918875705668" as "+91 88757 05668".
     const digits=(v:string)=>v.replace(/\D/g,"")
     if(digits(value).length>=7&&digits(value)===digits(exp)) return []
-    if((oldField.type==="combobox"||oldField.type==="checkbox")&&value){
+    if((oldField.type==="combobox"||oldField.type==="checkbox"||oldField.type==="select-multiple")&&value){
       const chosen=value.split(",").map(normV).filter(Boolean)
       const wanted=exp.split(",").map(normV).filter(Boolean)
       const subset=(a:string,b:string)=>{const at2=a.split(" ").filter(Boolean),bt=b.split(" ").filter(Boolean);return at2.length>0&&at2.every(t=>bt.includes(t))}
@@ -716,6 +793,10 @@ export function validationErrors(): FieldError[] {
     if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue
     if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(el.name ?? "")) continue
     if (el.getAttribute("aria-hidden") === "true") continue
+    // Honeypot/off-page traps are not board field errors to fix.
+    const rect = el.getBoundingClientRect()
+    if (rect.right <= 0 || rect.left >= document.documentElement.clientWidth ||
+        /honeypot|bot[-_ ]?trap|spam[-_ ]?trap/i.test((el.name ?? "") + " " + el.id)) continue
     // Error text tied to this control: aria-describedby target, or a
     // visible error element in the field's own container (never past an
     // ancestor holding a second control - that message is not ours).
