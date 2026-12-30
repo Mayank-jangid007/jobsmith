@@ -31,6 +31,42 @@ export function officialFormUrl(applyUrl: string): URL | null {
   return boardForUrl(url) ? url : null
 }
 
+// Direct official embed (Task 91): the ONLY way the board CAPTCHA
+// can run "inside Jobsmith" without bypassing it is an iframe whose
+// src is the official board URL itself - the frame origin stays the
+// board's (jobs.lever.co), so hCaptcha's hostname check passes and
+// the challenge opens in the user's real browser. The proxied
+// filled form above cannot do that: its origin is Jobsmith, so the
+// board domain check kills execute() silently (Task 90). Trade-off,
+// stated in the UI: a cross-origin official frame cannot be
+// autofilled by Jobsmith, so fields open empty there.
+// Framing is the board's choice: X-Frame-Options / CSP
+// frame-ancestors decide. We read those headers server-side and
+// only offer the embed when the board allows our origin; stripping
+// them through the proxy to force framing would defeat the board's
+// clickjacking protection, so we never do that.
+export function framingAllowed(
+  headers: { get(name: string): string | null },
+  parentOrigin: string, boardOrigin: string): boolean {
+  const csp = headers.get("content-security-policy") ?? ""
+  const ancestors = /(?:^|;)\s*frame-ancestors\s+([^;]+)/i.exec(csp)?.[1]
+  if (ancestors) {
+    const sources = ancestors.trim().split(/\s+/)
+    return sources.some(source =>
+      source === "*" || source === "https:" ||
+      (source === "'self'" && parentOrigin === boardOrigin) ||
+      source === parentOrigin ||
+      // Wildcard host source, e.g. https://*.vercel.app
+      (source.startsWith("https://*.") &&
+        parentOrigin.endsWith(source.slice("https://*".length))))
+  }
+  const xfo = (headers.get("x-frame-options") ?? "").trim().toUpperCase()
+  if (!xfo) return true
+  if (xfo === "DENY") return false
+  if (xfo === "SAMEORIGIN") return parentOrigin === boardOrigin
+  return false
+}
+
 // Injected FIRST in <head>, before board scripts: the sandboxed
 // iframe has an opaque origin, where localStorage/sessionStorage
 // access throws. Board JS that touches storage unguarded dies before

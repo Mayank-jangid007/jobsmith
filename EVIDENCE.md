@@ -1885,3 +1885,23 @@ production build pass. Live refresh count recorded after deploy.
   + Open official form link; sandbox allow-popups-to-escape-sandbox
   taaki official tab unsandboxed khule aur waha CAPTCHA chale.
   Waha Jobsmith autofill bookmark fields bharta hai (Task 77).
+
+## Task 91 - CAPTCHA inside Jobsmith: direct official embed (30 Dec 2026)
+- Prompt: Mayank - kuch dekho jo CAPTCHA iske andar khule.
+- Options checked: (1) proxied filled form - origin Jobsmith, board
+  CAPTCHA hostname check kills it (Task 90), cannot fix without
+  bypass. (2) Direct official iframe - src is board URL, frame
+  origin stays board's, CAPTCHA check passes in user's real
+  browser; fields empty (cross-origin, no autofill). (3) Official
+  embeds (Ashby/Greenhouse) need employer admin enable - not ours
+  to switch on. (4) Session transfer / live browser - removed by
+  Mayank (Task 78). Best legal: (2) where board framing allows.
+- Changed: framingAllowed() reads board X-Frame-Options / CSP
+  frame-ancestors (never stripped); filled-form ?mode=check
+  owner-only; tracker "Open official form here (CAPTCHA works)"
+  button - allowed ho to official form Jobsmith andar iframe me,
+  blocked ho to exact wajah + bookmarklet fallback. Copy saaf:
+  official frame me fields khali, resume upload khud.
+- Verification: typecheck pass; full suite 222 tests 159 pass
+  0 fail 63 skip; production build pass. Live Lever framing
+  Mayank ke click par confirm hoga - claim nahi kiya.

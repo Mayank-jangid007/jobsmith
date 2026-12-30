@@ -553,8 +553,38 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
 })
 
 test("filled form inside Jobsmith: official host only, form posts to board, resume injected (Task 80)", async () => {
-  const { officialFormUrl, rewriteOfficialHtml, filledFormCsp } =
-    await import("../lib/paid/filled-form.ts")
+  const { officialFormUrl, rewriteOfficialHtml, filledFormCsp,
+    framingAllowed } = await import("../lib/paid/filled-form.ts")
+  // Task 91: direct official embed keeps board origin so CAPTCHA
+  // hostname check passes; board framing headers decide, never
+  // stripped. No headers = allowed; DENY/SAMEORIGIN/frame-ancestors
+  // 'none'/'self' = blocked for Jobsmith; explicit origin or
+  // wildcard host = allowed.
+  const headers = (map: Record<string, string>) =>
+    ({ get: (name: string) => map[name.toLowerCase()] ?? null })
+  const parent = "https://jobsmith-roan.vercel.app"
+  const board = "https://jobs.lever.co"
+  assert.equal(framingAllowed(headers({}), parent, board), true)
+  assert.equal(framingAllowed(
+    headers({ "x-frame-options": "DENY" }), parent, board), false)
+  assert.equal(framingAllowed(
+    headers({ "x-frame-options": "SAMEORIGIN" }), parent, board), false)
+  assert.equal(framingAllowed(headers(
+    { "content-security-policy": "frame-ancestors 'none'" }),
+    parent, board), false)
+  assert.equal(framingAllowed(headers(
+    { "content-security-policy": "frame-ancestors 'self'" }),
+    parent, board), false)
+  assert.equal(framingAllowed(headers(
+    { "content-security-policy":
+      "default-src 'self'; frame-ancestors https://jobsmith-roan.vercel.app" }),
+    parent, board), true)
+  assert.equal(framingAllowed(headers(
+    { "content-security-policy": "frame-ancestors https://*.vercel.app" }),
+    parent, board), true)
+  assert.equal(framingAllowed(headers(
+    { "content-security-policy": "frame-ancestors https://evil.example" }),
+    parent, board), false)
   const official = officialFormUrl("https://jobs.lever.co/hevodata/abc/apply")!
   assert.equal(official.hostname, "jobs.lever.co")
   assert.equal(officialFormUrl("https://evil.example/apply"), null)

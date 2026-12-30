@@ -4,8 +4,8 @@ import { applicationRuns, currentUser, profiles, savedAnswers }
   from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { autofillScript, resumeDownload } from "../../../../lib/paid/prefill"
-import { filledFormCsp, officialFormUrl, rewriteOfficialHtml }
-  from "../../../../lib/paid/filled-form"
+import { filledFormCsp, framingAllowed, officialFormUrl,
+  rewriteOfficialHtml } from "../../../../lib/paid/filled-form"
 export const runtime = "nodejs"
 
 // Filled official form inside Jobsmith (Task 80): owner-only. The
@@ -29,6 +29,28 @@ export async function GET(request: Request) {
   if (!official) return NextResponse.json(
     { error: "This form is not on an official board Jobsmith can open here. Use the official link." },
     { status: 400 })
+  // Task 91: ?mode=check - can the OFFICIAL page itself be framed
+  // here? Direct official iframe keeps the board origin, so its
+  // CAPTCHA hostname check passes and the challenge opens inside
+  // Jobsmith. Board framing headers decide; never stripped.
+  if (new URL(request.url).searchParams.get("mode") === "check") {
+    try {
+      const response = await fetch(official.href, {
+        headers: { "user-agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+          "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+          accept: "text/html" },
+        redirect: "follow", signal: AbortSignal.timeout(20000),
+      })
+      const finalUrl = officialFormUrl(response.url)
+      const embeddable = response.ok && !!finalUrl && framingAllowed(
+        response.headers, new URL(request.url).origin, official.origin)
+      return NextResponse.json({ embeddable,
+        url: embeddable ? official.href : null })
+    } catch {
+      return NextResponse.json({ embeddable: false, url: null })
+    }
+  }
   const [profile] = await db.select().from(profiles)
     .where(eq(profiles.userId, user.id)).limit(1)
   if (!profile) return NextResponse.json(
