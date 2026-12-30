@@ -17,7 +17,7 @@ export function config(env: NodeJS.ProcessEnv) {
 // Runtime cap covers the 10-minute same-page question wait plus filling
 // and the 30s receipt wait; the old 300s cap would kill a waiting run.
 export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=900", "TimeoutStopSec=5", "OOMPolicy=kill"]
-export type AskHandler = (questions: { text: string; options?: string[] }[]) =>
+export type AskHandler = (questions: { text: string; options?: string[]; type?: string }[]) =>
   Promise<{ question: string; answer: string }[] | null>
 let systemdAvailable: boolean | null = null
 function hasSystemdRun() {
@@ -123,7 +123,7 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
         void (async () => {
           let id = ""
           try {
-            const ask = JSON.parse(line.slice(4)) as { id: string; questions: { text: string; options?: string[] }[] }
+            const ask = JSON.parse(line.slice(4)) as { id: string; questions: { text: string; options?: string[]; type?: string }[] }
             id = ask.id
             const answers = onAsk ? await onAsk(ask.questions) : null
             child.stdin.write(JSON.stringify({ askId: id, answers }) + "\n")

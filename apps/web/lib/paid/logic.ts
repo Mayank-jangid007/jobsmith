@@ -151,7 +151,7 @@ export function queueDecision(input: {
 
 export type WorkerOutcome =
   | { state: "submitted"; confirmation: string }
-  | { state: "paused"; pending: { kind: string; text: string; options?: string[]; questions?: { text: string; options?: string[] }[] } }
+  | { state: "paused"; pending: { kind: string; text: string; options?: string[]; type?: string; questions?: { text: string; options?: string[]; type?: string }[] } }
   | { state: "failed" | "unconfirmed"; reason: string }
 
 export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
@@ -168,12 +168,14 @@ export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
         ...(Array.isArray(pending.options)
           ? { options: pending.options.filter((item): item is string => typeof item === "string") }
           : {}),
+        ...(typeof pending.type === "string" ? { type: pending.type.slice(0, 40) } : {}),
         ...(Array.isArray(pending.questions)
-          ? { questions: pending.questions.flatMap((item): { text: string; options?: string[] }[] => {
+          ? { questions: pending.questions.flatMap((item): { text: string; options?: string[]; type?: string }[] => {
               if (!item || typeof item !== "object") return []
               const q = item as Record<string, unknown>
               if (typeof q.text !== "string" || !q.text.trim()) return []
               return [{ text: q.text.trim().slice(0, 2000),
+                ...(typeof q.type === "string" ? { type: q.type.slice(0, 40) } : {}),
                 ...(Array.isArray(q.options)
                   ? { options: q.options.filter((o): o is string => typeof o === "string") } : {}) }]
             }).slice(0, 20) }
@@ -250,7 +252,15 @@ export function screeningAnswers(run: {
     const bogusDialCodes = !!options && options.length >= 5 &&
       options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(options.length * 0.8) &&
       !/phone|country|dial|calling code/i.test(q.text)
-    if (options && !bogusDialCodes && options.filter(option => option === answer).length !== 1) return null
+    if (options && !bogusDialCodes) {
+      // Checkbox / multi-select answers arrive comma-joined; every
+      // part must be one exact board option. Single-choice must be
+      // exactly one option.
+      const parts = (q.type === "checkbox" || q.type === "select-multiple")
+        ? answer.split(",").map(v => v.trim()).filter(Boolean) : [answer]
+      if (!parts.length || parts.some(part =>
+        options.filter(option => option === part).length !== 1)) return null
+    }
     out.push({ question: q.text, answer })
   }
   return out

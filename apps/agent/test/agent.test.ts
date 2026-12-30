@@ -1122,12 +1122,54 @@ test("all unknown questions pause together, one restart not one per question (Ta
   const proof = await apply(request, deps)
   assert.equal(proof.state, "paused")
   assert.deepEqual(proof.pending, { kind: "question", text: "Relatives here?", options: ["Yes", "No"],
+    type: "select-one",
     questions: [
-      { text: "Relatives here?", options: ["Yes", "No"] },
-      { text: "Other offers?", options: ["Yes", "No"] },
-      { text: "Favourite colour?" },
+      { text: "Relatives here?", options: ["Yes", "No"], type: "select-one" },
+      { text: "Other offers?", options: ["Yes", "No"], type: "select-one" },
+      { text: "Favourite colour?", type: "text" },
     ] })
   assert.deepEqual(submissions, [])
+})
+
+test("whole form analysed first: dropdown, radio, text and conditional questions asked together once (Task 87)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions, visits } = fixture(t, `
+    <fieldset><legend>Preferred shift?</legend>
+      <label><input type="radio" name="shift" value="Day" required>Day</label>
+      <label><input type="radio" name="shift" value="Night">Night</label></fieldset>
+    <label>Start month?<select required><option value="">Choose</option>
+      <option>January</option><option>February</option></select></label>
+    <label>Favourite colour?<input required></label>
+    <div id="visa" style="display:none"><label>Visa type?
+      <select id="visaType"><option value="">Choose</option>
+      <option>Work visa</option><option>Student visa</option></select></label></div>
+    <script>document.querySelector("#move").addEventListener("change", e => {
+      const show = e.target.value === "y"
+      document.querySelector("#visa").style.display = show ? "" : "none"
+      document.querySelector("#visaType").required = show })</script>`)
+  const asks: { text: string; options?: readonly string[]; type?: string }[][] = []
+  deps.askUser = async questions => {
+    asks.push([...questions])
+    const answers: Record<string, string> = {
+      "Preferred shift?": "Night", "Start month?": "January",
+      "Favourite colour?": "Blue", "Visa type?": "Work visa",
+    }
+    return questions.map(q => ({ question: q.text, answer: answers[q.text] ?? "Yes" }))
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  // Exactly ONE ask, carrying every guess-required question with its
+  // exact control type - conditional visa question included.
+  assert.equal(asks.length, 1, JSON.stringify(asks))
+  assert.deepEqual(asks[0]!.map(q => [q.text, q.type]), [
+    ["Preferred shift?", "radio"],
+    ["Start month?", "select-one"],
+    ["Favourite colour?", "text"],
+    ["Visa type?", "select-one"],
+  ])
+  assert.deepEqual(asks[0]![0]!.options, ["Day", "Night"])
+  assert.equal(visits(), 1)
+  assert.equal(submissions.length, 1)
 })
 
 test("true resume-from-question: same page waits, only answered field fills, no restart or resume re-upload (Task 61)", async t => {
@@ -1143,7 +1185,7 @@ test("true resume-from-question: same page waits, only answered field fills, no 
   }
   const proof = await apply(request, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
-  assert.deepEqual(asked, [{ text: "Preferred shift?", options: ["Day", "Night"] }])
+  assert.deepEqual(asked, [{ text: "Preferred shift?", options: ["Day", "Night"], type: "select-one" }])
   // One page visit, one resume upload: the form never restarted.
   assert.equal(visits(), 1)
   assert.equal(events.filter(e => e.step === "resume-uploaded").length, 1)

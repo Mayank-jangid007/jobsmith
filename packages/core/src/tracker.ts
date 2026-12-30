@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 
 export type Pending =
-  | { kind: "question"; text: string; options?: readonly string[]; questions?: readonly { text: string; options?: readonly string[] }[] }
+  | { kind: "question"; text: string; options?: readonly string[]; type?: string; questions?: readonly { text: string; options?: readonly string[]; type?: string }[] }
   | { kind: "captcha" | "login" | "otp" | "resume" | "review"; text: string }
 
 export type Outcome =

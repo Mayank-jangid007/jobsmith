@@ -8,13 +8,13 @@ import { ApprovalNotice } from "../approval-notice"
 interface Run {
   id: string; company: string; title: string; location: string; status: string
   stopReason?: string | null; pendingQuestion?: string | null
-  waitingQuestion?: { text: string; options?: string[] }[] | null
+  waitingQuestion?: { text: string; options?: string[]; type?: string }[] | null
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
   prefilled?: { url: string; board: string; fields: string[];
     resumeFileName: string | null; bookmarklet: string } | null
   applyUrl: string
-  proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
+  proof?: { pending?: { options?: string[]; type?: string; questions?: { text: string; options?: string[]; type?: string }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
 }
 interface State {
@@ -432,30 +432,62 @@ export function PaidPanel() {
                 const live = ["claimed","submitting"].includes(run.status)
                 const questions = run.proof?.pending?.questions?.length
                   ? run.proof.pending.questions
-                  : [{ text: run.pendingQuestion, options: run.proof?.pending?.options }]
+                  : run.waitingQuestion?.length ? run.waitingQuestion
+                  : [{ text: run.pendingQuestion, options: run.proof?.pending?.options,
+                      type: run.proof?.pending?.type }]
                 const allAnswered = questions.every(q => answers[run.id + "|" + q.text]?.trim())
                 return (
                 <div className="mt-3 flex flex-col gap-3">
                   {live
-                    ? <p className="text-sm text-amber-200">The agent has filled the form and is waiting on this page — answer, and it will fill only this field and submit from here. The form will not restart and the resume will not be uploaded again.</p>
+                    ? <p className="text-sm text-amber-200">The agent has filled the form and is waiting on this page — answer them all together, and it will fill only these fields and submit from here. The form will not restart and the resume will not be uploaded again.</p>
                     : questions.length > 1 && <p className="text-sm text-amber-200">The agent found {questions.length} questions — answer them all together.</p>}
-                  {questions.map(q => (
-                    <label key={q.text} className="flex flex-col gap-1 text-sm">
+                  {/* Every question together, each with the board's own
+                      control: dropdown stays dropdown, radio stays
+                      radio, checkbox stays checkbox, text stays text. */}
+                  {questions.map(q => {
+                    const set = (value: string) => setAnswers(current =>
+                      ({ ...current, [run.id + "|" + q.text]: value }))
+                    const bogusDialCodes = !!q.options && q.options.length >= 5 &&
+                      q.options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(q.options.length * 0.8) &&
+                      !/phone|country|dial|calling code/i.test(q.text)
+                    const options = bogusDialCodes ? undefined : q.options
+                    const chosen = (answers[run.id + "|" + q.text] ?? "")
+                      .split(",").map(v => v.trim()).filter(Boolean)
+                    return (
+                    <div key={q.text} className="flex flex-col gap-1 text-sm">
                       <span>{q.text}</span>
-                      {q.options && !(q.options.length >= 5 &&
-                        q.options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(q.options.length * 0.8) &&
-                        !/phone|country|dial|calling code/i.test(q.text)) ? (
+                      {options && (q.type === "radio" || q.type === "checkbox") ? (
+                        <div className="flex flex-col gap-1" role={q.type === "radio" ? "radiogroup" : "group"} aria-label={q.text}>
+                          {options.map(option => (
+                            <label key={option} className="flex items-center gap-2">
+                              <input type={q.type} name={run.id + "|" + q.text} value={option}
+                                checked={q.type === "radio"
+                                  ? answers[run.id + "|" + q.text] === option
+                                  : chosen.includes(option)}
+                                onChange={event => q.type === "radio" ? set(option)
+                                  : set((event.target.checked
+                                      ? [...chosen, option]
+                                      : chosen.filter(v => v !== option)).join(", "))} />
+                              <span>{option}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : options ? (
                         <select className="field mt-0" aria-label={q.text} value={answers[run.id + "|" + q.text] ?? ""}
-                          onChange={event => setAnswers(current => ({ ...current, [run.id + "|" + q.text]: event.target.value }))}>
+                          onChange={event => set(event.target.value)}>
                           <option value="">Choose your answer</option>
-                          {q.options.map(option => <option key={option}>{option}</option>)}
+                          {options.map(option => <option key={option}>{option}</option>)}
                         </select>
+                      ) : q.type === "textarea" || q.type === "richtext" ? (
+                        <textarea className="field mt-0" aria-label={q.text} rows={4} placeholder="Your answer" value={answers[run.id + "|" + q.text] ?? ""}
+                          onChange={event => set(event.target.value)} />
                       ) : (
                         <input className="field mt-0" aria-label={q.text} placeholder="Your answer" autoComplete="off" value={answers[run.id + "|" + q.text] ?? ""}
-                          onChange={event => setAnswers(current => ({ ...current, [run.id + "|" + q.text]: event.target.value }))} />
+                          onChange={event => set(event.target.value)} />
                       )}
-                    </label>
-                  ))}
+                    </div>
+                    )
+                  })}
                   <button className="secondary self-start" disabled={busy || !allAnswered} onClick={() => submit(run)}>{live ? "Save answers" : "Save all & re-queue"}</button>
                 </div>
                 )

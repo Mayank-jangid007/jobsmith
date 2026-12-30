@@ -1828,3 +1828,24 @@ production build pass. Live refresh count recorded after deploy.
 - Verification: typecheck pass; full suite 220 tests, 158 pass,
   0 fail, 62 skip (no Chromium here, naya Task 86 fixture skip set
   me); production build pass.
+
+## Task 87 - whole form analysed, all guess questions asked together once (30 Dec 2026)
+- Prompt: Mayank - poora form analyse karke sare guess wale sawal ek
+  saath ek baar puche, ek-ek nahi; dropdown/radio/text exact jaisa
+  board par hai.
+- Root cause: planning unknowns ek saath the, lekin choice/text fill
+  failure turant ek sawal puch deta tha (baaki form analyse hue bina),
+  aur conditional fields (answer ke baad dikhne wale) planning me the
+  hi nahi - wo submit ke baad surprise bante the. Question type
+  tracker tak jata hi nahi tha, radio bhi dropdown dikhta tha.
+- Changed: fill failures collect hote hain, form bharna/analyse
+  jaari rehta hai; fill ke baad conditional fields ke liye re-scan
+  (known answer auto-fill, unknown batch me); phir ONE pause me sare
+  sawal - unknown + conditional + fill-failed - exact type
+  (dropdown/radio/checkbox/text/textarea) aur board options ke saath.
+  Type agent -> wait API -> tracker UI tak preserve; checkbox multi
+  answer server par validate. Paused outcome hamesha full questions
+  list carry karta hai.
+- Verification: typecheck pass; full suite 221 tests, 158 pass,
+  0 fail, 63 skip (no Chromium here, naya Task 87 fixture skip set
+  me); production build pass.

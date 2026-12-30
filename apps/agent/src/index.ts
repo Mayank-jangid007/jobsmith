@@ -143,7 +143,7 @@ export interface Dependencies {
   // refilling already-filled fields. Null = no live channel / wait
   // timed out / session died: only then fall back to the old paused
   // outcome (answer saves, re-queue restarts the form).
-  askUser?: (questions: { text: string; options?: readonly string[] }[]) =>
+  askUser?: (questions: { text: string; options?: readonly string[]; type?: string }[]) =>
     Promise<{ question: string; answer: string }[] | null>
 }
 
@@ -481,7 +481,7 @@ type Prepared =
       values: string[];
       upload: { name: string; mimeType: string; buffer: Buffer } | undefined;
       url: URL;
-      fillAnswered: (qs: { text: string; options?: readonly string[] }[]) =>
+      fillAnswered: (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
         Promise<number[] | null> }
 
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies,
@@ -614,7 +614,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // first one made the user answer, re-queue, restart the whole form
   // (resume re-upload included), then pause on the next question - 4-5
   // restarts for 4-5 questions. One pause asks them all at once.
-  const unknowns: { text: string; options?: readonly string[] }[] = []
+  const unknowns: { text: string; options?: readonly string[]; type?: string }[] = []
   const unknownIdx: number[] = []
   let upload: { name: string; mimeType: string; buffer: Buffer } | undefined
   // Per-field uploads: resume and cover letter are different files.
@@ -653,7 +653,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
               `${job.title}${(job as {company?:string}).company ? " at " + (job as {company?:string}).company : ""} - from your profile and resume, uploaded as Cover_Letter.txt`)
             continue
           }
-          unknowns.push({ text: field.text + " — write your cover letter text, or write skip" })
+          unknowns.push({ text: field.text + " — write your cover letter text, or write skip", type: field.type })
           unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
         }
         if (!field.required) { values.push(""); sources.push("left blank (optional)"); continue }
@@ -710,7 +710,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // the run to ask the user (tracker question + email notification).
         if (!field.required && !/cover letter/i.test(field.text)) { values.push(""); sources.push("left blank (optional)"); continue }
         unknowns.push(/cover letter/i.test(field.text)
-          ? { text: field.text + " — write your cover letter text, or write skip" } : question)
+          ? { text: field.text + " — write your cover letter text, or write skip", type: field.type }
+          : { ...question, type: field.type })
         unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
       }
       values.push(normalizeFieldValue(field.type, answer.value))
@@ -721,11 +722,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Unknowns do NOT pause yet: known fields (resume included) fill
   // first on this page, then the agent waits on the same page for the
   // tracker answers and fills only the answered fields.
-  const pausedQuestions = (qs: { text: string; options?: readonly string[] }[]) =>
+  const pausedQuestions = (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
     ({ state: "paused", pending: {
       kind: "question", text: qs[0]!.text,
       ...(qs[0]!.options && { options: qs[0]!.options }),
-      ...(qs.length > 1 && { questions: qs }),
+      ...(qs[0]!.type && { type: qs[0]!.type }),
+      // Always carry the full list (even one question) so the tracker
+      // renders every question with its exact control type.
+      questions: qs,
     } } as const)
   // A closed react-select combobox carries no options in inspect()
   // (reading the whole document once gave Yes/No questions the Phone
@@ -751,14 +755,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     return [...new Set(options)].slice(0, 30)
   }
   type FillResult = { state: "paused"; pending: Pending } | { state: "failed"; reason: string }
-  const askAndFill = async (qsIn: { text: string; options?: readonly string[] }[],
+  const askAndFill = async (qsIn: { text: string; options?: readonly string[]; type?: string }[],
       indices: number[]): Promise<FillResult | "answered" | null> => {
     if (!deps.askUser) return null
     const qs = [...qsIn]
     for (const [k, fieldIdx] of indices.entries()) {
       if (qs[k]!.options?.length) continue
       const unique = await readComboboxOptions(initial.form.fields[fieldIdx]!)
-      if (unique.length) qs[k] = { text: qs[k]!.text, options: unique }
+      if (unique.length) qs[k] = { ...qs[k]!, options: unique }
     }
     await proofShot(page, deps, "Page while waiting for your answer",
       qs.map(q => q.text).join(" · "))
@@ -802,8 +806,23 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // failure (with the question + options named), never a loop.
   const askedExact = new Set<number>()
   const autoRetried = new Set<number>()
+  // Whole-form analysis first (Mayank, 30 Dec 2026): a field that
+  // cannot be filled from profile/saved answers does NOT pause the run
+  // on the spot. It is collected here, the rest of the form keeps
+  // filling/analysing, and every guess-required question - unknown,
+  // conditional, fill-failed - is asked together in ONE tracker pause
+  // with its exact control (dropdown/radio/text). One-by-one asking
+  // made the user answer, wait, answer again for the same form.
+  const deferredAsk: { text: string; options?: readonly string[]; type?: string }[] = []
+  const deferredIdx: number[] = []
+  const deferAsk = (i: number, q: { text: string; options?: readonly string[]; type?: string }) => {
+    if (deferredIdx.includes(i)) return
+    deferredIdx.push(i); deferredAsk.push(q)
+  }
   const fillIndices = async (only: Set<number> | null): Promise<FillResult | null> => {
-  for (const { field, i } of fillOrder) {
+  const order = initial.form.fields.map((field, i) => ({ field, i }))
+    .sort((a, b) => Number(b.field.type === "file") - Number(a.field.type === "file"))
+  for (const { field, i } of order) {
     if (only && !only.has(i)) continue
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
@@ -1210,18 +1229,24 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
             if (!retry) continue
             return retry
           }
-          const question = { text: field.text, ...(options.length && { options }) }
+          const question = { text: field.text, type: field.type,
+            ...(options.length && { options }) }
           if (!askedExact.has(i)) {
+            // Collect, do not ask yet: remaining fields still fill and
+            // conditional fields still appear; all questions go out
+            // together after the whole form is analysed.
             askedExact.add(i)
-            const asked = await askAndFill([question], [i])
-            if (asked === "answered") continue
-            if (asked) return asked
-            // No same-page channel: pause with the exact question +
-            // options so the tracker asks it as a dropdown/radio.
-            return pausedQuestions([question])
+            deferAsk(i, question)
+            continue
           }
           return { state: "failed", reason: "Could not fill required field: " + field.text +
             (options.length ? " (options: " + options.join(" / ") + ")" : "") } as const
+        }
+        if (!askedExact.has(i)) {
+          askedExact.add(i)
+          deferAsk(i, { text: field.text, type: field.type,
+            ...(field.options?.length && { options: field.options }) })
+          continue
         }
         return { state: "failed", reason: "Could not fill required field: " + field.text } as const
       }
@@ -1280,10 +1305,71 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   }
   let filled = values.filter(Boolean).length
   deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
-  if (unknowns.length) {
-    const failure = await askAndFill(unknowns, unknownIdx)
+  // Conditional fields appear only after earlier answers fill (e.g.
+  // sponsorship Yes reveals visa type). Re-scan the whole form and
+  // plan those too BEFORE asking anything, so they join the same one
+  // question batch instead of surprising the user after submit.
+  for (let scan = 0; scan < 3; scan++) {
+    const now = await page.evaluate(inspect, { url: page.url(), allowCaptcha: false })
+      .catch(() => null)
+    if (now?.kind !== "ready") break
+    const fresh = now.form.fields.filter((f, at) => f.required && !now.values[at] &&
+      !initial.form.fields.some(old => old.text === f.text && old.type === f.type))
+    if (!fresh.length) break
+    const fillNow: number[] = []
+    for (const field of fresh) {
+      const at = initial.form.fields.length
+      initial.form.fields.push(field); values.push(""); sources.push("unknown")
+      if (field.type === "file") {
+        if (/\b(?:résumé|resume|cv)\b/i.test(field.text) && upload) {
+          uploads.set(at, upload); values[at] = upload.name
+          sources[at] = "your uploaded resume"; fillNow.push(at)
+        } else if (/cover letter/i.test(field.text) && generatedCover) {
+          uploads.set(at, { name: "Cover_Letter.txt", mimeType: "text/plain",
+            buffer: Buffer.from(generatedCover) })
+          values[at] = "Cover_Letter.txt"; sources[at] = "generated for this job from your profile"
+          fillNow.push(at)
+        } else { unknowns.push({ text: field.text, type: field.type }); unknownIdx.push(at) }
+        continue
+      }
+      const question = { text: field.text, ...(field.options && { options: field.options }) }
+      let answer = await deps.answer(profile, personal, job, question)
+      if ((answer.kind === "input" || !answer.value.trim())) {
+        const g = await geminiAnswer(profile, personal, job, question)
+        if (g) answer = { kind: "answer", value: g, source: "saved" }
+      }
+      const optionOk = !field.options || field.type === "combobox" ||
+        (answer.kind === "answer" && field.options.includes(answer.value))
+      if (answer.kind === "input" || !answer.value.trim() || !optionOk) {
+        unknowns.push({ ...question, type: field.type }); unknownIdx.push(at)
+      } else {
+        values[at] = normalizeFieldValue(field.type, answer.value)
+        sources[at] = answer.source === "saved" ? "your saved answer" : "your profile"
+        fillNow.push(at)
+      }
+    }
+    deps.onEvent?.("diagnostic", "Conditional fields found",
+      fresh.map(f => f.text).join(" · "))
+    if (fillNow.length) {
+      const failure = await fillIndices(new Set(fillNow))
+      if (failure) return failure
+    }
+  }
+  // ONE pause for every guess-required question on the whole form:
+  // planning unknowns + conditional unknowns + fill failures, each
+  // with its exact control type and board options.
+  const allAsk = [...unknowns]
+  const allIdx = [...unknownIdx]
+  deferredAsk.forEach((q, k) => {
+    if (!allIdx.includes(deferredIdx[k]!)) { allAsk.push(q); allIdx.push(deferredIdx[k]!) }
+  })
+  if (allAsk.length) {
+    deps.onEvent?.("diagnostic", "All questions together",
+      allAsk.length + " question(s) need your answer: " +
+      allAsk.map(q => q.text).join(" · "))
+    const failure = await askAndFill(allAsk, allIdx)
     if (failure && failure !== "answered") return failure
-    if (failure !== "answered") return pausedQuestions(unknowns)
+    if (failure !== "answered") return pausedQuestions(allAsk)
     filled = values.filter(Boolean).length
   }
   // Pre-submit check: read every field back from the live form and record
@@ -1416,12 +1502,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // Same-page wait for the exact mismatched field(s); only those
         // refill, then the check re-runs on the same page.
         if (checkAttempt < 2) {
-          const qs = askable.map(f => ({ text: f.text, ...(f.options && { options: f.options }) }))
+          const qs = askable.map(f => ({ text: f.text, type: f.type, ...(f.options && { options: f.options }) }))
           const failure = await askAndFill(qs, askable.map(f => f.i))
           if (failure && failure !== "answered") return failure
           if (failure === "answered") continue
         }
-        return pausedQuestions(askable.map(f => ({ text: f.text, ...(f.options && { options: f.options }) })))
+        return pausedQuestions(askable.map(f => ({ text: f.text, type: f.type, ...(f.options && { options: f.options }) })))
       }
       return { state: "paused", pending: { kind: "review", text:
         "Pre-submit check failed, nothing was submitted. Form value does not match for: " +
@@ -1460,7 +1546,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   return { state: "ready", form: initial.form, values, upload, url: new URL(page.url()),
     // Post-submit validation questions also resume on the same page:
     // fill only the answered field(s), never the whole form again.
-    fillAnswered: async (qs: { text: string; options?: readonly string[] }[]) => {
+    fillAnswered: async (qs: { text: string; options?: readonly string[]; type?: string }[]) => {
       const indices = qs.map(q => initial.form.fields.findIndex(f => f.text === q.text))
       if (indices.some(i => i < 0)) return null
       const failure = await askAndFill(qs, indices)
@@ -1846,7 +1932,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
             // A planned answer that never showed is a fill failure, not
             // a question: only ask when nothing was planned for it.
             if (planned.trim()) return []
-            return [{ text: field.text,
+            return [{ text: field.text, type: field.type,
               ...(field.options?.length && { options: field.options }) }]
           })
           if (ask.length) {
@@ -1862,7 +1948,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
               kind: "question",
               text: "Not submitted — " + ask.map(q => q.text).join(" + ") + " required. " + ask[0]!.text,
               ...(ask[0]!.options && { options: ask[0]!.options }),
-              ...(ask.length > 1 && { questions: ask }),
+              ...(ask[0]!.type && { type: ask[0]!.type }),
+              questions: ask,
             } } as const)
           }
         }
@@ -1870,7 +1957,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       if (confirmation || codePrompt || captchaError || !fieldErrors.length) break
       // Plan refills for exactly the flagged fields.
       const refills: { i: number; candidate: string; label: string; message: string }[] = []
-      const unfixable: { text: string; options?: readonly string[] }[] = []
+      const unfixable: { text: string; options?: readonly string[]; type?: string }[] = []
       for (const error of fieldErrors) {
         const i = prepared.form.fields.findIndex(f =>
           (error.id && f.id === error.id) ||
@@ -1881,12 +1968,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         const field = prepared.form.fields[i]!
         const planned = prepared.values[i]!
         if (!planned) {
-          unfixable.push({ text: field.text, ...(field.options && { options: field.options }) })
+          unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
         }
         const candidate = field.type === "file" ? planned : fixValue(planned, field.type, error.message)
         if (refilledOnce.has(field.text) && candidate === planned) {
-          unfixable.push({ text: field.text, ...(field.options && { options: field.options }) })
+          unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
         }
         refills.push({ i, candidate, label: field.text, message: error.message })
@@ -1896,7 +1983,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         // Board clearly did not submit and the agent cannot fix the field
         // from provided data: ask about that exact field instead of
         // reporting unconfirmed. The saved answer drives the retry.
-        const ask: { text: string; options?: readonly string[] }[] = unfixable.length ? unfixable
+        const ask: { text: string; options?: readonly string[]; type?: string }[] = unfixable.length ? unfixable
           : refills.map(r => ({ text: r.label }))
         deps.onEvent?.("check", "Submit check — NOT submitted, board pointed out field errors",
           errorLines.join("\n") +
@@ -1912,7 +1999,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           kind: "question",
           text: "Not submitted — " + ask.map(q => q.text).join(" + ") + " required. " + ask[0]!.text,
           ...(ask[0]!.options && { options: ask[0]!.options }),
-          ...(ask.length > 1 && { questions: ask }),
+          ...(ask[0]!.type && { type: ask[0]!.type }),
+          questions: ask,
         } } as const)
       }
       deps.onEvent?.("check", "Board pointed out field errors — refilling and resubmitting",

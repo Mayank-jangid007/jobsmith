@@ -120,7 +120,7 @@ if (import.meta.main) {
       }
     })()
     let askSeq = 0
-    const askUser = (questions: { text: string; options?: readonly string[] }[]) =>
+    const askUser = (questions: { text: string; options?: readonly string[]; type?: string }[]) =>
       new Promise<{ question: string; answer: string }[] | null>(resolve => {
         const id = "ask" + (++askSeq)
         pendingAsks.set(id, resolve)

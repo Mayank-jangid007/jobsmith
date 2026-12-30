@@ -128,7 +128,7 @@ export const applicationRuns = pgTable("application_run", {
   // True resume-from-question: while the agent holds the same form page
   // open waiting, waitingQuestion holds the asked questions and
   // waitingAnswers the tracker answers not yet consumed by the agent.
-  waitingQuestion: jsonb("waitingQuestion").$type<{ text: string; options?: string[] }[] | null>(),
+  waitingQuestion: jsonb("waitingQuestion").$type<{ text: string; options?: string[]; type?: string }[] | null>(),
   waitingAnswers: jsonb("waitingAnswers").$type<{ question: string; answer: string }[] | null>(),
   waitingUntil: timestamp("waitingUntil", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),

@@ -107,6 +107,12 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - Unknown required question pauses with the exact question text and
   options. The user's tracker answer is saved and reused; the same
   question is not asked again.
+- Whole form first, one ask (Mayank, 30 Dec 2026): analyse/fill the
+  entire form before asking anything. Planning unknowns, conditional
+  fields that appear after earlier answers, and fill failures are
+  collected and asked together in ONE pause - never one by one. Each
+  question carries its exact control type: dropdown stays dropdown,
+  radio stays radio, checkbox stays checkbox, text stays text.
 - Unknown optional fields are left blank and never block submission.
   Unsupported optional controls (date picker, readonly prefill) are
   skipped; unsupported required controls pause for review.
