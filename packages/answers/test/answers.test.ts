@@ -158,6 +158,9 @@ test("common ATS dropdown/radio/checkbox fields automate, never stuck (Task 43)"
   assert.equal(await val("Are you legally authorized to work in India?", ["Yes", "No"]), "Yes")
   assert.equal(await val("Are you legally authorized to work in the United States?", ["Yes", "No"]), "No")
   assert.equal(await val("Will you now or in the future require sponsorship?", ["Yes", "No"]), "No")
+  // Robinhood phrasing: profile already answers, never ask (Task 85).
+  assert.equal(await val("Are you authorized to work in the country where this job is located?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Will you require visa sponsorship to work in India?", ["Yes", "No"]), "No")
   assert.equal(await val("Are you currently based in Pune?", ["Yes", "No"]), "No")
   assert.equal(await val("Are you currently based in Gurugram?", ["Yes", "No"]), "Yes")
   assert.equal(await val("Skills", ["React", "Python", "Node.js"]), "React, Node.js")

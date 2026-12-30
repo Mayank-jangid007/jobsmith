@@ -1627,6 +1627,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       return v
     }
     const refilledOnce = new Set<string>()
+    const askedPostSubmit = new Set<string>()
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
     submitLoop:
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -1763,6 +1764,53 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           if (confirmation) break
         }
         await page.waitForTimeout(500)
+      }
+      // Board said not-submitted but pointed at no field the agent could
+      // read (Greenhouse react-select dropdowns, Robinhood live 30 Dec
+      // 2026): rescan the still-open form for required fields showing
+      // empty and ask those exact questions - dropdown in the tracker
+      // with the board's own options - on this same page, then resubmit.
+      // Never a free-text "give the agent an instruction" for a field
+      // the board itself can name.
+      if (!confirmation && !codePrompt && !captchaError && !fieldErrors.length &&
+          attempt < 4 &&
+          (submitNetwork[submitNetwork.length - 1]?.verdict === "not_submitted" ||
+           aiRead?.verdict === "not_submitted" ||
+           (fallbackAt && !submitNetwork.length))) {
+        const fresh = await page.evaluate(inspect, {
+          url: page.url(), form: prepared.form, allowCaptcha: false,
+        }).catch(() => null)
+        if (fresh?.kind === "ready") {
+          const ask = fresh.form.fields.flatMap((field, i) => {
+            const shown = fresh.values[i] ?? ""
+            const plannedAt = prepared.form.fields.findIndex(f =>
+              f.text === field.text && f.type === field.type)
+            const planned = plannedAt >= 0 ? prepared.values[plannedAt]! : ""
+            if (!field.required || field.type === "file" || shown.trim() ||
+                askedPostSubmit.has(field.text)) return []
+            // A planned answer that never showed is a fill failure, not
+            // a question: only ask when nothing was planned for it.
+            if (planned.trim()) return []
+            return [{ text: field.text,
+              ...(field.options?.length && { options: field.options }) }]
+          })
+          if (ask.length) {
+            ask.forEach(q => askedPostSubmit.add(q.text))
+            deps.onEvent?.("check",
+              "Submit check — NOT submitted, board left required fields empty",
+              ask.map(q => "✗ " + q.text).join("\n") +
+              "\nAsking these exact questions in the tracker; the form stays open on this page.")
+            const filledIdx = await prepared.fillAnswered(ask).catch(() => null)
+            if (filledIdx) { await page.waitForTimeout(500); continue }
+            await proofShot(page, deps, "Page after submit (required fields empty)", ask[0]!.text)
+            return await finish({ state: "paused", pending: {
+              kind: "question",
+              text: "Not submitted — " + ask.map(q => q.text).join(" + ") + " required. " + ask[0]!.text,
+              ...(ask[0]!.options && { options: ask[0]!.options }),
+              ...(ask.length > 1 && { questions: ask }),
+            } } as const)
+          }
+        }
       }
       if (confirmation || codePrompt || captchaError || !fieldErrors.length) break
       // Plan refills for exactly the flagged fields.

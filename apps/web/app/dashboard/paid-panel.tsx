@@ -450,8 +450,14 @@ export function PaidPanel() {
               {run.status === "paused" && run.stopReason === "review" && !run.proof?.pending?.questions?.length && (
                 <p className="mt-3 text-sm text-amber-200">The agent stopped on the form — see the reason above. There is no question to answer; press Retry agent and it will try again, asking here if a question comes up.</p>
               )}
-              {(["unconfirmed","failed"].includes(run.status) ||
-                (run.status === "paused" && /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
+              {/* Instruction box only when there is no exact question to
+                  answer: a dropdown question must show as the same
+                  dropdown here, never beside a free-text instruction
+                  (Robinhood live, 30 Dec 2026). */}
+              {((["unconfirmed","failed"].includes(run.status) && !run.proof?.pending?.questions?.length) ||
+                (run.status === "paused" && run.stopReason !== "question" &&
+                 !run.proof?.pending?.questions?.length &&
+                 /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
                 <div className="mt-3 flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-sm">
                     <span>Give the agent an instruction (for example: upload cover letter: …text…), then retry</span>

@@ -264,7 +264,14 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   refill) pauses as a question for that exact field with the board's
   wording in the thread; the saved answer drives the retry. Captcha
   errors never refill/resubmit. Error text inside a label must not
-  rename the field.
+  rename the field. When the board says not-submitted but points at no
+  readable field (react-select dropdowns), the agent rescans the open
+  form for required fields showing empty and asks those exact
+  questions - a dropdown question shows as a dropdown with the
+  board's own options in the tracker, never a free-text "give the
+  agent an instruction" box beside it (Robinhood live, 30 Dec 2026).
+  Answers already in profile/resume/saved answers auto-fill and are
+  never asked.
 - Clicked but no verified receipt = `unconfirmed`, with a diagnostic
   thread event carrying the final path and error/code lines seen.
   Unconfirmed and

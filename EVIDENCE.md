@@ -1788,3 +1788,21 @@ production build pass. Live refresh count recorded after deploy.
   whole activity thread no longer render for submitted runs.
 - Verification: typecheck pass; full suite 219 tests, 158 pass,
   0 fail, 61 skip (no Chromium here); production build pass.
+
+## Task 85 — dropdown questions ask as dropdowns, not instruction (30 Dec 2026)
+- Prompt: Mayank - Robinhood dropdown fail par "Give the agent an
+  instruction" kyu; jo jawab screenshot me hai wahi same way puche,
+  dropdown hai to idhar bhi dropdown, resume/profile me jawab hai to
+  khud auto-fill, na puche. Model: Muse (subagent), reasoning high.
+- Root cause: exact dropdown question ke saath instruction box bhi
+  render ho raha tha (paused + "Not submitted" condition), aur board
+  not-submitted bole par field point na kare to agent instruction
+  question bana deta tha.
+- Changed: instruction box hidden whenever an exact question is
+  pending; post-submit not-submitted with no readable field error
+  rescans the open form for required empty fields and asks those
+  exact questions (board options) same-page, then resubmits;
+  work-authorization/sponsorship phrasing broadened so profile
+  answers auto-fill (Robinhood wording covered by test).
+- Verification: typecheck pass; full suite 219 tests, 158 pass,
+  0 fail, 61 skip (no Chromium here); production build pass.

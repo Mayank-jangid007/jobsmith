@@ -338,13 +338,20 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/consent|i agree|agree to|privacy (?:policy|notice)|data (?:processing|protection)|terms (?:and|&) conditions/.test(label))
       known = question.options?.length === 1 ? question.options[0]
         : question.options?.find(o => /^(?:yes|i agree|agree|accept)$/i.test(o.trim())) ?? "Yes"
-    else if (/legally authori[sz]ed to work|authori[sz]ed to work in|eligible to work in|right to work in/.test(label) && profile.workAuthorization) {
+    else if (/(?:legally )?authori[sz]ed to work|eligible to work|right to work|work authori[sz]ation/.test(label) && profile.workAuthorization) {
       const countries = ["india", "united states", "usa", "united kingdom", "uk", "germany", "canada", "australia", "singapore", "uae", "dubai"]
-      const asked = countries.find(c => label.includes(c))
+      const where = ((job as { location?: string }).location ?? "").toLowerCase()
+      const asked = countries.find(c => label.includes(c)) ??
+        (/country (?:where|of)|this country|job (?:is )?located/.test(label)
+          ? countries.find(c => where.includes(c)) ??
+            (/india|pune|bengaluru|bangalore|hyderabad|gurugram|gurgaon|mumbai|delhi|chennai|kolkata/i.test(where) ? "india" : undefined)
+          : undefined)
       const held = countries.filter(c => profile.workAuthorization!.toLowerCase().includes(c))
       if (asked && held.length) known = held.includes(asked) ? "Yes" : "No"
+      else if (!asked && held.length === 1 && /india/.test(held[0]!) &&
+               !/india/.test(where) && where) known = "No"
     }
-    else if (/require (?:visa )?sponsorship|sponsorship (?:now|in the future)|need (?:visa )?sponsorship/.test(label) && profile.workAuthorization) {
+    else if (/sponsor(?:ship)?|visa support|work permit/.test(label) && profile.workAuthorization) {
       const countries = ["india", "united states", "usa", "united kingdom", "uk", "germany", "canada", "australia", "singapore", "uae", "dubai"]
       const where = ((job as { location?: string }).location ?? "").toLowerCase()
       const jobCountry = countries.find(c => where.includes(c)) ??
