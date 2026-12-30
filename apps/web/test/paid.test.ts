@@ -582,6 +582,13 @@ test("filled form inside Jobsmith: official host only, form posts to board, resu
   assert.ok(out.indexOf("__js_probe") < out.indexOf("/js/app.js"))
   assert.equal((out.match(/target="_self"/g) ?? []).length, 3)
   assert.match(out, /Submit did not go through inside Jobsmith/)
+  // Task 90: hCaptcha host=jobs.lever.co domain check means no
+  // challenge and no submit inside Jobsmith - watchdog says so
+  // exactly in 5s, sticky, with required-field names first.
+  assert.match(out, /CAPTCHA cannot run inside Jobsmith/)
+  assert.match(out, /required fields are empty/)
+  assert.match(out, /jobsmith-submit-note/)
+  assert.match(out, /\},5000\);/)
   assert.match(out, /__jobsmithFilledForm/)
   // Late-rendered custom cards: autofill re-runs as the board page
   // settles instead of one early pass (Task 88).

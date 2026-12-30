@@ -1871,3 +1871,17 @@ production build pass. Live refresh count recorded after deploy.
   CSP worker-src/child-src blob:; submit watchdog - 15s me page
   wahi rahe to exact "submit did not go through" + official link.
 - Verification: typecheck, full suite, production build (below).
+
+## Task 90 - Hevo filled form: no CAPTCHA, no submit (30 Dec 2026)
+- Prompt: Mayank - submit dabata hai, na CAPTCHA aata hai na submit.
+- Root cause (verified in live Lever HTML): hCaptcha loads as
+  secure-api.js?host=jobs.lever.co; hCaptcha checks the real
+  hostname, so inside the Jobsmith iframe execute() never opens a
+  challenge and Lever's submit handler never fires. No error shown.
+  Cannot be fixed inside the iframe without bypassing CAPTCHA.
+- Changed: submit watchdog 15s -> 5s, sticky bottom banner (pehle
+  note autofill box me tha, dikhta hi nahi tha), exact reason -
+  required fields empty (names ke saath) ya CAPTCHA domain-blocked
+  + Open official form link; sandbox allow-popups-to-escape-sandbox
+  taaki official tab unsandboxed khule aur waha CAPTCHA chale.
+  Waha Jobsmith autofill bookmark fields bharta hai (Task 77).

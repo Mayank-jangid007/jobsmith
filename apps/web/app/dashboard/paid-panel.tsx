@@ -77,7 +77,7 @@ function FilledFormLink({ run }: { run: Run }) {
       {open && (
         <iframe title={`Filled official form for ${run.company} ${run.title}`}
           src={`/api/paid/filled-form?runId=${encodeURIComponent(run.id)}`}
-          sandbox="allow-scripts allow-forms allow-popups allow-modals"
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
           className="mt-3 h-[80vh] w-full rounded-lg border border-neutral-700 bg-white" />
       )}
       <details className="mt-3">

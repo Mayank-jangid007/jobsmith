@@ -113,11 +113,16 @@ function runAgain(){
   if(runs>=12)return;
   runs++;run();
 }
-// Submit watchdog: if the user presses submit and the page is
-// still here 15s later (board JS/CAPTCHA refused inside the
-// iframe), say so exactly with the official link instead of
-// silently doing nothing. A real submit navigates this iframe
-// away, so the timer dies with the page.
+// Submit watchdog (Task 90): Lever loads hCaptcha with
+// secure-api.js?host=jobs.lever.co - hCaptcha checks the real
+// hostname, so inside Jobsmith execute() never opens a challenge
+// and the board submit handler never fires: no CAPTCHA, no submit,
+// no error (Hevo live, 30 Dec). That cannot be fixed from inside
+// the iframe without bypassing CAPTCHA. So 5s after a submit click
+// with the page still here, show a sticky exact reason: required
+// fields still empty, or CAPTCHA token empty (board domain check),
+// with the official form link. A real submit navigates away and
+// the timer dies with the page.
 document.addEventListener("click",function(event){
   var el=event.target&&event.target.closest
     ?event.target.closest("button,input[type=submit]"):null;
@@ -126,18 +131,45 @@ document.addEventListener("click",function(event){
     (el.className||"")).toLowerCase();
   if(!/submit|apply/.test(text))return;
   setTimeout(function(){
-    var box=document.getElementById("jobsmith-autofill");
-    if(!box||document.getElementById("jobsmith-submit-note"))return;
+    if(document.getElementById("jobsmith-submit-note"))return;
+    var missing=[];
+    document.querySelectorAll("[required]").forEach(function(f){
+      var empty=f.type==="checkbox"||f.type==="radio"?!f.checked
+        :f.type==="file"?!f.files||!f.files.length
+        :!String(f.value||"").trim();
+      if(!empty)return;
+      var label=f.id?document.querySelector('label[for="'+f.id+'"]'):null;
+      var name=(label?label.textContent:f.name||f.id||"field")
+        .replace(/\s+/g," ").trim().slice(0,60);
+      if(name&&missing.indexOf(name)<0)missing.push(name);
+    });
+    var token=document.querySelector(
+      '[name="h-captcha-response"],[name="g-recaptcha-response"]');
+    var captchaBlocked=!!document.querySelector(
+      ".h-captcha,[data-sitekey],iframe[src*=hcaptcha]")&&
+      (!token||!String(token.value||"").trim());
     var note=document.createElement("div");
     note.id="jobsmith-submit-note";
-    note.textContent="Submit did not go through inside Jobsmith. "+
-      "Nothing was submitted. Open the official form and submit there: ";
+    note.setAttribute("style","position:fixed;left:12px;right:12px;"+
+      "bottom:12px;z-index:2147483647;background:#111827;color:#fff;"+
+      "padding:14px;border-radius:10px;font:14px system-ui;"+
+      "box-shadow:0 8px 30px rgba(0,0,0,.4)");
+    note.textContent=missing.length
+      ?"Not submitted - required fields are empty: "+
+        missing.slice(0,6).join(", ")+". Fill them, then submit again. "
+      :captchaBlocked
+      ?"Not submitted - the CAPTCHA cannot run inside Jobsmith "+
+        "(the board checks its own domain), so submit never fires. "+
+        "Open the official form, click the Jobsmith autofill "+
+        "bookmark to fill it, solve the CAPTCHA there and submit: "
+      :"Submit did not go through inside Jobsmith. "+
+        "Nothing was submitted. Open the official form and submit there: ";
     var link=document.createElement("a");
     link.href=official;link.target="_blank";link.rel="noopener noreferrer";
     link.textContent="Open official form";
-    link.setAttribute("style","color:#93c5fd");
-    note.appendChild(link);box.appendChild(note);
-  },15000);
+    link.setAttribute("style","color:#93c5fd;font-weight:700");
+    note.appendChild(link);document.body.appendChild(note);
+  },5000);
 },true);
 function start(){
   [300,1000,2000,3500,5500].forEach(function(ms){
