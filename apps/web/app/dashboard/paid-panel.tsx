@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, mergeRuns, type Approval } from "../../lib/paid/approval"
+import { approveJobs, groupRuns, mergeRuns, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -71,7 +71,7 @@ export function PaidPanel() {
   useEffect(() => {
     if (loaded && window.location.hash === "#tracker") tracker.current?.scrollIntoView()
   }, [loaded])
-  const pending = state?.runs.some(run => ["queued", "claimed"].includes(run.status))
+  const pending = state?.runs.some(run => ["queued", "claimed", "submitting"].includes(run.status))
   useEffect(() => {
     if (!pending || busy) return
     const timer = setInterval(() => { if (!document.hidden) void load(true) }, 4000)
@@ -205,75 +205,11 @@ export function PaidPanel() {
   if (!state) return <section className="panel mt-10 p-6">{message
     ? <p role="alert" className="text-sm text-red-300">{message}</p> : "Loading Paid…"}</section>
   const active = state.entitlement.active
-  return (
-    <section className="mt-10 grid gap-6">
-      <div className="panel p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="label">Paid auto-apply</p>
-            <h2 className="mt-2 text-2xl font-semibold">{active ? "Paid is active" : "Free plan"}</h2>
-            <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
-              {active
-                ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
-                : "Free (₹0) includes matches, your tracker and a daily digest. Paid (₹299/month) adds up to 10 applications a day on official company forms with your approval and uploaded resume. The agent pauses for unknown questions, CAPTCHA, OTP or login and saves proof in your tracker."}
-            </p>
-            {state.entitlement.demo && <p className="mt-2 text-emerald-300">Demo payment (test mode) · ₹0 charged. Access ends early if test mode is disabled.</p>}
-            {!active && state.checkoutMode === "unavailable" && <p>Checkout is unavailable.</p>}
-            {!state.queueReady && <p>Agent queueing is disabled.</p>}
-          </div>
-          {!active && state.checkoutMode === "demo" && (
-            <div className="rounded-xl border border-emerald-400/50 p-4">
-              <h3 className="font-semibold text-emerald-300">Demo payment (test mode)</h3>
-              <p className="mt-2 max-w-sm text-sm leading-6">₹0 due. No payment details or renewal. Access lasts up to 30 days while test mode is enabled. Only payment is simulated. Approving jobs sends real applications.</p>
-              <button className="primary mt-4 px-5 py-3" disabled={busy} onClick={demoCheckout}>
-                Confirm demo payment · Activate Paid for ₹0
-              </button>
-            </div>
-          )}
-          {!active && state.checkoutMode === "razorpay" && (
-            <button className="primary px-5 py-3" disabled={busy} onClick={upgrade}>
-              Upgrade to Paid · ₹299/month
-            </button>
-          )}
-        </div>
-        {message && <p className="mt-4 text-sm text-emerald-300" role="status">{message}</p>}
-      </div>
-
-      {active && state.queueReady && (
-        <details className="panel p-6">
-          <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs.length} of {state.totalJobs} jobs eligible</summary>
-          <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 official forms. Approval sends real applications with your saved resume.</p>
-          <div className="mt-5 grid gap-3">
-            {state.jobs.map(job => (
-              <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
-                <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={busy || (selected.length >= 10 && !selected.includes(job.id))}
-                  onChange={event => {
-                    const checked = event.target.checked
-                    setApproval(null)
-                    setSelected(current => checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))
-                  }} />
-                <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
-              </label>
-            ))}
-            {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
-          </div>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <ApprovalNotice result={approval} />
-            <button type="button" className="primary px-5 py-3 disabled:opacity-60" disabled={busy || !selected.length} onClick={queueSelected}>
-              {queueing ? "Queueing…" : `Approve and queue ${selected.length} application${selected.length === 1 ? "" : "s"}`}
-            </button>
-            <a href="#tracker" className="text-sm underline">View tracker</a>
-          </div>
-        </details>
-      )}
-
-      {(!active || !state.queueReady) && <ApprovalNotice result={approval} />}
-      <div id="tracker" ref={tracker} className="panel p-6">
-        <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
-        {pending && <p className="mt-2 flex items-center gap-2 text-sm text-emerald-300" role="status"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Agent is working on your application(s) — this page updates automatically{lastChecked ? ` · last checked ${lastChecked.toLocaleTimeString("en-IN")}` : ""}.</p>}
-        <div className="mt-5 grid gap-3">
-          {state.runs.map(run => (
-            <article key={run.id} className="rounded-xl border border-neutral-800 p-4">
+  // Running applications stay on top; submitted ones move into their
+  // own section below (groupRuns in lib/paid/approval).
+  const groups = groupRuns(state.runs)
+  const renderRun = (run: Run) => (
+            <article key={run.id} className={`rounded-xl border p-4 ${run.status === "submitted" ? "border-emerald-400/40" : "border-neutral-800"}`}>
               <div className="flex flex-wrap justify-between gap-2">
                 <strong>{run.title}</strong>
                 <span className={`flex items-center gap-2 text-sm ${STATUS[run.status]?.live ? "text-emerald-300" : run.status==="submitted" ? "text-emerald-300" : "text-amber-300"}`}>
@@ -361,9 +297,89 @@ export function PaidPanel() {
                 </div>
               )}
             </article>
-          ))}
-          {!state.runs.length && <p className="text-neutral-400">No Paid applications yet.</p>}
+  )
+  return (
+    <section className="mt-10 grid gap-6">
+      <div className="panel p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="label">Paid auto-apply</p>
+            <h2 className="mt-2 text-2xl font-semibold">{active ? "Paid is active" : "Free plan"}</h2>
+            <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
+              {active
+                ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
+                : "Free (₹0) includes matches, your tracker and a daily digest. Paid (₹299/month) adds up to 10 applications a day on official company forms with your approval and uploaded resume. The agent pauses for unknown questions, CAPTCHA, OTP or login and saves proof in your tracker."}
+            </p>
+            {state.entitlement.demo && <p className="mt-2 text-emerald-300">Demo payment (test mode) · ₹0 charged. Access ends early if test mode is disabled.</p>}
+            {!active && state.checkoutMode === "unavailable" && <p>Checkout is unavailable.</p>}
+            {!state.queueReady && <p>Agent queueing is disabled.</p>}
+          </div>
+          {!active && state.checkoutMode === "demo" && (
+            <div className="rounded-xl border border-emerald-400/50 p-4">
+              <h3 className="font-semibold text-emerald-300">Demo payment (test mode)</h3>
+              <p className="mt-2 max-w-sm text-sm leading-6">₹0 due. No payment details or renewal. Access lasts up to 30 days while test mode is enabled. Only payment is simulated. Approving jobs sends real applications.</p>
+              <button className="primary mt-4 px-5 py-3" disabled={busy} onClick={demoCheckout}>
+                Confirm demo payment · Activate Paid for ₹0
+              </button>
+            </div>
+          )}
+          {!active && state.checkoutMode === "razorpay" && (
+            <button className="primary px-5 py-3" disabled={busy} onClick={upgrade}>
+              Upgrade to Paid · ₹299/month
+            </button>
+          )}
         </div>
+        {message && <p className="mt-4 text-sm text-emerald-300" role="status">{message}</p>}
+      </div>
+
+      {active && state.queueReady && (
+        <details className="panel p-6">
+          <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs.length} of {state.totalJobs} jobs eligible</summary>
+          <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 official forms. Approval sends real applications with your saved resume.</p>
+          <div className="mt-5 grid gap-3">
+            {state.jobs.map(job => (
+              <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
+                <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={busy || (selected.length >= 10 && !selected.includes(job.id))}
+                  onChange={event => {
+                    const checked = event.target.checked
+                    setApproval(null)
+                    setSelected(current => checked ? [...current, job.id].slice(0, 10) : current.filter(id => id !== job.id))
+                  }} />
+                <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
+              </label>
+            ))}
+            {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <ApprovalNotice result={approval} />
+            <button type="button" className="primary px-5 py-3 disabled:opacity-60" disabled={busy || !selected.length} onClick={queueSelected}>
+              {queueing ? "Queueing…" : `Approve and queue ${selected.length} application${selected.length === 1 ? "" : "s"}`}
+            </button>
+            <a href="#tracker" className="text-sm underline">View tracker</a>
+          </div>
+        </details>
+      )}
+
+      {(!active || !state.queueReady) && <ApprovalNotice result={approval} />}
+      <div id="tracker" ref={tracker} className="panel p-6">
+        <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
+        {pending && <p className="mt-2 flex items-center gap-2 text-sm text-emerald-300" role="status"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Agent is working on your application(s) — this page updates automatically{lastChecked ? ` · last checked ${lastChecked.toLocaleTimeString("en-IN")}` : ""}.</p>}
+        {!!groups.running.length && (<>
+          <h3 className="mt-5 flex items-center gap-2 font-semibold text-emerald-300"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Running now · {groups.running.length}</h3>
+          <div className="mt-3 grid gap-3">{groups.running.map(renderRun)}</div>
+        </>)}
+        {!!groups.attention.length && (<>
+          <h3 className="mt-5 font-semibold text-amber-300">Needs your attention · {groups.attention.length}</h3>
+          <div className="mt-3 grid gap-3">{groups.attention.map(renderRun)}</div>
+        </>)}
+        {!!groups.submitted.length && (
+          <div className="mt-6 border-t border-neutral-800 pt-4">
+            <h3 className="font-semibold text-emerald-300">Submitted ✓ · {groups.submitted.length}</h3>
+            <p className="mt-1 text-sm text-neutral-400">These applications are submitted and out of the running list. Proof is saved on each card.</p>
+            <div className="mt-3 grid gap-3">{groups.submitted.map(renderRun)}</div>
+          </div>
+        )}
+        {!state.runs.length && <p className="mt-5 text-neutral-400">No Paid applications yet.</p>}
       </div>
     </section>
   )

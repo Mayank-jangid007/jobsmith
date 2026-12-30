@@ -230,3 +230,17 @@ test("agent check and diagnostic events are accepted for the tracker", async () 
   assert.ok(cleanActivityEvent({ step: "diagnostic", label: "Combobox check", detail: "wanted India" }))
   assert.equal(cleanActivityEvent({ step: "bogus", label: "x" }), null)
 })
+
+test("tracker groups: running on top, submitted separate", async () => {
+  const { groupRuns } = await import("../lib/paid/approval.ts")
+  const run = (id: string, status: string) => ({ id, status })
+  const groups = groupRuns([
+    run("done1", "submitted"), run("wait1", "paused"), run("live1", "claimed"),
+    run("queue1", "queued"), run("done2", "submitted"), run("bad1", "unconfirmed"),
+    run("live2", "submitting"), run("odd1", "mystery"),
+  ])
+  assert.deepEqual(groups.running.map(r => r.id), ["live1", "queue1", "live2"])
+  assert.deepEqual(groups.attention.map(r => r.id), ["wait1", "bad1", "odd1"])
+  assert.deepEqual(groups.submitted.map(r => r.id), ["done1", "done2"])
+  assert.deepEqual(groupRuns([]), { running: [], attention: [], submitted: [] })
+})

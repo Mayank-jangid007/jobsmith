@@ -48,3 +48,18 @@ export async function approveJobs(jobIds: string[], send = fetch): Promise<Appro
 export function mergeRuns<T extends { id: string }>(current: T[], added: QueuedRun[]) {
   return [...added, ...current.filter(run => !added.some(item => item.id === run.id))]
 }
+
+// Tracker order: what the agent is running right now stays on top, runs
+// waiting on the user come next, and submitted applications move out of
+// the main list into their own Submitted section. Order inside a group
+// is the API's (most recently updated first). Unknown statuses land in
+// "attention" so a run is never silently hidden.
+export function groupRuns<T extends { status: string }>(runs: T[]) {
+  const running: T[] = [], attention: T[] = [], submitted: T[] = []
+  for (const run of runs) {
+    if (["queued", "claimed", "submitting"].includes(run.status)) running.push(run)
+    else if (run.status === "submitted") submitted.push(run)
+    else attention.push(run)
+  }
+  return { running, attention, submitted }
+}

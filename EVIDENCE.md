@@ -1071,3 +1071,24 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   (verbatim evidence, hallucinated evidence rejected, negated page
   rejected, no-key skipped); root tsc pass in the fresh task49 copy.
   Live proof still needs deploy + one re-queue; not live-verified.
+
+## Task 51 - Tracker: running on top, submitted separate (30 Dec 2026)
+- User: "jo submit hojaye wo tracker se hat aye submted me hojaye or
+  jo chal rhi hai whi top pr rhe" - submitted applications should move
+  out of the main tracker list into a Submitted section, and the
+  running application should stay on top.
+- groupRuns (lib/paid/approval, client-safe - logic.ts imports
+  node:crypto so it cannot ship to the browser): running =
+  queued/claimed/submitting, attention = paused/unconfirmed/failed
+  (unknown statuses land here so nothing is hidden), submitted =
+  submitted. API order (recently updated first) kept inside a group.
+- Tracker UI: "Running now" section first with live dot, then "Needs
+  your attention", then a separate "Submitted ✓" section below with
+  emerald-bordered cards and proof. Card rendering extracted to
+  renderRun so all three sections share it.
+- Also: tracker auto-refresh pending check now includes "submitting"
+  (it stopped polling at queued/claimed, right before the proof).
+- Tests: new groupRuns regression test; web paid tests 20/20. Root +
+  web typecheck pass (run in the fresh task49 copy with these files
+  synced, this clone's deps are broken). Not live-verified until
+  deploy; check tracker sections after Vercel redeploy.
