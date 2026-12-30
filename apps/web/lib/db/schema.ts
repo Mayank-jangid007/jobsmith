@@ -125,6 +125,12 @@ export const applicationRuns = pgTable("application_run", {
   // Set when the one "agent needs your answer" email for this application
   // has been sent, so later question pauses do not email again.
   pauseNotifiedAt: timestamp("pauseNotifiedAt", { mode: "date" }),
+  // True resume-from-question: while the agent holds the same form page
+  // open waiting, waitingQuestion holds the asked questions and
+  // waitingAnswers the tracker answers not yet consumed by the agent.
+  waitingQuestion: jsonb("waitingQuestion").$type<{ text: string; options?: string[] }[] | null>(),
+  waitingAnswers: jsonb("waitingAnswers").$type<{ question: string; answer: string }[] | null>(),
+  waitingUntil: timestamp("waitingUntil", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 }, table => [

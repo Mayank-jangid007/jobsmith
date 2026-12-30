@@ -8,6 +8,9 @@ import { ApprovalNotice } from "../approval-notice"
 interface Run {
   id: string; company: string; title: string; location: string; status: string
   stopReason?: string | null; pendingQuestion?: string | null
+  waitingQuestion?: { text: string; options?: string[] }[] | null
+  waitingAnswers?: { question: string; answer: string }[] | null
+  waitingUntil?: string | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -46,6 +49,7 @@ export function PaidPanel() {
   const [selected, setSelected] = useState<string[]>([])
   const [confirmRemove, setConfirmRemove] = useState<string|null>(null)
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [instructions, setInstructions] = useState<Record<string, string>>({})
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [approval, setApproval] = useState<Approval | null>(null)
@@ -181,6 +185,17 @@ export function PaidPanel() {
     finally { await load(true); setBusy(false) }
   }
 
+  async function instructionRetry(run: Run) {
+    setBusy(true)
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "instruction-retry", instruction: instructions[run.id] ?? "" }) })
+      const data = await response.json()
+      setMessage(response.ok && data?.retried ? "Instruction save ho gayi — agent usi ke saath dobara try karega." : data?.error || "Could not retry.")
+    } catch { setMessage("Retry status unknown. Check the tracker.") }
+    finally { await load(true); setBusy(false) }
+  }
+
   async function submit(run: Run) {
     setBusy(true)
     try {
@@ -196,7 +211,9 @@ export function PaidPanel() {
       if (!response.ok || data?.ok !== true) setMessage(data?.error || "Could not confirm the answer was saved. Check the tracker.")
       else {
         setAnswers(current => ({ ...current, [run.id]: "" }))
-        setMessage("Answers saved and application re-queued.")
+        setMessage(data?.live
+          ? "Answers saved — agent wahi form par ruka hai, sirf ye field bharke submit karega."
+          : "Answers saved and application re-queued.")
       }
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
     finally { await load(); setBusy(false) }
@@ -286,14 +303,20 @@ export function PaidPanel() {
                   </div>
                 </div>
               )}
-              {active && state.queueReady && run.status === "paused" && (run.stopReason === "question" || (run.stopReason === "review" && !!run.proof?.pending?.questions?.length)) && run.pendingQuestion && (() => {
+              {active && state.queueReady && run.pendingQuestion && !run.waitingAnswers?.length &&
+                ((run.status === "paused" && (run.stopReason === "question" || (run.stopReason === "review" && !!run.proof?.pending?.questions?.length))) ||
+                 (["claimed","submitting"].includes(run.status) && !!run.waitingQuestion?.length &&
+                  !!run.waitingUntil && new Date(run.waitingUntil).getTime() > Date.now())) && (() => {
+                const live = ["claimed","submitting"].includes(run.status)
                 const questions = run.proof?.pending?.questions?.length
                   ? run.proof.pending.questions
                   : [{ text: run.pendingQuestion, options: run.proof?.pending?.options }]
                 const allAnswered = questions.every(q => answers[run.id + "|" + q.text]?.trim())
                 return (
                 <div className="mt-3 flex flex-col gap-3">
-                  {questions.length > 1 && <p className="text-sm text-amber-200">Agent ko {questions.length} sawal mile — sabke jawab ek saath do, form ek hi baar dobara chalega.</p>}
+                  {live
+                    ? <p className="text-sm text-amber-200">Agent form bhar ke isi page par ruka hai — jawab do, sirf ye field bharega aur wahi se submit karega. Form shuru se nahi chalega, resume dobara upload nahi hoga.</p>
+                    : questions.length > 1 && <p className="text-sm text-amber-200">Agent ko {questions.length} sawal mile — sabke jawab ek saath do.</p>}
                   {questions.map(q => (
                     <label key={q.text} className="flex flex-col gap-1 text-sm">
                       <span>{q.text}</span>
@@ -311,12 +334,26 @@ export function PaidPanel() {
                       )}
                     </label>
                   ))}
-                  <button className="secondary self-start" disabled={busy || !allAnswered} onClick={() => submit(run)}>Save all &amp; re-queue</button>
+                  <button className="secondary self-start" disabled={busy || !allAnswered} onClick={() => submit(run)}>{live ? "Save answers" : "Save all & re-queue"}</button>
                 </div>
                 )
               })()}
               {run.status === "paused" && run.stopReason === "review" && !run.proof?.pending?.questions?.length && (
                 <p className="mt-3 text-sm text-amber-200">Agent form par ruka hai — upar wali wajah dekho. Jawab dene wala sawal nahi hai; Retry agent dabao, agent dobara try karega aur sawal hoga to yahin poochhega.</p>
+              )}
+              {(["unconfirmed","failed"].includes(run.status) ||
+                (run.status === "paused" && /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span>Agent ko instruction do (jaise: cover letter upload karo: …text…), phir retry karo</span>
+                    <textarea className="field mt-0" aria-label="Instruction for agent" rows={3}
+                      placeholder="Cover letter upload karo: Dear team, …"
+                      value={instructions[run.id] ?? ""}
+                      onChange={event => setInstructions(current => ({ ...current, [run.id]: event.target.value }))} />
+                  </label>
+                  <button className="secondary self-start" disabled={busy || !instructions[run.id]?.trim()}
+                    onClick={() => instructionRetry(run)}>Instruction ke saath retry agent</button>
+                </div>
               )}
               {["paused","unconfirmed","failed"].includes(run.status) && (
                 <div className="mt-3 flex justify-end">

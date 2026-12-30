@@ -37,7 +37,7 @@ test("six isolated runs drain on stop, with safe logs and interrupted claims hel
   assert.doesNotMatch(logs.join(""), /private/)
   assert.ok(JSON.parse(logs.at(-1)!).lastClaim)
   assert.equal(JSON.parse(logs.at(-1)!).lastOutcome, "unconfirmed")
-  assert.ok(limits.includes("MemoryMax=1G") && limits.includes("RuntimeMaxSec=300"))
+  assert.ok(limits.includes("MemoryMax=1G") && limits.includes("RuntimeMaxSec=900"))
 })
 
 test("a user keeps only the initial tab", async () => {

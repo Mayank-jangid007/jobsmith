@@ -6,6 +6,7 @@ import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers 
 import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
+import { ensureWaitingColumns } from "../../../../lib/paid/activity"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -13,6 +14,7 @@ export async function POST(request: Request) {
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   const body = await request.json().catch(() => ({})) as { workerId?: string; busy?: string[]; activeRunIds?: unknown; heartbeatOnly?: boolean }
   await ensurePauseNotifiedColumn(db)
+  await ensureWaitingColumns(db)
   const workerId = String(body.workerId || "agent").slice(0, 80)
   const runs = applicationRuns
   // Lease renewal: the supervisor reports every run it is actively working
@@ -55,7 +57,7 @@ export async function POST(request: Request) {
   if (run) {
     const entitlement = await entitlementFor(run.userId)
     if (!entitlement.active) return NextResponse.json({ run: null })
-    const [claimed] = await db.update(applicationRuns).set({ status: "claimed", claimedBy: workerId, claimedAt: new Date(), updatedAt: new Date() })
+    const [claimed] = await db.update(applicationRuns).set({ status: "claimed", claimedBy: workerId, claimedAt: new Date(), updatedAt: new Date(), waitingQuestion: null, waitingAnswers: null, waitingUntil: null })
       .where(and(eq(runs.id, run.id), eq(runs.status, "queued"))).returning()
     if (!claimed) return NextResponse.json({ run: null })
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)

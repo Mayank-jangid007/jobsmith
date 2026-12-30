@@ -210,14 +210,30 @@ export function screeningAnswer(run: {
 
 // Batch pause: agent asks every unknown question at once so answering
 // re-queues (and restarts the form) once, not once per question.
+// Live waiting run: agent holds the same form page open (status stays
+// claimed/submitting, claimedBy set) and the tracker answer is delivered
+// to that page. Expired wait = dead session, old paused/re-queue path.
+export function isLiveWaiting(run: {
+  status: string; claimedBy?: string | null
+  waitingQuestion?: unknown; waitingAnswers?: unknown; waitingUntil?: Date | string | null
+}, now = Date.now()) {
+  return ["claimed", "submitting"].includes(run.status) && !!run.claimedBy &&
+    Array.isArray(run.waitingQuestion) && run.waitingQuestion.length > 0 &&
+    !run.waitingAnswers &&
+    !!run.waitingUntil && new Date(run.waitingUntil).getTime() > now
+}
+
 export function screeningAnswers(run: {
   status: string; stopReason: string | null; pendingQuestion: string | null; proof: unknown
+  claimedBy?: string | null; waitingQuestion?: unknown; waitingAnswers?: unknown
+  waitingUntil?: Date | string | null
 }, answers: unknown) {
   const proof = validateWorkerOutcome(run.proof)
   // "review" pauses are accepted only with structured questions; a bare
   // review text is not a question and saving an answer against it would
   // loop forever (the tracker must not offer that dead button either).
-  if (run.status !== "paused" || !["question", "review"].includes(run.stopReason ?? "") ||
+  // A live waiting run (same page held open) accepts answers the same way.
+  if (!(run.status === "paused" || isLiveWaiting(run)) || !["question", "review"].includes(run.stopReason ?? "") ||
       proof?.state !== "paused" || proof.pending.kind !== run.stopReason ||
       (run.stopReason === "review" && !proof.pending.questions?.length) ||
       !Array.isArray(answers)) return null

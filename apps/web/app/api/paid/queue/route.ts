@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor } from "../../../../lib/paid/server"
-import { isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
+import { isLiveWaiting, isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
-import { ensureActivityColumn } from "../../../../lib/paid/activity"
+import { ensureActivityColumn, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
@@ -19,6 +19,7 @@ async function loadQueue(request: Request) {
   if (entitlement.migrationPending) return NextResponse.json({ error: "Could not verify your Paid plan. Try again later." }, { status: 503 })
   await ensureActivityColumn(db)
   await ensurePauseNotifiedColumn(db)
+  await ensureWaitingColumns(db)
   const runs = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
   const { jobs } = await currentJobs()
@@ -36,6 +37,7 @@ async function resumeApplication(request: Request) {
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   if (!queueReady()) return NextResponse.json({ error: "The agent queue is disabled" }, { status: 503 })
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
+  await ensureWaitingColumns(db)
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
   if (body.action === "remove") {
@@ -45,9 +47,30 @@ async function resumeApplication(request: Request) {
     if (!removed.rows.length) return NextResponse.json({ error: "Only paused, unconfirmed or failed applications can be removed." }, { status: 409 })
     return NextResponse.json({ ok: true, removed: true })
   }
+  if (body.action === "instruction-retry") {
+    // Unconfirmed/failed entry: user gives an instruction (e.g. "cover
+    // letter upload karo: <text>"), it is saved and the agent retries
+    // with it. Saved as an instruction answer the agent reads when
+    // planning cover-letter/unknown fields.
+    const instruction = String(body.instruction ?? "").trim().slice(0, 4000)
+    if (!instruction) return NextResponse.json({ error: "Instruction likho pehle." }, { status: 400 })
+    const [run] = await db.select().from(applicationRuns)
+      .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
+    if (!run || !["unconfirmed", "failed", "paused"].includes(run.status))
+      return NextResponse.json({ error: "Only unconfirmed, failed or paused applications can retry with an instruction." }, { status: 409 })
+    await db.execute(sql`
+      INSERT INTO saved_answer (id, "userId", question, value)
+      VALUES (${crypto.randomUUID()}, ${user.id}, ${"Instruction: " + run.company + " — " + run.title}, ${instruction})
+      ON CONFLICT ("userId", question) DO UPDATE SET value = excluded.value, "updatedAt" = now()`)
+    const retried = await db.execute(sql`
+      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
+      WHERE id=${runId} AND "userId"=${user.id} AND status IN ('unconfirmed','failed','paused') RETURNING id`)
+    if (!retried.rows.length) return NextResponse.json({ error: "This application has already changed." }, { status: 409 })
+    return NextResponse.json({ ok: true, retried: true, instruction: true })
+  }
   if (body.action === "retry") {
     const retried = await db.execute(sql`
-      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "updatedAt"=now()
+      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
       WHERE id=${runId} AND "userId"=${user.id} AND status IN ('failed','paused') RETURNING id`)
     if (!retried.rows.length) return NextResponse.json({ error: "Only failed or paused applications can be retried." }, { status: 409 })
     return NextResponse.json({ ok: true, retried: true })
@@ -70,11 +93,33 @@ async function resumeApplication(request: Request) {
   const pairs = batch ?? (single && run ? [{ question: run.pendingQuestion!, answer: single }] : null)
   if (!run || !pairs?.length) return NextResponse.json({ error: "Check the current question and allowed answers." }, { status: 409 })
 
+  // Live waiting run: agent holds the same form page open. Deliver the
+  // answers to that page (waitingAnswers) - do NOT re-queue/restart.
+  // Saved answers are stored too, so they are reused on later jobs.
+  if (isLiveWaiting(run)) {
+    const delivered = await db.execute(sql`
+      UPDATE application_run SET "waitingAnswers" = ${JSON.stringify(pairs.map(p => ({ question: p.question, answer: p.answer })))}::jsonb,
+        "updatedAt" = now()
+      WHERE id = ${runId} AND "userId" = ${user.id} AND status IN ('claimed','submitting')
+        AND "claimedBy" IS NOT NULL AND "waitingQuestion" IS NOT NULL
+        AND "waitingAnswers" IS NULL AND "waitingUntil" > now()
+      RETURNING "userId"`)
+    if (!delivered.rows.length) return NextResponse.json({ error: "This question has already changed." }, { status: 409 })
+    for (const pair of pairs) {
+      await db.execute(sql`
+        INSERT INTO saved_answer (id, "userId", question, value)
+        VALUES (${crypto.randomUUID()}, ${user.id}, ${pair.question}, ${pair.answer})
+        ON CONFLICT ("userId", question) DO UPDATE SET value = excluded.value, "updatedAt" = now()`)
+    }
+    return NextResponse.json({ ok: true, saved: pairs.length, live: true })
+  }
+
   // Save only if we still own this exact pause. A lost response or stale
   // browser must never reset a claimed, submitted or unconfirmed run.
   const resumed = await db.execute(sql`
     UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
-      "claimedBy" = NULL, proof = NULL, "updatedAt" = now()
+      "claimedBy" = NULL, proof = NULL, "waitingQuestion" = NULL, "waitingAnswers" = NULL,
+      "waitingUntil" = NULL, "updatedAt" = now()
     WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused'
       AND "stopReason" = ${run.stopReason} AND "pendingQuestion" = ${run.pendingQuestion}
       AND proof = ${JSON.stringify(run.proof)}::jsonb

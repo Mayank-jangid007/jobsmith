@@ -219,6 +219,24 @@ test("batch pause accepts all answers at once, rejects partial (Task 47)", async
     { question: "Relatives here?", answer: "India+91" }, { question: "Other offers?", answer: "No" }]), null)
 })
 
+test("live waiting run accepts tracker answers for same-page resume (Task 61)", async () => {
+  const { screeningAnswers, isLiveWaiting, validateWorkerOutcome } = await import("../lib/paid/logic.ts")
+  const questions = [{ text: "Relocate to US/CA?", options: ["Yes", "No"] }]
+  const proof = validateWorkerOutcome({ state: "paused", pending: { kind: "question", text: questions[0]!.text, options: ["Yes", "No"], questions } })
+  const live = { status: "claimed", stopReason: "question", pendingQuestion: questions[0]!.text, proof,
+    claimedBy: "worker-1", waitingQuestion: questions, waitingAnswers: null,
+    waitingUntil: new Date(Date.now() + 60_000) }
+  assert.equal(isLiveWaiting(live), true)
+  assert.deepEqual(screeningAnswers(live, [{ question: "Relocate to US/CA?", answer: "Yes" }]),
+    [{ question: "Relocate to US/CA?", answer: "Yes" }])
+  // Expired wait is a dead session: live delivery must not accept.
+  const expired = { ...live, waitingUntil: new Date(Date.now() - 1000) }
+  assert.equal(isLiveWaiting(expired), false)
+  assert.equal(screeningAnswers(expired, [{ question: "Relocate to US/CA?", answer: "Yes" }]), null)
+  // Already answered: second delivery rejected.
+  assert.equal(isLiveWaiting({ ...live, waitingAnswers: [{ question: "x", answer: "y" }] }), false)
+})
+
 test("review pause: bare text rejected, structured questions accepted (5 LPA dead button)", async () => {
   const { screeningAnswers, validateWorkerOutcome } = await import("../lib/paid/logic.ts")
   // Playpower 30 Dec: salary mismatch paused as "review", tracker showed an

@@ -14,26 +14,30 @@ export function config(env: NodeJS.ProcessEnv) {
 
 // A transient user service accounts for the entire Chromium process tree.
 // Only stdin carries the claim. The queue secret stays in the supervisor.
-export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=300", "TimeoutStopSec=5", "OOMPolicy=kill"]
+// Runtime cap covers the 10-minute same-page question wait plus filling
+// and the 30s receipt wait; the old 300s cap would kill a waiting run.
+export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=900", "TimeoutStopSec=5", "OOMPolicy=kill"]
+export type AskHandler = (questions: { text: string; options?: string[] }[]) =>
+  Promise<{ question: string; answer: string }[] | null>
 let systemdAvailable: boolean | null = null
 function hasSystemdRun() {
   if (systemdAvailable === null)
     systemdAvailable = spawnSync("systemd-run", ["--version"], { stdio: "ignore" }).error === undefined
   return systemdAvailable
 }
-export function isolated(claim: Claim, onEvent?: (event: object) => void): Promise<Outcome> {
+export function isolated(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
   // Railway/containers have no systemd-run (ENOENT) even if --container
   // flag is lost in dashboard start command: fall back to direct spawn.
-  return runChild(claim, hasSystemdRun(), onEvent)
+  return runChild(claim, hasSystemdRun(), onEvent, onAsk)
 }
 
 // Railway has no systemd user bus. Run the same short-lived entry point
 // directly, passing only browser runtime settings and the single claim.
-export function containerRun(claim: Claim, onEvent?: (event: object) => void): Promise<Outcome> {
-  return runChild(claim, false, onEvent)
+export function containerRun(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
+  return runChild(claim, false, onEvent, onAsk)
 }
 
-function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void): Promise<Outcome> {
+function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
     // The child gets browser runtime settings plus the Gemini mapping
@@ -50,7 +54,7 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
       : spawn(process.execPath, [script], {
           env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH,
             GEMINI_API_KEY, GEMINI_MODEL },
-          timeout: 300_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
+          timeout: 900_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
         })
     let output = ""
     let stderrTail = ""
@@ -62,11 +66,28 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
     child.stdout.on("data", chunk => { output += chunk })
     child.stderr?.on("data", chunk => {
       const text = String(chunk)
-      stderrTail = (stderrTail + text.split("\n").filter(l => !l.startsWith("EVENT:")).join("\n")).slice(-4000)
+      stderrTail = (stderrTail + text.split("\n").filter(l => !l.startsWith("EVENT:") && !l.startsWith("ASK:")).join("\n")).slice(-4000)
       for (const line of text.split("\n")) {
         if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
         if (line.startsWith("EVENT:") && onEvent) {
           try { onEvent(JSON.parse(line.slice(6))) } catch { /* malformed event */ }
+        }
+        if (line.startsWith("ASK:")) {
+          // Agent holds the same form page open waiting. Ask the server
+          // to show the questions on the live tracker run, poll for the
+          // user's answers, deliver them to the waiting page. No answer
+          // in time = null, agent falls back to paused/re-queue.
+          void (async () => {
+            let id = ""
+            try {
+              const ask = JSON.parse(line.slice(4)) as { id: string; questions: { text: string; options?: string[] }[] }
+              id = ask.id
+              const answers = onAsk ? await onAsk(ask.questions) : null
+              child.stdin.write(JSON.stringify({ askId: id, answers }) + "\n")
+            } catch {
+              if (id) child.stdin.write(JSON.stringify({ askId: id, answers: null }) + "\n")
+            }
+          })()
         }
       }
     })
@@ -74,13 +95,16 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
       clearInterval(beat)
       if (systemd && (error as NodeJS.ErrnoException).code === "ENOENT") {
         systemdAvailable = false
-        runChild(claim, false, onEvent).then(resolve, reject)
+        runChild(claim, false, onEvent, onAsk).then(resolve, reject)
       } else reject(error)
     })
     child.stdin.on("error", () => {}) // early termination is handled on close
-    child.stdin.end(JSON.stringify(claim))
+    // Claim is line 1; stdin stays open for tracker-answer lines while
+    // the agent waits on the same page. Closed when the child exits.
+    child.stdin.write(JSON.stringify(claim) + "\n")
     child.on("close", (code, signal) => {
       clearInterval(beat)
+      child.stdin.end()
       const tail = stderrTail.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
         .replace(/[A-Za-z0-9+/=_-]{40,}/g, "[redacted]").trim().slice(-500)
       console.log(JSON.stringify({ event: "child-exit", code, signal, stage,
@@ -122,9 +146,23 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
       // complete cleared claimedBy, and the screenshot append then matched
       // no row - submitted runs showed no confirmation screenshot.
       let events: Promise<unknown> = post("event", { runId: claim.run.id, step: "agent-started", label: "Agent started applying" }).catch(() => {})
+      const onAsk: AskHandler = async questions => {
+        await post("wait", { runId: claim.run.id, action: "ask", questions })
+        // Poll for the tracker answers while the lease heartbeat (30s,
+        // separate interval) keeps the claimed run alive. Server bounds
+        // the wait at 10 minutes; timeout returns null to the agent.
+        for (let waited = 0; waited < 11 * 60_000; waited += 3_000) {
+          await sleep(3_000)
+          const result = await post("wait", { runId: claim.run.id, action: "poll" })
+            .catch(() => null) as { answers?: { question: string; answer: string }[]; timeout?: boolean } | null
+          if (result?.answers?.length) return result.answers
+          if (result?.timeout) return null
+        }
+        return null
+      }
       outcome = await execute(claim, event => {
         events = events.then(() => post("event", { runId: claim.run.id, ...event })).catch(() => {})
-      })
+      }, onAsk)
       await events
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"

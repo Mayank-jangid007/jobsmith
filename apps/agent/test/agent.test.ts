@@ -149,6 +149,7 @@ test("unknown optional fields are left blank and do not block submission", async
   if (!await hasBrowser(t)) return
   const { deps, submissions } = fixture(t,
     "<label>How did you hear about us?<input></label><label>Cover letter<input type='file'></label>")
+  deps.askUser = async questions => questions.map(q => ({ question: q.text, answer: "skip" }))
   const proof = await apply(request, deps)
   assert.equal(proof.state, "submitted")
   assert.equal(submissions.length, 1)
@@ -160,6 +161,7 @@ test("react-select dummy requiredInput and Attach file label do not block", asyn
     '<style>.remix-css-x-container{position:relative}</style>' +
     '<input tabindex="-1" aria-hidden="true" class="remix-css-1a0ro4n-requiredInput">' +
     '<label for="cover_letter">Attach</label><input id="cover_letter" type="file">')
+  deps.askUser = async questions => questions.map(q => ({ question: q.text, answer: "skip" }))
   const proof = await apply(request, deps)
   assert.equal(proof.state, "submitted")
   assert.equal(submissions.length, 1)
@@ -707,6 +709,71 @@ test("all unknown questions pause together, one restart not one per question (Ta
       { text: "Favourite colour?" },
     ] })
   assert.deepEqual(submissions, [])
+})
+
+test("true resume-from-question: same page waits, only answered field fills, no restart or resume re-upload (Task 61)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions, visits } = fixture(t,
+    "<label>Preferred shift?<select required><option value=''>Choose</option><option>Day</option><option>Night</option></select></label>")
+  const events: { step: string; label: string }[] = []
+  deps.onEvent = (step, label) => events.push({ step, label })
+  let asked: { text: string; options?: readonly string[] }[] = []
+  deps.askUser = async questions => {
+    asked = [...questions]
+    return [{ question: "Preferred shift?", answer: "Night" }]
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [{ text: "Preferred shift?", options: ["Day", "Night"] }])
+  // One page visit, one resume upload: the form never restarted.
+  assert.equal(visits(), 1)
+  assert.equal(events.filter(e => e.step === "resume-uploaded").length, 1)
+  assert.equal(events.filter(e => e.step === "form-opened").length, 1)
+  assert.ok(events.some(e => e.step === "waiting"))
+  assert.ok(events.some(e => e.step === "answered"))
+  assert.equal(submissions.length, 1)
+})
+
+test("question wait timeout falls back to paused, nothing submitted (Task 61)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t,
+    "<label>Preferred shift?<select required><option value=''>Choose</option><option>Day</option><option>Night</option></select></label>")
+  deps.askUser = async () => null
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.pending.kind, "question")
+  assert.deepEqual(submissions, [])
+})
+
+test("cover letter field asks same-page instead of submitting without it (Task 61)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions, visits } = fixture(t,
+    "<label>Cover Letter<input id='cover_letter' type='file'></label>")
+  let asked: string[] = []
+  deps.askUser = async questions => {
+    asked = questions.map(q => q.text)
+    return questions.map(q => ({ question: q.text, answer: "Dear team, I build with React and Node." }))
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.ok(asked.some(q => /cover letter/i.test(q)), JSON.stringify(asked))
+  assert.equal(visits(), 1)
+  assert.equal(submissions.length, 1)
+})
+
+test("validationErrors names Resume/CV and Cover Letter required (Task 61)", async t => {
+  if (!await hasBrowser(t)) return
+  const { validationErrors } = await import("../src/form.ts")
+  const page = await browser.newPage()
+  await page.setContent(`<form>
+    <div><label>Resume/CV *</label><div><button>Attach</button><input id="resume" type="file"><textarea></textarea></div>
+    <div class="error">Resume/CV is required</div></div>
+    <div><label>Cover Letter *</label><div><button>Attach</button><input id="cover_letter" type="file"></div>
+    <div class="error">Cover Letter is required</div></div></form>`)
+  const errors = await page.evaluate(validationErrors)
+  await page.close()
+  assert.ok(errors.some(e => /resume/i.test(e.label) && /required/i.test(e.message)), JSON.stringify(errors))
+  assert.ok(errors.some(e => /cover letter/i.test(e.label)), JSON.stringify(errors))
 })
 
 test("tracker checks prove what was filled and that submit confirmed", async t => {

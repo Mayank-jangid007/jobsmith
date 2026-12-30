@@ -1312,3 +1312,43 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Tests: new Task 60 regression (unfiltered pick + plain No mapping)
   pass; agent + answers 52/52 pass in headless Chromium; root
   typecheck pass. Not live-verified until deploy + tracker re-queue.
+
+## Task 61 - True resume-from-question + cover letter/missing-data (30 Dec 2026)
+- User: jawab ke baad form shuru se kyu bharta hai; jis question ka
+  jawab manga, wahi se bhar ke aage badho. Live Tailscale: submit par
+  "Submission attempted without verified receipt", screenshot me form
+  khula, validation Resume/CV is required + Cover Letter is required,
+  pre-submit 18/18 bola tha.
+- Wajah: (1) question pause run khatm kar deta tha, jawab par re-queue
+  = pura form restart + resume re-upload. (2) Cover letter optional
+  maan ke skip, agent ne poochha hi nahi. (3) File field pre-submit me
+  planned upload = verified maan liya, board UI filename check nahi
+  tha, upload register na hone par bhi 18/18. (4) Validation errors
+  file section (kai controls) me climb rukne se generic unconfirmed.
+- Fix: agent known fields bhar ke same page par wait karta hai
+  (askUser channel: child ASK line, supervisor server /api/agent/wait
+  ask+poll, tracker live run par "Save answers", waitingQuestion/
+  waitingAnswers/waitingUntil columns self-heal, lease heartbeat wait
+  me, 10-min bound, child cap 900s, Railway drain 960s); jawab par
+  sirf answered field(s) fill, no restart/no resume re-upload.
+  Combobox exact options menu se. Cover letter present + saved na ho
+  to same-page ask (text/skip, required skip nahi), text Cover_Letter.txt
+  upload. Missing-data check: har required not-provided/not-verified
+  exact list tracker me, sab ek saath ask, missing ke saath submit
+  kabhi nahi. File board-UI filename se verify, register na ho to
+  clear+re-upload+re-check, phir pause. Validation "X is required"
+  standalone scan; wording "Not submitted — ... required"; Gemini
+  not_submitted verbatim-evidence classification; unconfirmed/failed/
+  not-submitted par instruction box, instruction save + retry, agent
+  khud CV/cover letter upload karta hai.
+- Local Tailscale dry-run (submit/upload POST blocked, kuch submit
+  nahi): form 1 baar khula, resume 1 upload, cover letter + sponsorship
+  sawal same page par, jawab par sirf wahi fields, cover letter upload
+  try; S3 blocked hone se board UI filename nahi dikha, pre-submit ne
+  sahi pakda aur submit roka (paused resume, submitting stage nahi
+  gaya) - yahi sahi behaviour hai jab upload register na ho. Usse
+  pehle run me 17/17 verified + submitting stage blocked POST ke saath.
+- Tests: naye Task 61 regressions (same-page resume, timeout fallback,
+  cover letter ask, validationErrors Resume/Cover) pass sandbox
+  Chromium; live waiting screeningAnswers web test; root + web
+  typecheck pass. Not live-verified until deploy + tracker test.

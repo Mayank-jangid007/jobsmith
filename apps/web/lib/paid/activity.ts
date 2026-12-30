@@ -21,7 +21,17 @@ export function ensureActivityColumn(db: Db) {
 // stopped or what the agent actually filled (30 Dec 2026).
 export const ACTIVITY_STEPS = ["queued", "agent-started", "form-opened", "resume-uploaded",
   "questions-filled", "check", "diagnostic", "submitting", "submitted", "paused",
-  "failed", "unconfirmed", "screenshot"] as const
+  "failed", "unconfirmed", "screenshot", "waiting", "answered"] as const
+
+let waitingHealed: Promise<void> | null = null
+export function ensureWaitingColumns(db: Db) {
+  waitingHealed ??= (async () => {
+    await db.execute(sql`ALTER TABLE "application_run" ADD COLUMN IF NOT EXISTS "waitingQuestion" jsonb`)
+    await db.execute(sql`ALTER TABLE "application_run" ADD COLUMN IF NOT EXISTS "waitingAnswers" jsonb`)
+    await db.execute(sql`ALTER TABLE "application_run" ADD COLUMN IF NOT EXISTS "waitingUntil" timestamp`)
+  })().then(() => undefined).catch(() => { waitingHealed = null })
+  return waitingHealed
+}
 
 export function cleanActivityEvent(body: Record<string, unknown>): ActivityEvent | null {
   const step = String(body.step ?? "")

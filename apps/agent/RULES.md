@@ -523,3 +523,33 @@ regression test:
   and resubmit, max twice; unfixable field pauses as a question for
   that exact field, never generic unconfirmed; captcha never
   resubmits.
+- True resume-from-question (Task 61, Mayank 30 Dec 2026): agent form
+  shuru se NAHI bharta jawab ke baad. Unknown required questions par
+  known fields + resume pehle bharte hain, phir agent SAME page/session
+  khula rakh ke wait karta hai (tracker par live run par sawal, "Save
+  answers" button, re-queue nahi); jawab aate hi sirf wahi field(s)
+  bharte hain, resume dobara upload nahi, baki fields dobara nahi.
+  Wait bounded 10 minute; lease heartbeat wait ke dauran chalta hai.
+  Timeout/session-death par hi purana paused + re-queue fallback.
+  Combobox question ke exact board options menu khol ke bheje jate
+  hain (plain Yes se exact option nahi chunta).
+- Cover letter + missing-data check (Task 61): cover letter file/text
+  field present ho (required ya optional) aur saved cover letter na ho
+  to submit se pehle same-page poochho (text likho ya skip; required
+  par skip nahi). Pre-submit check har required field/file/question
+  jo provided nahi ya board UI par verified nahi, exact missing list
+  tracker me dikha ke sab ek saath poochhta hai; missing required ke
+  saath kabhi submit nahi. File field board UI filename se verify
+  hota hai, planned upload ko verified nahi mante; upload register na
+  ho to wahi file clear karke dobara upload + re-check, phir bhi na ho
+  to pause, submit nahi.
+- Not-submitted wording (Task 61): post-submit validation/missing
+  fields dikhe to tracker "Not submitted — <field> required" exact
+  board wajah ke saath, kabhi generic "submission attempted without
+  verified receipt" nahi. Gemini post-submit page text padh ke
+  submitted/not_submitted/unclear classify karta hai, evidence quote
+  verbatim page par hona chahiye. Sirf true submitted hi Submitted
+  section me jata hai screenshot + quote ke saath. Unconfirmed/failed/
+  not-submitted entry par instruction box: user instruction deta hai
+  (cover letter text samet), save hoti hai, agent usi ke saath retry
+  karta hai - CV/cover letter agent khud upload karta hai.

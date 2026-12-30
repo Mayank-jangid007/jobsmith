@@ -9,6 +9,6 @@
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10,
     "overlapSeconds": "0",
-    "drainingSeconds": "360"
+    "drainingSeconds": "960"
   }
 }

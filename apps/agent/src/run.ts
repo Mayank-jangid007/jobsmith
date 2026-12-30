@@ -22,7 +22,8 @@ interface Claimed {
 
 export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
 
-export async function execute(claimed: Claim, offline?: Required<Pick<Dependencies, "serveOffline" | "getBrowser">>) {
+export async function execute(claimed: Claim, offline?: Required<Pick<Dependencies, "serveOffline" | "getBrowser">>,
+  askUser?: Dependencies["askUser"]) {
   const run = claimed.run
   const profile = claimed.profile ?? {}
   const name = profile.name?.trim() ?? ""
@@ -64,7 +65,7 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
     },
     saved: claimed.savedAnswers ?? [],
   }, {
-    tracker, ...offline,
+    tracker, ...offline, askUser,
     onEvent: (step, label, detail, screenshot) =>
       console.error("EVENT:" + JSON.stringify({ step, label, detail, screenshot })),
     entitlement: async () => claimed.entitlement ?? null,
@@ -81,14 +82,55 @@ if (import.meta.main) {
   const beat = setInterval(() =>
     console.error("STAGE:alive " + Math.round((Date.now() - started) / 1000) + "s"), 15_000)
   try {
-    let payload = ""
+    // Line protocol: first stdin line is the claim; later lines are
+    // tracker answers for a question the agent is waiting on, on the
+    // same open form page (true resume-from-question). The agent emits
+    // ASK:{id,questions} on stderr and holds the page until the
+    // supervisor writes the answer line back.
     process.stdin.setEncoding("utf8")
-    for await (const chunk of process.stdin) payload += chunk
+    let buffer = ""
+    const lines: string[] = []
+    const waiters: ((line: string) => void)[] = []
+    const pendingAsks = new Map<string, (pairs: { question: string; answer: string }[] | null) => void>()
+    process.stdin.on("data", chunk => {
+      buffer += chunk
+      let at: number
+      while ((at = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, at); buffer = buffer.slice(at + 1)
+        if (!line.trim()) continue
+        const waiter = waiters.shift()
+        if (waiter) waiter(line); else lines.push(line)
+      }
+    })
+    const nextLine = () => lines.length
+      ? Promise.resolve(lines.shift()!)
+      : new Promise<string>(resolve => waiters.push(resolve))
+    const payload = await nextLine()
+    // Answer lines arriving after the claim resolve their ask.
+    void (async () => {
+      for (;;) {
+        const line = await nextLine()
+        try {
+          const msg = JSON.parse(line) as { askId?: string; answers?: { question: string; answer: string }[] | null }
+          if (msg.askId && pendingAsks.has(msg.askId)) {
+            pendingAsks.get(msg.askId)!(msg.answers ?? null)
+            pendingAsks.delete(msg.askId)
+          }
+        } catch { /* malformed answer line */ }
+      }
+    })()
+    let askSeq = 0
+    const askUser = (questions: { text: string; options?: readonly string[] }[]) =>
+      new Promise<{ question: string; answer: string }[] | null>(resolve => {
+        const id = "ask" + (++askSeq)
+        pendingAsks.set(id, resolve)
+        console.error("ASK:" + JSON.stringify({ id, questions }))
+      })
     console.error("STAGE:applying")
-    process.stdout.write(JSON.stringify(await execute(JSON.parse(payload))))
+    process.stdout.write(JSON.stringify(await execute(JSON.parse(payload), undefined, askUser)))
     console.error("STAGE:done")
   } catch (error) {
     console.error("STAGE:failed " + (error instanceof Error ? error.message.slice(0, 300) : "unknown"))
     process.exitCode = 1
-  } finally { clearInterval(beat) }
+  } finally { clearInterval(beat); process.stdin.destroy() }
 }

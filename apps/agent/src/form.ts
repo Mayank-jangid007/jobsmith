@@ -285,6 +285,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
     const required = control.required || control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
+      /[✱*]/.test(ancestorLabel ?? "") ||
       !!block?.querySelector(".required, [class*='required' i]")
     if (!["text", "email", "tel", "url", "number", "textarea", "select-one", "file", "radio", "checkbox", "combobox", "search"].includes(type) ||
         control.matches(":disabled, [readonly]") || (control instanceof HTMLInputElement && control.list)) {
@@ -361,7 +362,25 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
           .map(el => el.textContent?.trim() ?? "").filter(Boolean).join(", ")
       }
     }
-    values.push(control instanceof HTMLInputElement && type === "file" ? control.files?.[0]?.name ?? "" :
+    // File value from the board UI, not only the input: Greenhouse
+    // uploads to S3 and may clear the input while showing the filename
+    // in the field container. Counting the input alone (or counting a
+    // planned upload as verified) let "Resume/CV is required" reach
+    // submit while pre-submit said 18/18 (Tailscale, 30 Dec 2026).
+    let fileValue = ""
+    if (type === "file") {
+      fileValue = (control as HTMLInputElement).files?.[0]?.name ?? ""
+      if (!fileValue) {
+        let node: Element | null = control
+        for (let depth = 0; depth < 6 && node?.parentElement && !fileValue; depth++) {
+          node = node.parentElement
+          if (node.querySelectorAll('input[type="file"]').length > 1) break
+          const match = (node.textContent ?? "").match(/[\w][\w .()-]*\.(?:pdf|docx?|txt|rtf)\b/i)
+          if (match) fileValue = match[0].trim()
+        }
+      }
+    }
+    values.push(type === "file" ? fileValue :
       control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
       type === "combobox" ? comboValue : control.value)
   }
@@ -552,7 +571,13 @@ export function validationErrors(): FieldError[] {
     // empty or flagged, so a correctly filled field is not "fixed".
     if (!flagged && el.value) continue
     const labelEl = el.id ? document.querySelector(`label[for=${JSON.stringify(el.id)}]`) : null
-    const label = clean(labelEl?.textContent ?? "") ||
+    // Greenhouse file labels read "Attach"; the id names the field, and
+    // the board message itself ("Resume/CV is required", "Cover Letter
+    // is required") identifies it when the container holds several
+    // controls (file + textarea + buttons) and the climb above stops.
+    const idLabel = /cover/i.test(el.id) ? "Cover Letter"
+      : /resume|cv/i.test(el.id) ? "Resume/CV" : ""
+    const label = idLabel || clean(labelEl?.textContent ?? "") ||
       clean(el.closest("label")?.textContent ?? "") ||
       clean(el.getAttribute("aria-label") ?? "") ||
       clean(el.placeholder ?? "") || clean(el.name ?? "") || type || "field"
@@ -564,6 +589,24 @@ export function validationErrors(): FieldError[] {
     if (seen.has(key)) continue
     seen.add(key)
     out.push({ label: cleanLabel, message, ...(el.id && { id: el.id }), ...(el.name && { name: el.name }) })
+    if (out.length >= 10) break
+  }
+  // Standalone board messages: "Resume/CV is required" / "Cover Letter
+  // is required" rendered in a section whose container holds several
+  // controls, so the per-control climb never reaches the error element.
+  // The message names the field - classify it as a field error so the
+  // agent refills/asks on the same page instead of generic unconfirmed.
+  for (const err of Array.from(document.querySelectorAll(
+    '[role="alert"], [class*="error" i], [class*="invalid" i]'))) {
+    const text = clean(err.textContent ?? "")
+    if (!text || !visible(err)) continue
+    const match = text.match(/^(.{2,60}?)\s+is required\.?$/i)
+    if (!match) continue
+    const label = clean(match[1]!)
+    const key = label + "|" + text
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ label, message: text.slice(0, 200) })
     if (out.length >= 10) break
   }
   return out
