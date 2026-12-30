@@ -13,7 +13,7 @@ interface Run {
   waitingUntil?: string | null
   takeoverShot?: string | null; takeoverUntil?: string | null
   prefilled?: { url: string; board: string; fields: string[];
-    resumeFileName: string | null } | null
+    resumeFileName: string | null; bookmarklet: string; script: string } | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -47,25 +47,44 @@ function elapsed(createdAt: string|undefined, now: number){
   return `${Math.floor(m/60)}h ${m%60}m ago`
 }
 
-// Alternative to the live view: official board form with the agent's
-// filled fields carried in URL parameters. Boards honour different
-// parameters, and a resume file can never travel in a URL - say both
-// plainly, and offer the exact saved resume for upload there.
+// Alternative to the live view. The official form link opens EMPTY
+// (Lever and other boards ignore field values in the URL - verified
+// live 30 Dec 2026), so fields are filled by a one-click autofill
+// bookmark the user runs on the official form itself. Resume file
+// cannot travel in a link or script: download + upload it there.
 function FilledFormLink({ run }: { run: Run }) {
+  const [copied, setCopied] = useState(false)
   if (!run.prefilled) return null
+  const prefilled = run.prefilled
+  async function copyScript() {
+    try { await navigator.clipboard.writeText(prefilled.script); setCopied(true) }
+    catch { setCopied(false) }
+  }
   return (
-    <div className="mt-2">
-      <div className="flex flex-wrap gap-2">
-        <a className="secondary px-4 py-2" href={run.prefilled.url}
-          target="_blank" rel="noopener noreferrer">Open filled form</a>
+    <div className="mt-2 rounded-lg border border-neutral-800 p-3">
+      <p className="text-sm font-semibold">Fill the official form yourself in 1 click</p>
+      <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
+        <li>Drag this button to your bookmarks bar (one time only):{" "}
+          <a className="secondary inline-block cursor-grab px-3 py-1"
+            ref={el => { if (el) el.setAttribute("href", prefilled.bookmarklet) }}
+            onClick={event => event.preventDefault()}
+            title="Drag me to the bookmarks bar">Jobsmith autofill</a>
+        </li>
+        <li>Open the official {prefilled.board} form (it opens empty — that is normal).</li>
+        <li>On that form, click the <strong>Jobsmith autofill</strong> bookmark. It fills: {prefilled.fields.join(", ")}, plus your saved answers where the question matches. A box on the form lists exactly what it filled — check every field.</li>
+        <li>Download your resume here and upload {prefilled.resumeFileName ?? "it"} on that form yourself — a file cannot be sent in a link.</li>
+        <li>Solve the CAPTCHA and submit yourself. Autofill never submits.</li>
+      </ol>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <a className="secondary px-4 py-2" href={prefilled.url}
+          target="_blank" rel="noopener noreferrer">Open official form</a>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
+        <button type="button" className="secondary px-4 py-2" onClick={copyScript}>
+          {copied ? "Autofill script copied ✓" : "Copy autofill script"}</button>
       </div>
       <p className="mt-1 text-xs text-neutral-400">
-        Opens the official {run.prefilled.board} form with these fields filled:{" "}
-        {run.prefilled.fields.join(", ")}. Check them there — boards honour
-        different link fields. Resume cannot be sent in a link: upload{" "}
-        {run.prefilled.resumeFileName ?? "your resume"} yourself on that form,
-        then solve the CAPTCHA and submit.
+        No bookmarks bar? Copy the script, open the official form, press
+        Cmd+Option+J, type allow pasting if Chrome asks, paste and press Enter.
       </p>
     </div>
   )
@@ -357,7 +376,7 @@ export function PaidPanel() {
                         <img src={run.takeoverShot} alt="Live view of your filled application form with CAPTCHA" draggable={false} className="block w-full select-none rounded-lg border border-neutral-700" />
                       </button>
                     : <p className="mt-2 text-sm text-neutral-300">Loading the live filled form…</p>}
-                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted. Or open the filled official form instead:</p>
+                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted. Or fill the official form yourself:</p>
                   <FilledFormLink run={run} />
                 </div>
               )}

@@ -451,41 +451,106 @@ test("captcha takeover actions validated and bounded (Task 75)", async () => {
   assert.equal(takeoverClickPoint(10, 10, { left: 0, top: 0, width: 0, height: 10 }), null)
 })
 
-test("prefilled official link carries agent-filled fields per board (Task 76)", async () => {
+test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async () => {
   const { prefilledApplyUrl, resumeDownload } = await import("../lib/paid/prefill.ts")
   const profile = { name: "Sam Example", email: "sam@example.test",
     phone: "+91 99999 99999", location: "Gurugram, Haryana",
     links: ["https://www.linkedin.com/in/sam", "https://github.com/sam",
       "https://sam.dev"], resumeFileName: "Sam_Resume.pdf" }
-  const saved = [{ question: "Current company", value: "Nscon" }]
+  const saved = [
+    { question: "Current company", value: "Nscon" },
+    { question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore?", value: "Yes" },
+    { question: "Notice Period", value: "0" },
+    { question: "Instruction: Hevo — SDE I", value: "secret instruction" },
+  ]
   const lever = prefilledApplyUrl(
     "https://jobs.lever.co/hevodata/abc/apply?lever-source=Jobsmith", profile, saved)!
-  const leverUrl = new URL(lever.url)
   assert.equal(lever.board, "Lever")
-  assert.equal(leverUrl.searchParams.get("name"), "Sam Example")
-  assert.equal(leverUrl.searchParams.get("email"), "sam@example.test")
-  assert.equal(leverUrl.searchParams.get("org"), "Nscon")
-  assert.equal(leverUrl.searchParams.get("urls[LinkedIn]"), "https://www.linkedin.com/in/sam")
-  assert.equal(leverUrl.searchParams.get("urls[GitHub]"), "https://github.com/sam")
+  // Honest link: plain official URL, NO field values in it (Lever
+  // ignores URL fields - the form opens empty until autofill runs).
+  const leverUrl = new URL(lever.url)
+  assert.equal(leverUrl.searchParams.get("name"), null)
+  assert.equal(leverUrl.searchParams.get("email"), null)
   assert.equal(leverUrl.searchParams.get("lever-source"), "Jobsmith")
-  assert.ok(lever.fields.includes("Current company"))
-  assert.equal(lever.resumeFileName, "Sam_Resume.pdf")
-  const gh = new URL(prefilledApplyUrl(
-    "https://job-boards.greenhouse.io/acme/jobs/1?gh_src=x", profile)!.url)
-  assert.equal(gh.searchParams.get("first_name"), "Sam")
-  assert.equal(gh.searchParams.get("last_name"), "Example")
-  assert.equal(gh.searchParams.get("gh_src"), "x")
-  const ashby = new URL(prefilledApplyUrl(
-    "https://jobs.ashbyhq.com/acme/abc/application", profile)!.url)
-  assert.equal(ashby.searchParams.get("_systemfield_email"), "sam@example.test")
-  const workable = new URL(prefilledApplyUrl(
-    "https://apply.workable.com/acme/j/ABC/apply", profile)!.url)
-  assert.equal(workable.searchParams.get("firstname"), "Sam")
-  // Only official board hosts over https; anything else gets no link.
+  assert.ok(lever.bookmarklet.startsWith("javascript:"))
+  assert.equal(decodeURIComponent(lever.bookmarklet.slice("javascript:".length)), lever.script)
+  assert.ok(!lever.script.includes("secret instruction"))
   assert.equal(prefilledApplyUrl("https://evil.example/apply", profile), null)
   assert.equal(prefilledApplyUrl("http://jobs.lever.co/a/b/apply", profile), null)
   assert.equal(prefilledApplyUrl("https://jobs.lever.co.evil.example/a/apply", profile), null)
   assert.equal(prefilledApplyUrl("not a url", profile), null)
+
+  // Lever-shaped fixture in a minimal fake DOM (no Chromium on this
+  // machine): same field names/labels as the live Hevo Lever form.
+  type El = Record<string, any>
+  const mk = (props: El): El => ({ tagName: "INPUT", type: "text", value: "",
+    name: "", id: "", checked: false, label: "", wrap: "", question: "",
+    getAttribute(k: string) { return this[k] ?? null },
+    closest(sel: string) {
+      if (sel === "label") return this.wrap ? { textContent: this.wrap } : null
+      return this.question ? { textContent: this.question } : null
+    },
+    dispatchEvent() { return true },
+    click() { this.checked = !this.checked },
+    ...props })
+  const els: El[] = [
+    mk({ name: "resume", type: "file", label: "Resume/CV" }),
+    mk({ name: "name", label: "Full name ✱" }),
+    mk({ name: "email", type: "email", label: "Email ✱" }),
+    mk({ name: "phone", type: "tel", label: "Phone ✱" }),
+    mk({ name: "location", label: "Current location" }),
+    mk({ name: "org", label: "Current company" }),
+    mk({ name: "urls[LinkedIn]", label: "LinkedIn URL" }),
+    mk({ name: "urls[GitHub]", label: "GitHub URL" }),
+    mk({ name: "urls[Portfolio]", label: "Portfolio URL" }),
+    mk({ name: "cards[abc][field0]", label: "Notice Period ✱" }),
+    mk({ name: "cards[abc][field1]", type: "radio", value: "Yes",
+      wrap: "Yes", question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore? Yes No" }),
+    mk({ name: "cards[abc][field1]", type: "radio", value: "No",
+      wrap: "No", question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore? Yes No" }),
+    mk({ name: "password", type: "password", label: "Password" }),
+    mk({ name: "captcha", label: "CAPTCHA verification code" }),
+    mk({ name: "already", label: "Email (already typed)", value: "keep@me.test" }),
+  ]
+  const byName = (n: string) => els.find(el => el.name === n)!
+  const banner: El = { children: [] as El[], setAttribute() {},
+    appendChild(c: El) { this.children.push(c) }, remove() {} }
+  const fakeDocument = {
+    querySelectorAll: () => els,
+    querySelector: (sel: string) => {
+      const m = sel.match(/label\[for="([^"]+)"\]/)
+      const el = m && els.find(e => e.id === m[1])
+      return el ? { textContent: el.label } : null
+    },
+    getElementById: () => null,
+    createElement: () => ({ ...banner, children: [] }),
+    body: { appendChild(box: El) { (fakeDocument as El).banner = box } },
+  }
+  // labelOf reads wrap/question text; expose the label as question text.
+  for (const el of els) if (!el.question) el.question = el.label
+  const fakeWindow: El = { HTMLInputElement: class {}, HTMLTextAreaElement: class {} }
+  const run = new Function("document", "window", "Event",
+    `return ${lever.script}`)
+  const summary = run(fakeDocument, fakeWindow, class { type: string; constructor(type: string) { this.type = type } })
+  assert.equal(byName("name").value, "Sam Example")
+  assert.equal(byName("email").value, "sam@example.test")
+  assert.equal(byName("phone").value, "+91 99999 99999")
+  assert.equal(byName("location").value, "Gurugram, Haryana")
+  assert.equal(byName("org").value, "Nscon")
+  assert.equal(byName("urls[LinkedIn]").value, "https://www.linkedin.com/in/sam")
+  assert.equal(byName("urls[GitHub]").value, "https://github.com/sam")
+  assert.equal(byName("urls[Portfolio]").value, "https://sam.dev")
+  assert.equal(byName("cards[abc][field0]").value, "0")
+  assert.equal(els[10]!.checked, true)   // Yes radio
+  assert.equal(els[11]!.checked, false)  // No radio untouched
+  assert.equal(byName("password").value, "")
+  assert.equal(byName("captcha").value, "")
+  assert.equal(byName("resume").value, "")
+  assert.equal(byName("already").value, "keep@me.test")
+  assert.ok(summary.filled.includes("Full name"))
+  assert.ok(summary.filled.length >= 9, JSON.stringify(summary))
+  assert.ok((fakeDocument as El).banner.textContent.includes("Nothing was submitted"))
+
   const file = resumeDownload({ resumeFileName: 'Sam "Resume".pdf',
     resumeData: Buffer.from("pdf-bytes").toString("base64"),
     resumeMediaType: "application/pdf" })!

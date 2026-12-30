@@ -1,75 +1,217 @@
-// Prefilled official apply link (Mayank, 30 Dec 2026): alternative to
-// the live captcha takeover - open the official board form with the
-// fields the agent filled carried in URL parameters, solve the captcha
-// there, submit. Boards differ in which parameters they honour, so the
-// tracker says exactly which fields were put in the link and that the
-// resume file can never travel in a URL (user uploads it there).
-// Only official board hosts, only the signed-in owner's own profile /
-// saved answers (built server-side in the queue route).
+// Official-form autofill (Mayank, 30 Dec 2026). Task 76 put the
+// agent's fields in URL parameters and called it "Open filled form" —
+// live on Lever the form opened EMPTY: boards ignore those parameters.
+// Real fix: a one-click autofill bookmarklet (drag to the bookmarks
+// bar once, click it on the official form) plus a copy-script
+// fallback. The script runs in the user's own browser on the official
+// form, fills fields from the signed-in owner's profile + saved
+// answers by label/name matching, shows exactly what it filled, and
+// never submits, never touches CAPTCHA/OTP/password/file fields.
+// The resume file still cannot travel in a link or script — the user
+// downloads it from the tracker and uploads it on that form.
 export interface PrefillProfile {
   name?: string | null; email?: string | null; phone?: string | null
   location?: string | null; links?: string[] | null
   resumeFileName?: string | null
 }
 export interface PrefilledLink {
+  // Plain official apply URL. It opens EMPTY — fields are filled by
+  // running `bookmarklet`/`script` on that page, not by the link.
   url: string; board: string; fields: string[]
   resumeFileName: string | null
+  bookmarklet: string; script: string
 }
 
-interface PrefillValues {
-  name: string; firstName: string; lastName: string; email: string
-  phone: string; location: string; company: string; linkedin: string
-  github: string; portfolio: string
-}
-const BOARDS: { host: RegExp; board: string;
-  params: (v: PrefillValues) => [string, string, string][] }[] = [
-  { host: /(^|\.)lever\.co$/i, board: "Lever", params: v => [
-    ["name", v.name, "Full name"], ["email", v.email, "Email"],
-    ["phone", v.phone, "Phone"], ["location", v.location, "Current location"],
-    ["org", v.company, "Current company"],
-    ["urls[LinkedIn]", v.linkedin, "LinkedIn URL"],
-    ["urls[GitHub]", v.github, "GitHub URL"],
-    ["urls[Portfolio]", v.portfolio, "Portfolio URL"],
-  ] },
-  { host: /(^|\.)greenhouse\.io$/i, board: "Greenhouse", params: v => [
-    ["first_name", v.firstName, "First name"], ["last_name", v.lastName, "Last name"],
-    ["email", v.email, "Email"], ["phone", v.phone, "Phone"],
-    ["location", v.location, "Location"],
-    ["linkedin_profile", v.linkedin, "LinkedIn URL"],
-  ] },
-  { host: /(^|\.)ashbyhq\.com$/i, board: "Ashby", params: v => [
-    ["name", v.name, "Name"], ["email", v.email, "Email"],
-    ["phone", v.phone, "Phone"],
-    ["_systemfield_name", v.name, "Name"], ["_systemfield_email", v.email, "Email"],
-    ["_systemfield_phone", v.phone, "Phone"],
-    ["linkedinUrl", v.linkedin, "LinkedIn URL"],
-    ["githubUrl", v.github, "GitHub URL"],
-  ] },
-  { host: /(^|\.)workable\.com$/i, board: "Workable", params: v => [
-    ["firstname", v.firstName, "First name"], ["lastname", v.lastName, "Last name"],
-    ["email", v.email, "Email"], ["phone", v.phone, "Phone"],
-    ["address", v.location, "Address"],
-  ] },
-  { host: /(^|\.)smartrecruiters\.com$/i, board: "SmartRecruiters", params: v => [
-    ["firstName", v.firstName, "First name"], ["lastName", v.lastName, "Last name"],
-    ["email", v.email, "Email"], ["phoneNumber", v.phone, "Phone"],
-    ["location", v.location, "Location"],
-  ] },
-  { host: /(^|\.)recruitee\.com$/i, board: "Recruitee", params: v => [
-    ["name", v.name, "Full name"], ["email", v.email, "Email"],
-    ["phone", v.phone, "Phone"],
-  ] },
-  { host: /(^|\.)headcountlabs\.com$/i, board: "Headcount", params: v => [
-    ["name", v.name, "Full name"], ["email", v.email, "Email"],
-    ["phone", v.phone, "Phone"], ["linkedin", v.linkedin, "LinkedIn URL"],
-  ] },
+const BOARDS: { host: RegExp; board: string }[] = [
+  { host: /(^|\.)lever\.co$/i, board: "Lever" },
+  { host: /(^|\.)greenhouse\.io$/i, board: "Greenhouse" },
+  { host: /(^|\.)ashbyhq\.com$/i, board: "Ashby" },
+  { host: /(^|\.)workable\.com$/i, board: "Workable" },
+  { host: /(^|\.)smartrecruiters\.com$/i, board: "SmartRecruiters" },
+  { host: /(^|\.)recruitee\.com$/i, board: "Recruitee" },
+  { host: /(^|\.)headcountlabs\.com$/i, board: "Headcount" },
 ]
 
 function savedValue(saved: { question: string; value: string }[],
   pattern: RegExp): string {
-  // Newest saved answer wins (rows arrive newest-first from the route,
-  // but do not depend on it for a single match).
   return saved.find(item => pattern.test(item.question))?.value.trim() ?? ""
+}
+
+interface AutofillRule { label: string; value: string; match: string; not?: string }
+
+// The script body. Written as a plain string so the exact same code
+// is the bookmarklet, the copy-script, and what the fixture test runs.
+// DOM surface is deliberately small: querySelectorAll inputs, label
+// lookup, native value setter + input/change events (React boards),
+// select/radio/checkbox option matching, and a summary banner.
+const AUTOFILL_BODY = `
+var DATA = __DATA__;
+function norm(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
+function labelOf(el,optionOnly){
+  var parts=[];
+  if(optionOnly){
+    var w=el.closest?el.closest("label"):null;
+    if(w)parts.push(w.textContent);
+    parts.push(el.getAttribute&&el.getAttribute("aria-label"));
+    parts.push(el.value);
+    return parts.filter(Boolean).join(" ");
+  }
+  if(el.id){var l=document.querySelector('label[for="'+el.id+'"]');if(l)parts.push(l.textContent)}
+  var wrap=el.closest?el.closest("label"):null;
+  if(wrap)parts.push(wrap.textContent);
+  var q=el.closest?el.closest(".application-question,.application-field,[class*=question],[class*=field]"):null;
+  if(q&&q.textContent&&q.textContent.length<300)parts.push(q.textContent);
+  parts.push(el.getAttribute&&el.getAttribute("aria-label"));
+  parts.push(el.getAttribute&&el.getAttribute("placeholder"));
+  parts.push(el.name);parts.push(el.id);
+  return parts.filter(Boolean).join(" ");
+}
+function setValue(el,value){
+  try{
+    var proto=el.tagName==="TEXTAREA"?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;
+    var setter=Object.getOwnPropertyDescriptor(proto,"value").set;
+    setter.call(el,value);
+  }catch(e){el.value=value}
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+}
+function fillSelect(el,value){
+  var want=norm(value),opts=el.options||[];
+  for(var i=0;i<opts.length;i++){
+    if(norm(opts[i].text)===want||norm(opts[i].value)===want){
+      el.selectedIndex=i;el.value=opts[i].value;
+      el.dispatchEvent(new Event("input",{bubbles:true}));
+      el.dispatchEvent(new Event("change",{bubbles:true}));
+      return true;
+    }
+  }
+  for(var j=0;j<opts.length;j++){
+    if(want&&norm(opts[j].text).indexOf(want)>-1){
+      el.selectedIndex=j;el.value=opts[j].value;
+      el.dispatchEvent(new Event("change",{bubbles:true}));
+      return true;
+    }
+  }
+  return false;
+}
+var filled=[],skipped=[];
+var els=Array.prototype.slice.call(document.querySelectorAll("input,textarea,select"));
+var used={};
+function claim(el,label,value){
+  var type=(el.type||"").toLowerCase();
+  if(type==="radio"||type==="checkbox"){
+    var want=norm(value),hay=norm(labelOf(el,true));
+    var yes=/^(yes|y|true|agree|i agree|comfortable)/.test(want);
+    var match=hay.indexOf(want)>-1||(yes&&/\\byes\\b/.test(hay))||(!yes&&want==="no"&&/\\bno\\b/.test(hay));
+    if(!match)return false;
+    if(!el.checked){if(el.click)el.click();else el.checked=true}
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+    filled.push(label);return true;
+  }
+  if(el.tagName==="SELECT"){
+    if(el.value&&String(el.value).trim()){skipped.push(label+" (already filled)");return true}
+    if(fillSelect(el,value)){filled.push(label);return true}
+    return false;
+  }
+  if(el.value&&String(el.value).trim()){skipped.push(label+" (already filled)");return true}
+  setValue(el,value);filled.push(label);return true;
+}
+els.forEach(function(el,i){
+  var type=(el.type||"text").toLowerCase();
+  if(["hidden","password","file","submit","button","image","reset"].indexOf(type)>-1)return;
+  if(el.getAttribute&&el.getAttribute("tabindex")==="-1")return;
+  var hay=labelOf(el)+" | "+(el.name||"")+" "+(el.id||""),nhay=norm(hay);
+  if(/captcha|otp|one time|password|honeypot|verification code/.test(nhay))return;
+  for(var r=0;r<DATA.rules.length;r++){
+    var rule=DATA.rules[r];
+    if(new RegExp(rule.match,"i").test(hay)&&!(rule.not&&new RegExp(rule.not,"i").test(hay))){
+      if(claim(el,rule.label,rule.value)){used[i]=1;return}
+    }
+  }
+  // Saved screening answers: strong question/label token overlap only.
+  var best=null,bestScore=0;
+  DATA.saved.forEach(function(item){
+    var qTokens=norm(item.question).split(" ").filter(function(t){return t.length>2});
+    if(!qTokens.length)return;
+    var hit=qTokens.filter(function(t){return nhay.indexOf(t)>-1}).length;
+    var score=hit/qTokens.length;
+    if(score>bestScore){bestScore=score;best=item}
+  });
+  if(best&&bestScore>=0.6&&claim(el,best.question,best.value))used[i]=1;
+});
+var summary={filled:filled,skipped:skipped};
+window.__jobsmithAutofill=summary;
+if(document.body&&document.createElement){
+  var old=document.getElementById&&document.getElementById("jobsmith-autofill");
+  if(old&&old.remove)old.remove();
+  var box=document.createElement("div");
+  box.id="jobsmith-autofill";
+  box.setAttribute("style","position:fixed;top:12px;right:12px;z-index:2147483647;max-width:340px;background:#111;color:#fff;padding:14px 16px;border-radius:12px;font:14px/1.5 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.35)");
+  box.textContent="Jobsmith autofill: filled "+filled.length+" field(s)"+(filled.length?": "+filled.join(", "):"")+". Check every field. Upload your resume yourself, solve the CAPTCHA, then submit. Nothing was submitted.";
+  var close=document.createElement("button");
+  close.textContent="Close";
+  close.setAttribute("style","display:block;margin-top:10px;padding:6px 12px;border-radius:8px;border:0;cursor:pointer");
+  close.onclick=function(){box.remove()};
+  box.appendChild(close);
+  document.body.appendChild(box);
+}
+return summary;
+`
+
+export function autofillScript(profile: PrefillProfile,
+  saved: { question: string; value: string }[] = []):
+  { script: string; bookmarklet: string; fields: string[] } | null {
+  const links = (profile.links ?? []).map(link =>
+    /^https?:\/\//i.test(link) ? link : "https://" + link)
+  const name = (profile.name ?? "").trim()
+  const [firstName, ...rest] = name.split(/\s+/)
+  const values = {
+    name, firstName: firstName ?? "", lastName: rest.join(" "),
+    email: (profile.email ?? "").trim(),
+    phone: (profile.phone ?? "").trim(),
+    location: (profile.location ?? "").trim() ||
+      savedValue(saved, /current location|where (?:are you|do you) (?:based|live)/i),
+    company: savedValue(saved, /current (?:company|employer|organization|organisation)/i),
+    linkedin: links.find(l => /linkedin\.com/i.test(l)) ?? savedValue(saved, /linkedin/i),
+    github: links.find(l => /github\.com/i.test(l)) ?? savedValue(saved, /github/i),
+    portfolio: links.find(l => !/linkedin\.com|github\.com/i.test(l)) ??
+      savedValue(saved, /portfolio|personal (?:website|site)/i),
+  }
+  // Order matters: first/last before full name, LinkedIn/GitHub before
+  // a generic website field. Match runs on label+aria+placeholder+
+  // name+id, so Lever's name="urls[LinkedIn]" / name="org" hit too.
+  const allRules: AutofillRule[] = [
+    { label: "First name", value: values.firstName, match: "first[ _-]?name|given name" },
+    { label: "Last name", value: values.lastName, match: "last[ _-]?name|surname|family name" },
+    { label: "Full name", value: values.name, match: "full[ _-]?name|your name|candidate name|\\| name( |\\||$)|_systemfield_name", not: "company|employer|school|university|referr" },
+    { label: "Email", value: values.email, match: "e-?mail", not: "reference|manager|referr" },
+    { label: "Phone", value: values.phone, match: "phone|mobile|contact number|whatsapp", not: "emergency|reference" },
+    { label: "LinkedIn URL", value: values.linkedin, match: "linkedin" },
+    { label: "GitHub URL", value: values.github, match: "github" },
+    { label: "Portfolio URL", value: values.portfolio, match: "portfolio|personal (website|site)|website|blog" },
+    { label: "Current company", value: values.company, match: "current (company|employer|organi[sz]ation)|\\borg\\b|company name" },
+    { label: "Current location", value: values.location, match: "current location|where are you (based|located)|\\blocation\\b|\\bcity\\b", not: "preferred|job location|work location" },
+  ]
+  const rules = allRules.filter(rule => rule.value)
+  if (!rules.length) return null
+  const seen = new Set<string>()
+  const savedAnswers = saved
+    .filter(item => item.question.trim() && item.value.trim())
+    .filter(item => !/^instruction:/i.test(item.question.trim()))
+    .filter(item => !/captcha|otp|password|verification code/i.test(item.question))
+    .filter(item => {
+      const key = item.question.trim().toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key); return true
+    })
+    .slice(0, 60)
+    .map(item => ({ question: item.question.trim().slice(0, 200),
+      value: item.value.trim().slice(0, 500) }))
+  const data = JSON.stringify({ rules, saved: savedAnswers })
+    .replace(/</g, "\\u003c")
+  const script = `(function(){${AUTOFILL_BODY.replace("__DATA__", data)}})()`
+  return { script, fields: rules.map(rule => rule.label),
+    bookmarklet: "javascript:" + encodeURIComponent(script) }
 }
 
 export function prefilledApplyUrl(applyUrl: string, profile: PrefillProfile,
@@ -79,38 +221,16 @@ export function prefilledApplyUrl(applyUrl: string, profile: PrefillProfile,
   if (url.protocol !== "https:") return null
   const board = BOARDS.find(b => b.host.test(url.hostname))
   if (!board) return null
-  const links = (profile.links ?? []).map(link =>
-    /^https?:\/\//i.test(link) ? link : "https://" + link)
-  const name = (profile.name ?? "").trim()
-  const [firstName, ...rest] = name.split(/\s+/)
-  const values: PrefillValues = {
-    name, firstName: firstName ?? "", lastName: rest.join(" "),
-    email: (profile.email ?? "").trim(),
-    phone: (profile.phone ?? "").trim(),
-    location: (profile.location ?? "").trim() ||
-      savedValue(saved, /current location|where (?:are you|do you) (?:based|live)/i),
-    company: savedValue(saved, /current (?:company|employer|organization|organisation)/i),
-    linkedin: links.find(l => /linkedin\.com/i.test(l)) ??
-      savedValue(saved, /linkedin/i),
-    github: links.find(l => /github\.com/i.test(l)) ??
-      savedValue(saved, /github/i),
-    portfolio: links.find(l => !/linkedin\.com|github\.com/i.test(l)) ??
-      savedValue(saved, /portfolio|personal (?:website|site)/i),
-  }
-  const fields: string[] = []
-  for (const [param, value, label] of board.params(values)) {
-    if (!value) continue
-    url.searchParams.set(param, value)
-    if (!fields.includes(label)) fields.push(label)
-  }
-  if (!fields.length) return null
-  return { url: url.href, board: board.board, fields,
-    resumeFileName: profile.resumeFileName?.trim() || null }
+  const autofill = autofillScript(profile, saved)
+  if (!autofill) return null
+  return { url: url.href, board: board.board, fields: autofill.fields,
+    resumeFileName: profile.resumeFileName?.trim() || null,
+    bookmarklet: autofill.bookmarklet, script: autofill.script }
 }
 
 // Owner-only resume download so the user can upload the exact file the
-// agent used on the prefilled official form. Filename is sanitized for
-// the Content-Disposition header; bytes come from the saved base64.
+// agent used on the official form. Filename is sanitized for the
+// Content-Disposition header; bytes come from the saved base64.
 export function resumeDownload(profile: {
   resumeFileName?: string | null; resumeData?: string | null
   resumeMediaType?: string | null

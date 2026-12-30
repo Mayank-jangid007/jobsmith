@@ -1678,3 +1678,26 @@ production build pass. Live refresh count recorded after deploy.
   moves the page, centred click solves, agent submits; timeout
   fixture exact paused captcha; queue frame-coalescing test; web
   click-mapping + prefilled-link tests. Typecheck pass.
+## 2026-12-30 — Task 77 autofill bookmarklet (Open filled form was empty)
+- Live user report: clicked "Open filled form" on Hevo Lever, form
+  opened EMPTY. Task 76 URL parameters are ignored by Lever; the
+  tracker copy claiming filled fields was wrong.
+- Fix: link is now the plain official URL and copy says it opens
+  empty. Real fill = one-click "Jobsmith autofill" bookmarklet
+  (drag to bookmarks bar once, click on the official form) + copy-
+  script fallback (Cmd+Option+J paste). Script fills by label/name
+  matching from owner profile + saved answers (Instruction: rows and
+  captcha/otp/password questions excluded), native setter + input/
+  change events, select/radio/checkbox matching, never overwrites
+  already-filled fields, never touches file/password/captcha/otp,
+  never submits; on-form banner lists exactly what it filled and
+  says upload resume + solve captcha + submit yourself.
+- Verification: Lever-shaped fixture test (fake DOM, no Chromium on
+  this machine - download fails) fills name/email/phone/location/
+  org/LinkedIn/GitHub/Portfolio/notice period + Yes radio only;
+  password/captcha/file/already-filled untouched; banner shown.
+  Fixture caught a real bug: radio claim matched the whole question
+  container, checking both Yes and No - fixed to option label only.
+  Typecheck pass, full suite 219 tests (157 pass, 62 skip, 0 fail),
+  production build pass. Live Lever click by Mayank is the remaining
+  proof - not claimed until he runs it.
