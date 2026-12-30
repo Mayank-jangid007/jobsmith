@@ -416,6 +416,27 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         }
         return ""
       }).catch(() => "")
+      // A saved/profile Yes/No is often not the board's option wording:
+      // Tailscale "have you used Tailscale before?" offers "Yes, on my
+      // personal devices." / "I haven't used it, but I'm excited to
+      // learn more!" - no plain "No" option exists, so typing "No"
+      // filtered the react-select menu to "No options" and the run
+      // failed "no visible options" (30 Dec 2026). The same signature
+      // hit Phone — Country live (wanted "India+91", no visible
+      // options): typing first is fragile - a filter that matches
+      // nothing, or a click landing before hydration/re-render, leaves
+      // an empty menu. So: open the menu and pick from the unfiltered
+      // list first, type only if that fails, and clear + re-read the
+      // full list before giving up. Yes/No semantic picks must be
+      // unique - three different "Yes, ..." options is a guess, not a
+      // mapping, and stays unpicked.
+      const semantic = (option: string, wanted: string) => {
+        const w = norm(wanted)
+        if (["no", "false", "never", "not yet", "none"].includes(w))
+          return /^(?:no\b|not\b|never\b|none\b|i haven|haven'?t|have not|i have not|i don'?t|don'?t have)/i.test(option.trim())
+        if (["yes", "true"].includes(w)) return /^yes\b/i.test(option.trim())
+        return false
+      }
       const pickOne = async (wanted: string): Promise<boolean> => {
         const alpha = wanted.replace(/\+?\d[\d\s-]*$/g, "").trim()
         const dial = wanted.match(/\+?\d[\d\s-]*$/)?.[0]?.trim()
@@ -423,7 +444,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           norm(wanted).split(" ").find(t => /[a-z]/.test(t)) ?? wanted].filter(Boolean) as string[])]
         const verified = async () => {
           const chosen = await selectedText()
-          if (chosen && chosen.split(",").some(part => matches(part, wanted))) return true
+          if (chosen && chosen.split(",").some(part =>
+            matches(part, wanted) || semantic(part, wanted))) return true
           const typed = await control.inputValue().catch(() => "")
           // Typed search text alone is not a selection: only a full
           // value left in a closed combobox counts here. The dial-code/
@@ -432,20 +454,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
             (await control.getAttribute("aria-expanded").catch(() => null)) !== "true"
         }
         let lastSeen = ""
-        for (const term of searches) {
-          await control.scrollIntoViewIfNeeded().catch(() => {})
-          await control.click({ timeout: 3_000 }).catch(async () => {
-            await control.evaluate(el => (el as HTMLElement).focus()).catch(() => {})
-          })
-          await control.press("Control+A").catch(() => {})
-          await control.press("Backspace").catch(() => {})
-          await control.pressSequentially(term, { delay: 30 }).catch(() => {})
-          // A click intercepted by a sticky header/menu can leave the
-          // react-select menu closed even though typing landed (typed
-          // "no", no options, expanded=null on Greenhouse Yes/No).
-          // ArrowDown is react-select's open-menu key; harmless if open.
-          await control.press("ArrowDown").catch(() => {})
-          // Options render async after typing; poll briefly for visible ones.
+        const visibleOptions = async () => {
+          // Options render async after opening/typing; poll briefly.
           let visible: { index: number; text: string }[] = []
           for (let waited = 0; waited < 2_500 && !visible.length; waited += 250) {
             await page.waitForTimeout(250)
@@ -457,46 +467,108 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
                 .filter(o => o.shown && o.text)
                 .map(({ index, text }) => ({ index, text }))).catch(() => [])
           }
-          // Exact/token-set match first; subset (dial-code/name-only)
-          // matches only when no exact option is offered.
+          if (visible.length)
+            lastSeen = visible.slice(0, 5).map(o => o.text).join(" | ")
+          return visible
+        }
+        const findHit = (visible: { index: number; text: string }[]) => {
+          // Exact/token-set first; subset (dial-code/name-only) next;
+          // unique Yes/No semantic last. A plain Yes/No wanted value
+          // must not subset-pick the first of several "Yes, ..." rows.
           const exact = visible.find(o => norm(o.text) === norm(wanted) ||
             tokenSet(o.text) === tokenSet(wanted))
-          const hit = exact ?? visible.find(o => matches(o.text, wanted))
-          lastSeen = visible.slice(0, 5).map(o => o.text).join(" | ") || "no visible options"
-          if (hit) {
-            const option = page.locator('[role="option"], [role="listbox"] li, .select__option')
-              .nth(hit.index)
-            // React-select commits on mousedown; a plain click can be
-            // intercepted by the menu overlay and silently do nothing.
-            // Try click, force click, then a real mousedown+click on the
-            // exact option element, verifying after each.
-            await option.click({ timeout: 3_000 }).catch(() => {})
-            await page.waitForTimeout(300)
-            if (await verified()) return true
-            await option.click({ timeout: 3_000, force: true }).catch(() => {})
-            await page.waitForTimeout(300)
-            if (await verified()) return true
-            await option.evaluate(el => {
-              for (const type of ["mousedown", "mouseup", "click"])
-                el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
-            }).catch(() => {})
-            await page.waitForTimeout(300)
-            if (await verified()) return true
+          if (exact) return exact
+          const yesNo = ["yes", "no", "true", "false"].includes(norm(wanted))
+          if (!yesNo) {
+            const subset = visible.find(o => matches(o.text, wanted))
+            if (subset) return subset
           }
+          const semanticHits = visible.filter(o => semantic(o.text, wanted))
+          return semanticHits.length === 1 ? semanticHits[0] : undefined
+        }
+        const clickHit = async (hit: { index: number; text: string }) => {
+          const option = page.locator('[role="option"], [role="listbox"] li, .select__option')
+            .nth(hit.index)
+          // React-select commits on mousedown; a plain click can be
+          // intercepted by the menu overlay and silently do nothing.
+          // Try click, force click, then a real mousedown+click on the
+          // exact option element, verifying after each.
+          await option.scrollIntoViewIfNeeded().catch(() => {})
+          await option.click({ timeout: 3_000 }).catch(() => {})
+          await page.waitForTimeout(300)
+          if (await verified()) return true
+          await option.click({ timeout: 3_000, force: true }).catch(() => {})
+          await page.waitForTimeout(300)
+          if (await verified()) return true
+          await option.evaluate(el => {
+            for (const type of ["mousedown", "mouseup", "click"])
+              el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+          }).catch(() => {})
+          await page.waitForTimeout(300)
+          return verified()
+        }
+        const openMenu = async () => {
+          await control.scrollIntoViewIfNeeded().catch(() => {})
+          await control.click({ timeout: 3_000 }).catch(async () => {
+            await control.evaluate(el => (el as HTMLElement).focus()).catch(() => {})
+          })
+          // A click intercepted by a sticky header/menu, or landing
+          // before hydration/resume-parse re-render, can leave the
+          // react-select menu closed. ArrowDown is react-select's
+          // open-menu key; harmless if already open.
+          if ((await control.getAttribute("aria-expanded").catch(() => null)) !== "true")
+            await control.press("ArrowDown").catch(() => {})
+        }
+        // Unfiltered list first: no typing, so no filter-to-none and no
+        // typed-text race. Country lists render every option in the DOM.
+        await openMenu()
+        {
+          const hit = findHit(await visibleOptions())
+          if (hit && await clickHit(hit)) return true
+        }
+        for (const term of searches) {
+          await openMenu()
+          await control.press("Control+A").catch(() => {})
+          await control.press("Backspace").catch(() => {})
+          await control.pressSequentially(term, { delay: 30 }).catch(() => {})
+          await control.press("ArrowDown").catch(() => {})
+          const visible = await visibleOptions()
+          const hit = findHit(visible)
+          if (hit && await clickHit(hit)) return true
           // Keyboard path (the documented Greenhouse recipe): type, then
           // ArrowDown+Enter - but only when the highlighted option is the
-          // wanted one. Blind Enter could commit a wrong country.
+          // wanted one. Blind Enter could commit a wrong country, and a
+          // plain "Yes" must not Enter-pick the first of several
+          // different "Yes, ..." options (relocate: "Yes, I live in the
+          // country" vs "Yes, I am willing to relocate" are different
+          // answers - ambiguous stays for the pre-submit question pause).
           const highlighted = await page.evaluate(() => {
             const el = document.querySelector(
               '[role="option"][aria-selected="true"], .select__option--is-focused, [role="option"].focused')
             return el?.textContent?.trim() ?? ""
           }).catch(() => "")
-          if (highlighted && matches(highlighted, wanted)) {
+          const yesNo = ["yes", "no", "true", "false"].includes(norm(wanted))
+          const semanticUnique = visible.filter(o => semantic(o.text, wanted)).length === 1
+          if (highlighted && (norm(highlighted) === norm(wanted) ||
+              tokenSet(highlighted) === tokenSet(wanted) ||
+              (!yesNo && matches(highlighted, wanted)) ||
+              (semantic(highlighted, wanted) && semanticUnique))) {
             await control.press("Enter").catch(() => {})
             await page.waitForTimeout(300)
             if (await verified()) return true
           }
         }
+        // Last resort: clear whatever search text filtered the menu to
+        // nothing and re-read the full unfiltered list once more.
+        await openMenu()
+        await control.press("Control+A").catch(() => {})
+        await control.press("Backspace").catch(() => {})
+        await control.press("ArrowDown").catch(() => {})
+        {
+          const hit = findHit(await visibleOptions())
+          if (hit && await clickHit(hit)) return true
+        }
+        if (!lastSeen) lastSeen = "no visible options"
         // Exact failure evidence in the tracker thread instead of a bare
         // field name: what options were visible and what value stuck.
         deps.onEvent?.("diagnostic", "Combobox check",
@@ -614,14 +686,29 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (shown === planned || norm(shown) === norm(planned)) return true
       if (digits(shown).length >= 7 && digits(shown) === digits(planned)) return true
       if ((type === "combobox" || type === "checkbox") && shown) {
+        // Whole-value Yes/No semantic first: the option text itself can
+        // contain commas, so the split below would break it apart.
+        const whole = norm(planned)
+        if ((["no", "false", "never", "not yet", "none"].includes(whole) &&
+              /^(?:no\b|not\b|never\b|none\b|i haven|haven t|have not|i have not|i don t|don t have)/.test(norm(shown))) ||
+            (["yes", "true"].includes(whole) && /^yes\b/.test(norm(shown)) &&
+              !/^yes\b.*\b(?:live|based|located)\b/.test(norm(shown))))
+          return true
         const subset = (a: string, b: string) => {
           const at = a.split(" ").filter(Boolean), bt = b.split(" ").filter(Boolean)
           return at.length > 0 && at.every(t => bt.includes(t))
         }
         const chosen = shown.split(",").map(norm).filter(Boolean)
         const wanted = planned.split(",").map(norm).filter(Boolean)
+        // Board Yes/No wording: planned "No" correctly shows as
+        // "I haven't used it, but I'm excited to learn more!" - the
+        // comma split leaves "i haven t used it" as the first part.
+        const semantic = (part: string, w: string) =>
+          (["no", "false", "never", "not yet", "none"].includes(w) &&
+            /^(?:no\b|not\b|never\b|none\b|i haven|haven t|have not|i have not|i don t|don t have)/.test(part)) ||
+          (["yes", "true"].includes(w) && part === "yes" && chosen.length === 1)
         return chosen.length > 0 && chosen.every(part =>
-          wanted.some(w => w === part || subset(part, w) || subset(w, part)))
+          wanted.some(w => w === part || subset(part, w) || subset(w, part) || semantic(part, w)))
       }
       return false
     }

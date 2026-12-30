@@ -402,7 +402,16 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       const chosen=value.split(",").map(normV).filter(Boolean)
       const wanted=exp.split(",").map(normV).filter(Boolean)
       const subset=(a:string,b:string)=>{const at2=a.split(" ").filter(Boolean),bt=b.split(" ").filter(Boolean);return at2.length>0&&at2.every(t=>bt.includes(t))}
-      if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")||subset(part,w)||subset(w,part)))) return []
+      // Board Yes/No wording differs from the saved answer: "No" picks
+      // "I haven't used it, but I'm excited to learn more!" on Tailscale
+      // Greenhouse. That correct pick is not a mismatch.
+      const semantic=(part:string,w:string)=>
+        (["no","false","never","not yet","none"].includes(w)&&
+          /^(?:no\b|not\b|never\b|none\b|i haven|haven t|have not|i have not|i don t|don t have)/.test(part))||
+        (["yes","true"].includes(w)&&/^yes\b/.test(part)&&!/^yes\b.*\b(?:live|based|located)\b/.test(part))
+      // Whole value first: option text can contain commas.
+      if(wanted.some(w=>semantic(normV(value),w))) return []
+      if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")||subset(part,w)||subset(w,part)||semantic(part,w)))) return []
     }
     return [oldField.text+" (got \""+value.slice(0,40)+"\")"]
   })

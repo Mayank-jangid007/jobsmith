@@ -1285,3 +1285,30 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Tests: root + web typecheck pass; web paid + agent queue tests pass
   incl. naye runProgress/latestScreenshot aur screenshot-before-complete
   ordering regression. Not live-verified until deploy.
+
+## Task 60 - Phone Country combobox no-visible-options + plain No wording (30 Dec 2026)
+- Live Tailscale Greenhouse run failed "Could not fill required field:
+  Phone — Country", wanted "India+91", no visible options. Local
+  small-agent dry-run against the real form (submit/upload POSTs
+  blocked, nothing submitted) showed Phone Country itself picks fine
+  in isolation, but the same "no visible options" signature hit
+  "have you used Tailscale before?": the board has no plain "No"
+  option ("I haven't used it, but I'm excited to learn more!"), so
+  typing the saved answer "No" filtered the react-select menu to
+  "No options". Typing-first is the fragile step for both.
+- Fix: combobox pick opens the menu and picks from the unfiltered
+  list first (exact/token, subset, unique Yes/No semantic), typed
+  searches only as fallback, then clear search + re-read full list
+  before failing; ArrowDown if click left menu closed. Unique
+  semantic Yes/No option counts as verified in pick verification,
+  pre-submit check and form read-back (whole-value check, option text
+  contains commas). Ambiguous multiple "Yes, ..." options never
+  first-pick (keyboard Enter guarded too) - pre-submit question pause
+  asks for the exact option.
+- Local real-form dry-run after fix: 17/17 filled fields verified in
+  pre-submit check (Phone — Country = +91, used-before = haven't
+  option), reached Submitting, submit POST blocked by harness so no
+  real submission; outcome unconfirmed by design.
+- Tests: new Task 60 regression (unfiltered pick + plain No mapping)
+  pass; agent + answers 52/52 pass in headless Chromium; root
+  typecheck pass. Not live-verified until deploy + tracker re-queue.

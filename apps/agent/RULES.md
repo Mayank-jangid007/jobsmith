@@ -126,6 +126,21 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   The picked option must match the answer exactly (normalized) or start
   with it as a phrase. Never fall back to the first option: a wrong
   country/city is worse than a pause.
+- Combobox pick order (Task 60, Tailscale Greenhouse): open the menu and
+  pick from the UNFILTERED list first - typing first is fragile (a
+  search that matches nothing filters the menu to "No options", and a
+  click/typing landing before hydration or resume-parse re-render
+  leaves no visible options; Phone — Country failed live exactly like
+  that, wanted "India+91"). Typed searches are the fallback, then clear
+  the search text and re-read the full list once more before failing.
+- A plain saved/profile Yes/No is often not the board's option wording
+  ("have you used Tailscale before?" offers "Yes, on my personal
+  devices." / "I haven't used it, but I'm excited to learn more!" - no
+  plain "No"). A UNIQUE semantic option (No -> haven't/never/not-yet
+  wording, Yes -> "Yes...") is the same answer and counts as verified
+  in pick verification, pre-submit check and read-back. Several
+  different "Yes, ..." options is ambiguous - never pick the first;
+  the pre-submit question pause asks the user for the exact option.
 - Password, OTP, captcha and verification-code fields are never
   answered by rules or Gemini.
 
@@ -462,6 +477,11 @@ regression test:
   exact-option click only, never first option; selected value may show
   only dial code (+91); dummy requiredInput is not a field; read-back
   climbs ancestors. Closed combobox options come from its own listbox.
+  Pick from the unfiltered menu first, type only as fallback, clear +
+  re-read full list before failing (Task 60: Tailscale Phone — Country
+  "India+91" no visible options live; plain "No" is not an option on
+  used-before questions - unique semantic option counts, ambiguous
+  "Yes, ..." options pause as a question, never first-pick).
 - Field ids starting with a digit or containing :/. (Ashby UUIDs):
   always [id="..."] attribute selector, never raw #id.
 - Resume upload: labels vary (Attach, Resume/CV); second resume field

@@ -565,6 +565,91 @@ test("react-select Phone Country and skills comboboxes select by typing (Task 43
   assert.deepEqual(JSON.parse(logs.at(-1)!), ["+91", "React|Node.js"])
 })
 
+test("combobox picks from unfiltered list and maps plain No to board wording (Task 60)", async t => {
+  if (!await hasBrowser(t)) return
+  // Tailscale Greenhouse, 30 Dec 2026: Phone — Country failed live with
+  // wanted "India+91", no visible options, and "have you used Tailscale
+  // before?" has no plain "No" option at all ("I haven't used it, but
+  // I'm excited to learn more!") - typing "No" filtered the menu to
+  // "No options". Pick from the unfiltered list first; a unique Yes/No
+  // semantic option is the same answer, verified in pre-submit check.
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  const logs: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") logs.push(event.text()) })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <fieldset><legend>Phone</legend>
+      <label for="country">Country</label>
+      <div class="select"><div class="select__control"><div class="select__value-container">
+        <span class="select__single-value" id="country-value"></span>
+        <div class="select__input-container">
+          <input id="country" role="combobox" aria-haspopup="listbox" aria-controls="country-lb" aria-required="true">
+        </div></div></div></div>
+      <div role="listbox" id="country-lb"></div></fieldset>
+      <label for="used">We're always curious - have you used Tailscale before?</label>
+      <div class="select"><div class="select__control"><div class="select__value-container">
+        <span class="select__single-value" id="used-value"></span>
+        <div class="select__input-container">
+          <input id="used" role="combobox" aria-haspopup="listbox" aria-controls="used-lb" aria-required="true">
+        </div></div></div></div>
+      <div role="listbox" id="used-lb"></div>
+      <button type="submit">Submit application</button></form>
+      <script>
+        const wire = (inputId, listId, valueId, items) => {
+          const input = document.getElementById(inputId), list = document.getElementById(listId)
+          const render = typed => {
+            list.innerHTML = ""
+            const shown = items.filter(i => i.toLowerCase().includes(typed.toLowerCase()))
+            if (!shown.length) {
+              const notice = document.createElement("div")
+              notice.className = "select__menu-notice"; notice.textContent = "No options"
+              list.append(notice); return
+            }
+            for (const item of shown) {
+              const option = document.createElement("div")
+              option.setAttribute("role", "option"); option.textContent = item
+              option.addEventListener("click", () => {
+                document.getElementById(valueId).textContent = item
+                input.value = ""; list.innerHTML = ""
+              })
+              list.append(option)
+            }
+          }
+          input.addEventListener("click", () => render(input.value))
+          input.addEventListener("keydown", event => {
+            if (event.key === "ArrowDown") { render(input.value); return }
+            setTimeout(() => render(input.value), 30)
+          })
+        }
+        wire("country", "country-lb", "country-value",
+          ["British Indian Ocean Territory +246", "India +91", "Indonesia +62"])
+        wire("used", "used-lb", "used-value",
+          ["Yes, on my personal devices.", "Yes, at work.",
+           "Yes, both personally and at work.",
+           "I haven't used it, but I'm excited to learn more!"])
+        document.forms[0].addEventListener("submit", event => {
+          event.preventDefault()
+          console.log(JSON.stringify([
+            document.getElementById("country-value").textContent,
+            document.getElementById("used-value").textContent]))
+          document.body.textContent = "Application received!"
+        })
+      </script>` })
+  }
+  const proof = await apply({ ...request,
+    profile: { ...request.profile, phone: "8875705668", location: "Gurugram, Haryana" },
+    saved: [...request.saved,
+      { userId: key.userId, question: "Phone — Country", value: "India+91" },
+      { userId: key.userId, question: "We're always curious - have you used Tailscale before?", value: "No" },
+    ] }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + " logs=" + logs.join(";"))
+  assert.deepEqual(JSON.parse(logs.at(-1)!),
+    ["India +91", "I haven't used it, but I'm excited to learn more!"])
+})
+
 test("common dropdown radio checkbox fields fill without sticking (Task 43)", async t => {
   if (!await hasBrowser(t)) return
   const { deps } = setup(t)
