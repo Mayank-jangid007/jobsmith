@@ -632,3 +632,41 @@ test("filled form inside Jobsmith: official host only, form posts to board, resu
   assert.match(csp, /frame-ancestors 'self'/)
   assert.ok(!/connect-src[^;]*'self'/.test(csp))
 })
+
+test("autofill extension: filled + submit on board origin (Task 92)", async () => {
+  const { extensionFiles, buildExtensionZip } =
+    await import("../lib/paid/extension.ts")
+  const manifest = JSON.parse(extensionFiles
+    .find(f => f.name.endsWith("manifest.json"))!.content)
+  assert.equal(manifest.manifest_version, 3)
+  assert.deepEqual(manifest.permissions, ["storage"])
+  const script = manifest.content_scripts[0]
+  // all_frames: fills the official embed iframe inside Jobsmith too,
+  // where the board CAPTCHA hostname check passes and submit works.
+  assert.equal(script.all_frames, true)
+  for (const host of ["lever.co", "greenhouse.io", "ashbyhq.com",
+    "workable.com", "smartrecruiters.com", "recruitee.com"])
+    assert.ok(script.matches.some((m: string) => m.includes(host)), host)
+  assert.ok(script.matches.some((m: string) =>
+    m.includes("jobsmith-roan.vercel.app")))
+  const content = extensionFiles
+    .find(f => f.name.endsWith("content.js"))!.content
+  assert.match(content, /attachResume/)
+  assert.match(content, /syncFromTracker/)
+  assert.match(content, /never touches CAPTCHA|Never submits/)
+  assert.ok(!/\.submit\(\)|requestSubmit/.test(content),
+    "extension must never submit")
+  assert.ok(!/eval\(|new Function/.test(content), "no remote/eval code")
+  // Repo copy under apps/extension stays identical to the zip source.
+  const { readFileSync } = await import("node:fs")
+  for (const file of extensionFiles) {
+    const name = file.name.split("/")[1]
+    assert.equal(readFileSync(
+      new URL(`../../extension/${name}`, import.meta.url), "utf8"),
+      file.content, name)
+  }
+  const zip = buildExtensionZip()
+  assert.equal(zip.readUInt32LE(0), 0x04034b50)
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50)
+  assert.equal(zip.readUInt16LE(zip.length - 22 + 10), 3)
+})

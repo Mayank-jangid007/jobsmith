@@ -99,6 +99,26 @@ function FilledFormLink({ run }: { run: Run }) {
             : "Open official form here (CAPTCHA works)"}</button>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
       </div>
+      <div className="mt-3 rounded-lg border border-emerald-900 p-3">
+        <p className="text-sm font-semibold">
+          Filled fields + submit together: Jobsmith Autofill extension</p>
+        <p className="mt-1 text-sm text-neutral-300">
+          One-time install, then every official form fills itself —
+          fields and resume — in a new tab or in the official form
+          here, where the CAPTCHA opens and submit works. You solve
+          the CAPTCHA and submit; it never submits itself.</p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
+          <li>Download and unzip the extension below.</li>
+          <li>Open chrome://extensions, turn on Developer mode,
+            click Load unpacked, select the unzipped folder.</li>
+          <li>Come back to this tracker once — it syncs your profile
+            and resume automatically.</li>
+          <li>Open the official form here or in a new tab: fields
+            arrive filled. Solve the CAPTCHA, press submit.</li>
+        </ol>
+        <a className="secondary mt-2 inline-block px-4 py-2"
+          href="/api/paid/extension">Download extension (.zip)</a>
+      </div>
       <p className="mt-2 text-sm text-neutral-300">
         CAPTCHA note: the filled form above runs on Jobsmith's domain, so
         some boards (Lever) refuse to open their CAPTCHA inside it. The

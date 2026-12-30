@@ -1905,3 +1905,21 @@ production build pass. Live refresh count recorded after deploy.
 - Verification: typecheck pass; full suite 222 tests 159 pass
   0 fail 63 skip; production build pass. Live Lever framing
   Mayank ke click par confirm hoga - claim nahi kiya.
+
+## Task 92 - Filled fields + submit together: extension (31 Dec 2026)
+- Prompt: Mayank - field filled aani chahiye aur submit hona chahiye.
+- Options: proxied filled form (CAPTCHA domain check kills submit,
+  Task 90), official embed (CAPTCHA works, cross-origin empty,
+  Task 91), bookmarklet (filled+submit on official tab, manual click,
+  resume manual), extension content script on board origin (auto
+  filled + resume, CAPTCHA runs, user submits) - best legal, no bypass.
+- Changed: MV3 extension (apps/extension, zip via owner-only
+  /api/paid/extension) - content script all_frames on board domains
+  + Jobsmith; tracker visit syncs profile/saved/resume to storage;
+  official form (tab or embed iframe) auto-fills + attaches resume,
+  banner exact, never submits/touches CAPTCHA. Tracker primary box
+  with install steps. No remote code, storage permission only.
+- Verification: typecheck pass; full suite 223 tests 160 pass 0 fail
+  63 skip; production build pass; zip unzip -t OK. Live proof =
+  Mayank install + tracker sync + Hevo official form filled, CAPTCHA
+  solve, submit - not claimed yet.

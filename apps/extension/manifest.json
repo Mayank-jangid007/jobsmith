@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Jobsmith Autofill",
+  "version": "1.0.0",
+  "description": "Fills official job application forms with your Jobsmith profile and resume. You solve the CAPTCHA and submit. Never submits itself.",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.lever.co/*",
+        "https://*.greenhouse.io/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.workable.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.headcountlabs.com/*",
+        "https://jobsmith-roan.vercel.app/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
