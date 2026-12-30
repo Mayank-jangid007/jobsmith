@@ -286,6 +286,41 @@ export function PaidPanel() {
   // Running applications stay on top; submitted ones move into their
   // own section below (groupRuns in lib/paid/approval).
   const groups = groupRuns(state.runs)
+  // Submitted = compact card only (Mayank): job name + small details.
+  // No big screenshot, no progress bar, no activity thread. The
+  // confirmation screenshot stays as a small thumbnail; tap opens
+  // it full size so the proof is still one tap away.
+  const renderSubmittedRun = (run: Run) => {
+    const shot = latestScreenshot(run)
+    const submittedAt = run.activity?.length ? run.activity[run.activity.length - 1]?.at : run.createdAt
+    return (
+      <article key={run.id} className="flex items-center gap-3 rounded-xl border border-emerald-400/40 p-3">
+        {shot && (
+          <a href={shot} target="_blank" rel="noopener noreferrer" className="shrink-0"
+            title="Confirmation screenshot — tap to open full size">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={shot} alt="Confirmation page screenshot — tap to open full size"
+              className="h-14 w-20 rounded-md border border-neutral-800 object-cover object-top" />
+          </a>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <strong className="truncate">{run.title}</strong>
+            <span className="text-sm text-emerald-300">Applied ✓</span>
+          </div>
+          <p className="truncate text-sm text-neutral-400">
+            {run.company} · {run.location}
+            {submittedAt ? ` · ${new Date(submittedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}
+            {" · "}<a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a>
+            {shot ? " · tap screenshot for proof" : ""}
+          </p>
+          {run.proof?.confirmation && (
+            <p className="truncate text-xs text-neutral-500">Board said: “{run.proof.confirmation}”</p>
+          )}
+        </div>
+      </article>
+    )
+  }
   const renderRun = (run: Run) => (
             <article key={run.id} className={`rounded-xl border p-4 ${run.status === "submitted" ? "border-emerald-400/40" : "border-neutral-800"}`}>
               <div className="flex flex-wrap justify-between gap-2">
@@ -517,8 +552,8 @@ export function PaidPanel() {
         {!!groups.submitted.length && (
           <div className="mt-6 border-t border-neutral-800 pt-4">
             <h3 className="font-semibold text-emerald-300">Submitted ✓ · {groups.submitted.length}</h3>
-            <p className="mt-1 text-sm text-neutral-400">These applications are submitted and out of the running list. Proof is saved on each card.</p>
-            <div className="mt-3 grid gap-3">{groups.submitted.map(renderRun)}</div>
+            <p className="mt-1 text-sm text-neutral-400">Submitted applications, compact. Tap a screenshot to see the confirmation proof full size.</p>
+            <div className="mt-3 grid gap-2">{groups.submitted.map(renderSubmittedRun)}</div>
           </div>
         )}
         {!state.runs.length && <p className="mt-5 text-neutral-400">No Paid applications yet.</p>}

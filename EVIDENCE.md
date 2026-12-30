@@ -1777,3 +1777,14 @@ production build pass. Live refresh count recorded after deploy.
   keep the notice button so the official link never disappears.
 - Verification: typecheck pass; full suite 219 tests, 158 pass,
   0 fail, 61 skip (no Chromium here).
+
+## Task 84 — compact Submitted cards (30 Dec 2026)
+- Prompt: Mayank - submitted ke baad Submitted section me chhota card,
+  job name + chhoti details, bada screenshot/activity sab hide;
+  screenshot tap par bada. Model: Muse (subagent), reasoning high.
+- Changed: Submitted section renders compact cards (title, company,
+  location, date, Applied, board confirmation line, small screenshot
+  thumbnail tap-to-full-size). Progress bar, big screenshot and the
+  whole activity thread no longer render for submitted runs.
+- Verification: typecheck pass; full suite 219 tests, 158 pass,
+  0 fail, 61 skip (no Chromium here); production build pass.
