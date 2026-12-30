@@ -164,8 +164,12 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   for saved-answer matching, and a saved "0 days"/"Immediately" fills
   a days box as "0" (Playpower loop, Task 50).
 - Board element ids are not CSS-safe (":" / "." in Ashby/Greenhouse
-  ids): every id locator goes through the cssId escape helper, fill
-  and verification refill alike.
+  ids, and Ashby custom-question ids are UUIDs that can start with a
+  digit - Playpower Linkedin Profile Link, Task 52): every id locator
+  goes through the cssId helper, which builds an attribute selector
+  `[id="..."]` matching the id verbatim. Never build a raw "#"+id
+  selector - "#1978..." is invalid CSS even with punctuation escaped.
+  Applies to fill, file refill and text refill alike.
 
 ## 9. Submit and proof rules
 

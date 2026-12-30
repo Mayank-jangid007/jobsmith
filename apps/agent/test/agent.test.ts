@@ -621,10 +621,30 @@ test("unconfirmed submit still leaves check proof and a screenshot", async t => 
     e.screenshot?.startsWith("data:image/jpeg")))
 })
 
-test("cssId escapes board ids that are not CSS-safe", () => {
-  assert.equal(cssId("name"), "#name")
-  assert.equal(cssId("field:email.1"), "#field\\:email\\.1")
-  assert.equal(cssId("a[b]"), "#a\\[b\\]")
+test("digit-start UUID id field fills (Playpower Linkedin Profile Link)", async t => {
+  if (!await hasBrowser(t)) return
+  // Ashby custom-question ids are UUIDs; Playpower's Linkedin field id
+  // starts with a digit, so "#1978e947-..." was an invalid selector and
+  // the required fill failed. Attribute-selector cssId must fill it.
+  const { deps, submissions } = fixture(t,
+    '<label for="1978e947-1234-4abc-9def-0123456789ab">Linkedin Profile Link *</label>' +
+    '<input id="1978e947-1234-4abc-9def-0123456789ab" type="url" required>')
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    links: ["https://www.linkedin.com/in/sam-example/"] } }, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
+test("cssId matches board ids that are not CSS-safe", () => {
+  // Attribute selector: verbatim id, no CSS identifier rules. The
+  // Playpower Ashby "Linkedin Profile Link" id is a UUID starting with
+  // a digit - "#1978e947-..." is invalid CSS and the fill failed live.
+  assert.equal(cssId("name"), '[id="name"]')
+  assert.equal(cssId("field:email.1"), '[id="field:email.1"]')
+  assert.equal(cssId("a[b]"), '[id="a[b]"]')
+  assert.equal(cssId("1978e947-1234-4abc-9def-0123456789ab"),
+    '[id="1978e947-1234-4abc-9def-0123456789ab"]')
+  assert.equal(cssId('-9x"y'), '[id="-9x\\"y"]')
 })
 
 test("Gemini reads any confirmation wording, evidence must be verbatim on page", async t => {

@@ -6,10 +6,13 @@ import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/
 import type { ResumeProvider } from "@jobsmith/resume"
 import { inspect, receipt, securityCodePrompt } from "./form.ts"
 
-// Board ids are not CSS-safe (Ashby/Greenhouse use ids with ":" / ".").
-// Every id locator must escape, or the refill/read-back silently targets
-// nothing. One helper, used by fill and verification refill alike.
-export const cssId = (id: string) => "#" + id.replace(/[^a-zA-Z0-9_-]/g, "\\$&")
+// Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
+// and Ashby custom-question ids are UUIDs that can START with a digit
+// (Playpower "Linkedin Profile Link" id 1978e947-...). "#1978..." is an
+// invalid CSS selector, so escaping punctuation alone still fails the
+// fill. An attribute selector matches any id verbatim. One helper, used
+// by fill, file refill and text refill alike - no raw "#"+id anywhere.
+export const cssId = (id: string) => `[id=${JSON.stringify(id)}]`
 
 export interface Application {
   jobId: string

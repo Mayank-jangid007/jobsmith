@@ -1112,3 +1112,25 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   web typecheck pass in the task49 copy. Not live-verified until deploy;
   Brevo env on Vercel still unconfirmed, so mail delivery itself needs
   one real pause/submit after deploy to prove.
+
+## Task 52 - Digit-start UUID id selector (30 Dec 2026)
+- Playpower local dry-run (Task 50 follow-up) failed filling required
+  "Linkedin Profile Link": Ashby custom-question id is a UUID starting
+  with a digit (1978e947-...), and cssId only escaped punctuation, so
+  "#1978e947-..." stayed an invalid CSS selector.
+- Fix: cssId now builds an attribute selector `[id="..."]` matching
+  any id verbatim (digit-start, ":" / "." / quotes). All three id
+  paths use it: main fill, file verification refill, text refill.
+  No raw "#"+id selector remains in apps/agent/src (grep verified;
+  label[for=...] and input[name=...] already use quoted JSON strings,
+  getElementById needs no escaping).
+- Regression tests: cssId unit cases incl. digit-start UUID, plus a
+  fixture form with required Linkedin field id 1978e947-... that now
+  fills and submits (failed before the fix).
+- Tests: root tsc pass; agent + answers 45/45 pass in sandbox
+  Chromium (run in the fresh task49 copy with changed files synced,
+  this clone's deps are broken). Real Playpower form could not be
+  re-run locally: Backend posting is removed from the Ashby board
+  (only Product Owner remains) and the sandbox proxy route timed out
+  loading the real form - not live-verified until deploy + re-queue
+  on a job with a digit-start id field.
