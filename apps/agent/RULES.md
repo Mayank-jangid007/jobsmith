@@ -219,6 +219,21 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   entered on the board form, each new submit sends a new code, and
   the agent never reads mail or codes. The pause text says exactly
   that so the user can submit manually with the code or resume.
+- Board field validation after the submit click (Task 58): if the
+  board does not submit and instead points out a missing/wrong field
+  (aria-invalid, native :invalid, or a visible error message tied to
+  the control), that is NOT unconfirmed. The agent refills exactly
+  those fields - format-fixed from the planned answer only ("₹6-10
+  LPA" -> 6 in a numeric box, bare domain -> https:// in a URL box,
+  board minimum/maximum, a value the board cleared, resume re-upload)
+  - and submits again, at most twice, with a tracker check event
+  naming the board's error and the refill. Nothing was submitted, so
+  resubmitting cannot duplicate. A field it cannot fix from provided
+  data (unknown/new field, blank planned answer, same error after a
+  refill) pauses as a question for that exact field with the board's
+  wording in the thread; the saved answer drives the retry. Captcha
+  errors never refill/resubmit. Error text inside a label must not
+  rename the field.
 - Clicked but no verified receipt = `unconfirmed`, with a diagnostic
   thread event carrying the final path and error/code lines seen.
   Unconfirmed and
@@ -475,3 +490,9 @@ regression test:
   submitted); failed/unconfirmed never email.
 - Gemini: only when rules fail, grounded in provided data, never
   password/OTP/captcha, never invents; key must reach worker child.
+- Post-submit field validation (Task 58): board points out a
+  missing/wrong field after the submit click instead of submitting -
+  refill exactly those fields (format-fix from provided data only)
+  and resubmit, max twice; unfixable field pauses as a question for
+  that exact field, never generic unconfirmed; captcha never
+  resubmits.

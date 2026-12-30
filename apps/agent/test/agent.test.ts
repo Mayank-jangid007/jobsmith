@@ -743,3 +743,92 @@ test("agent submits when only AI understands the confirmation page", async t => 
   assert.match(post!.detail!, /AI read the page text/)
   assert.ok(events.some(e => e.step === "diagnostic" && /Gemini read the page/.test(e.label)))
 })
+
+test("board field errors after submit are refilled and resubmitted, not unconfirmed", async t => {
+  if (!await hasBrowser(t)) return
+  // Edge case: submit clicked, board does not submit and points out the
+  // wrong/missing fields. Agent must refill exactly those and resubmit.
+  const { deps } = setup(t)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  deps.getBrowser = async () => browser
+  let submits = 0
+  const finalValues: string[] = []
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => {
+      if (event.type() === "log") finalValues.push(event.text())
+    })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <label>Expected salary<input id="salary" required></label>
+      <button type="submit">Submit application</button></form>
+      <script>
+        let attempts = 0
+        document.forms[0].addEventListener("submit", event => {
+          event.preventDefault(); attempts++
+          console.log("submit " + attempts)
+          document.querySelectorAll(".field-error").forEach(e => e.remove())
+          document.querySelectorAll("[aria-invalid]").forEach(e => e.removeAttribute("aria-invalid"))
+          if (attempts === 1) {
+            const name = document.querySelector("#name")
+            name.value = ""; name.setAttribute("aria-invalid", "true")
+            const nameError = document.createElement("div")
+            nameError.className = "field-error"; nameError.textContent = "Full name is required"
+            name.after(nameError)
+            const salary = document.querySelector("#salary")
+            salary.setAttribute("aria-invalid", "true")
+            const salaryError = document.createElement("div")
+            salaryError.className = "field-error"
+            salaryError.textContent = "Please enter a valid number"
+            salary.parentElement.append(salaryError)
+            return
+          }
+          console.log(JSON.stringify([document.querySelector("#name").value,
+            document.querySelector("#salary").value]))
+          document.body.textContent = "Application received!"
+        })
+      </script>` })
+  }
+  const proof = await apply({ ...request, saved: [...request.saved,
+    { userId: key.userId, question: "Expected salary", value: "₹6-10 LPA" }] }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + " events=" + events.join(";"))
+  assert.ok(finalValues.includes(JSON.stringify(["Sam Example", "6"])), finalValues.join(","))
+  assert.ok(events.some(e => /Board pointed out field errors — refilling and resubmitting/.test(e)),
+    events.join(";"))
+})
+
+test("unfixable board field error pauses as a question for that field, not unconfirmed", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  let submits = 0
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") submits++ })
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <button type="submit">Submit application</button></form>
+      <script>
+        document.forms[0].addEventListener("submit", event => {
+          event.preventDefault(); console.log("submit")
+          document.querySelectorAll(".field-error").forEach(e => e.remove())
+          document.querySelectorAll("[aria-invalid]").forEach(e => e.removeAttribute("aria-invalid"))
+          const email = document.querySelector("#email")
+          email.setAttribute("aria-invalid", "true")
+          if (!document.querySelector(".field-error")) {
+            const error = document.createElement("div")
+            error.className = "field-error"
+            error.textContent = "This email domain is not allowed"
+            email.parentElement.append(error)
+          }
+        })
+      </script>` })
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused", JSON.stringify(proof))
+  assert.equal(proof.pending.kind, "question")
+  assert.match(proof.pending.text, /email/i)
+  // One refill + resubmit, then it asks instead of looping.
+  assert.equal(submits, 2)
+})

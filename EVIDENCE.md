@@ -1235,3 +1235,29 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   regression samet. Not live-verified until deploy; tracker par purani
   AiPrise entry par apply button dikhna aur nayi captcha run ka paused
   captcha hona live proof hoga.
+## Task 58 — post-submit field validation refill + resubmit (30 Dec 2026)
+
+- User: manlo submit btn dala to uske baad koi field miss hogya ya
+  kuch galat bhara to wo field ko pointout krega, submit nhi hoga to
+  waps se wo field bharo - ye wala agent ko pta hai, nhi pta to ye dalo.
+- Pehle: submit click ke baad board field error dikhata to agent 30s
+  confirmation wait karke "Submission attempted without a verified
+  receipt" unconfirmed de deta tha, jabki board saaf bata raha tha
+  kya fix karna hai aur application submit hui hi nahi thi.
+- Fix: form.ts validationErrors() board ke flagged fields padhta hai
+  (aria-invalid, native :invalid, control se tied visible error
+  message). Agent exactly wahi fields refill karta hai - planned
+  answer se format-fix only (numeric box me "₹6-10 LPA" -> 6, URL me
+  https://, board at-least/at-most, board-cleared value, resume
+  re-upload) - aur dobara submit, max 2 baar, tracker check event ke
+  saath (board error + refill). Jo field provided data se fix na ho
+  (naya/unknown field, blank planned, refill ke baad wahi error) wo
+  exact field ka question pause hoga, unconfirmed nahi. Captcha
+  error par kabhi refill/resubmit nahi. Label ke andar error text
+  field ka naam nahi badlega (textOf error elements strip karta hai;
+  pehle resubmit "Expected salaryPlease enter..." naye question par
+  pause ho raha tha).
+- Tests: root typecheck pass; 2 naye regression sandbox Chromium me
+  pass (board errors -> refill name+salary 6 -> submitted; unfixable
+  email error -> 1 refill+resubmit ke baad question pause, loop
+  nahi). Not live-verified until deploy.

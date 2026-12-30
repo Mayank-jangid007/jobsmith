@@ -201,7 +201,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const textOf = (el: Element | null | undefined) => {
     if (!el || el.matches("style, script")) return undefined
     const copy = el.cloneNode(true) as HTMLElement
-    copy.querySelectorAll("style, script, input, textarea, select, svg").forEach(child => child.remove())
+    // Board validation errors render inside the label after a failed
+    // submit; keeping them renamed the field ("Expected salaryPlease
+    // enter a valid number") and the resubmit paused as a new question.
+    copy.querySelectorAll("style, script, input, textarea, select, svg, " +
+      '[role="alert"], [class*="error" i], [class*="invalid" i]').forEach(child => child.remove())
     return copy.textContent ?? undefined
   }
   for (const [index, control] of controls.entries()) {
@@ -479,4 +483,79 @@ export function securityCodePrompt(origin: string): boolean {
   if (location.hostname !== originHost && (!fam || family(location.hostname) !== fam)) return false
   const text = document.body?.innerText ?? ""
   return /(?:security|verification) code was sent|sent (?:you )?(?:a )?(?:security|verification) code|enter the (?:\d+-character )?(?:security|verification) code/i.test(text)
+}
+
+// Post-submit field validation, serialized by Playwright: self-contained.
+//
+// Edge case (Mayank, 30 Dec 2026): submit is clicked, the board does NOT
+// submit - it points out a field that is missing or wrongly filled
+// ("Expected salary is required", red border + message under the box).
+// The old flow waited 30s for a confirmation that could never come and
+// reported "Submission attempted without a verified receipt", even
+// though the board had clearly said what to fix. This reads exactly
+// which fields the board flagged (aria-invalid, native :invalid, or a
+// visible error message tied to the control) so the agent can refill
+// those fields and submit again, or ask the user about that exact field.
+export interface FieldError { label: string; message: string; id?: string; name?: string }
+export function validationErrors(): FieldError[] {
+  const clean = (v: string) => v.replace(/\s+/g, " ").trim()
+  const visible = (el: Element) => {
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    return rect.width > 0 && rect.height > 0 &&
+      style.display !== "none" && style.visibility !== "hidden"
+  }
+  const errorWords = /required|invalid|please|must|missing|error|valid|format|at least|at most|too (?:short|long|small|large)|select|choose|enter|cannot|does not|isn'?t/i
+  const out: FieldError[] = []
+  const seen = new Set<string>()
+  for (const control of Array.from(document.querySelectorAll("input, textarea, select"))) {
+    const el = control as HTMLInputElement
+    const type = (el.type ?? "").toLowerCase()
+    if (["hidden", "submit", "button", "reset", "image"].includes(type)) continue
+    if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(el.name ?? "")) continue
+    if (el.getAttribute("aria-hidden") === "true") continue
+    // Error text tied to this control: aria-describedby target, or a
+    // visible error element in the field's own container (never past an
+    // ancestor holding a second control - that message is not ours).
+    const messages: string[] = []
+    for (const id of (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)) {
+      const target = document.getElementById(id)
+      const text = clean(target?.textContent ?? "")
+      if (target && visible(target) && text) messages.push(text)
+    }
+    let node: Element | null = el
+    for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
+      node = node.parentElement
+      if (node.querySelectorAll("input, textarea, select").length > 1) break
+      for (const err of Array.from(node.querySelectorAll(
+        '[role="alert"], [class*="error" i], [class*="invalid" i], [id*="error" i]'))) {
+        const text = clean(err.textContent ?? "")
+        if (text && visible(err) && errorWords.test(text)) messages.push(text)
+      }
+      if (messages.length) break
+    }
+    const flagged = el.getAttribute("aria-invalid") === "true" ||
+      (typeof el.checkValidity === "function" && !el.checkValidity() &&
+        (el.required || el.value !== ""))
+    if (!flagged && !messages.length) continue
+    // A message alone on an unflagged control can be leftover help text;
+    // require error wording (already filtered) plus the control being
+    // empty or flagged, so a correctly filled field is not "fixed".
+    if (!flagged && el.value) continue
+    const labelEl = el.id ? document.querySelector(`label[for=${JSON.stringify(el.id)}]`) : null
+    const label = clean(labelEl?.textContent ?? "") ||
+      clean(el.closest("label")?.textContent ?? "") ||
+      clean(el.getAttribute("aria-label") ?? "") ||
+      clean(el.placeholder ?? "") || clean(el.name ?? "") || type || "field"
+    const message = (messages[0] ?? el.validationMessage ?? "This field is required or invalid.").slice(0, 200)
+    // The error div often sits inside the wrapping label, so the label
+    // text carries the message too ("Expected salaryPlease enter...").
+    const cleanLabel = clean(label.replace(message, "")) || label
+    const key = cleanLabel + "|" + message
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ label: cleanLabel, message, ...(el.id && { id: el.id }), ...(el.name && { name: el.name }) })
+    if (out.length >= 10) break
+  }
+  return out
 }

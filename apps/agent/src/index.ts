@@ -4,7 +4,7 @@ import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core
 import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { inspect, receipt, securityCodePrompt } from "./form.ts"
+import { inspect, receipt, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -671,7 +671,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         bad.map(f => f.text).join("; ") } } as const
     }
   }
-  return { state: "ready", form: initial.form, values, url: new URL(page.url()) } as const
+  return { state: "ready", form: initial.form, values, upload, url: new URL(page.url()) } as const
 }
 
 export function restrictTabs(context: Pick<BrowserContext, "on">, page: Page) {
@@ -746,65 +746,201 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
-    deps.onEvent?.("submitting", "Submitting application")
-    const result = await page.evaluate(inspect, {
-      url: prepared.url.href, form: prepared.form, values: prepared.values,
-    })
-    if (result.kind === "paused") return { state: "paused", pending: result.pending }
-    // Wait for proof, an emailed security-code prompt, or an explicit
-    // failure. 30s, not 10s: the submit navigation itself goes through
-    // the route guard's fetch (15s timeout), so a slow board confirmation
-    // (Greenhouse /confirmation) could still be loading when a 10s wait
-    // gave up and reported unconfirmed (NICE, 30 Dec 2026).
     let confirmation: string | undefined
     let codePrompt = false
     let captchaError: string | null = null
     let aiRead: ConfirmationRead | null = null
     let aiProof = false
-    // AI reads the page only when fixed receipt phrases found nothing:
-    // boards word confirmations differently every time, so phrase
-    // matching alone kept reporting real submissions unconfirmed.
-    const aiCheck = async () => {
+    // Board validation edge case: submit is clicked, the board does not
+    // submit and instead points out a missing/wrong field. That is not
+    // "unconfirmed" - refill exactly those fields (format-fixed from the
+    // planned answer, e.g. "₹6-10 LPA" -> 6 in a numeric box, a bare
+    // domain -> https:// in a URL box, a value the board cleared) and
+    // submit again, at most twice. A field the agent cannot fix from
+    // provided data pauses as a question for that exact field, so the
+    // saved answer is used on retry. Captcha errors never resubmit.
+    const normField = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    const fixValue = (planned: string, type: string, message: string) => {
+      let v = planned.trim()
+      if (type === "number" || /valid number|numeric|only numbers|digits only/i.test(message)) {
+        const nums = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/g)
+        if (nums) v = nums[0]!
+        const min = message.match(/at least\s*([\d,.]+)/i)
+        if (min && Number(v) < Number(min[1]!.replace(/,/g, ""))) v = min[1]!.replace(/,/g, "")
+        const max = message.match(/at most\s*([\d,.]+)(?!\s*characters)/i)
+        if (max && Number(v) > Number(max[1]!.replace(/,/g, ""))) v = max[1]!.replace(/,/g, "")
+      }
+      if (type === "url" && v && !/^https?:\/\//i.test(v)) v = "https://" + v
+      if (type === "tel") v = v.replace(/[^\d+]/g, "")
+      if (type === "email") v = v.toLowerCase()
+      const maxChars = message.match(/at most\s*(\d+)\s*characters/i)
+      if (maxChars) v = v.slice(0, Number(maxChars[1]))
+      return v
+    }
+    const refilledOnce = new Set<string>()
+    let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
+    submitLoop:
+    for (let attempt = 0; attempt < 3; attempt++) {
+      deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
+      const result = await page.evaluate(inspect, {
+        url: prepared.url.href, form: prepared.form, values: prepared.values,
+      })
+      if (result.kind === "paused") return { state: "paused", pending: result.pending }
+      // Wait for proof, an emailed security-code prompt, field errors the
+      // board points out, or an explicit failure. 30s, not 10s: the submit
+      // navigation itself goes through the route guard's fetch (15s
+      // timeout), so a slow board confirmation (Greenhouse /confirmation)
+      // could still be loading when a 10s wait gave up (NICE, 30 Dec 2026).
+      const aiCheck = async () => {
+        const snap = await page.evaluate(() => ({
+          text: document.body?.innerText ?? "",
+          formFields: document.querySelectorAll("input, textarea, select").length,
+          submitButton: Array.from(document.querySelectorAll("button, input[type=submit]"))
+            .some(el => /submit|apply/i.test((el as HTMLElement).innerText ?? (el as HTMLInputElement).value ?? "")),
+        })).catch(() => null)
+        if (!snap) return aiRead
+        let path = ""
+        try { path = new URL(page.url()).pathname } catch {}
+        aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
+        if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
+          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
+        if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
+        return aiRead
+      }
+      const startedAt = Date.now()
+      let aiEarlyChecked = false
+      fieldErrors = []
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+        confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
+        if (confirmation) break
+        codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
+        if (codePrompt) break
+        captchaError = captchaSubmitError(await page.evaluate(() =>
+          (document.body?.innerText ?? "").slice(0, 20000)).catch(() => ""))
+        if (captchaError) break
+        const failed = await page.evaluate(() =>
+          /application not submitted|submission failed|failed to submit/i
+            .test(document.body?.innerText ?? "")).catch(() => false)
+        if (failed) break
+        // Give the board a moment to answer, then read the fields it
+        // points out. Errors on the still-open form mean NOT submitted,
+        // so act on them instead of waiting out the confirmation window.
+        if (Date.now() - startedAt >= 1_500) {
+          const errors = await page.evaluate(validationErrors).catch(() => [])
+          const captchaField = errors.find(e => /captcha/i.test(e.message))
+          if (captchaField) { captchaError = captchaField.message; break }
+          if (errors.length) { fieldErrors = errors; break }
+        }
+        // One early AI read once the board had time to answer; a proof
+        // quote ends the wait, anything else keeps polling to 30s.
+        if (!aiEarlyChecked && Date.now() - startedAt >= 6_000) {
+          aiEarlyChecked = true
+          aiRead = await aiCheck()
+          if (confirmation) break
+        }
+        await page.waitForTimeout(500)
+      }
+      if (confirmation || codePrompt || captchaError || !fieldErrors.length) break
+      // Plan refills for exactly the flagged fields.
+      const refills: { i: number; candidate: string; label: string; message: string }[] = []
+      const unfixable: { text: string; options?: readonly string[] }[] = []
+      for (const error of fieldErrors) {
+        const i = prepared.form.fields.findIndex(f =>
+          (error.id && f.id === error.id) ||
+          normField(f.text) === normField(error.label) ||
+          normField(error.label).includes(normField(f.text)) ||
+          normField(f.text).includes(normField(error.label)))
+        if (i < 0) { unfixable.push({ text: error.label.replace(/\*+$/, "").trim() }); continue }
+        const field = prepared.form.fields[i]!
+        const planned = prepared.values[i]!
+        if (!planned) {
+          unfixable.push({ text: field.text, ...(field.options && { options: field.options }) })
+          continue
+        }
+        const candidate = field.type === "file" ? planned : fixValue(planned, field.type, error.message)
+        if (refilledOnce.has(field.text) && candidate === planned) {
+          unfixable.push({ text: field.text, ...(field.options && { options: field.options }) })
+          continue
+        }
+        refills.push({ i, candidate, label: field.text, message: error.message })
+      }
+      const errorLines = fieldErrors.map(e => "✗ " + e.label + " — board said: " + e.message)
+      if (!refills.length || attempt === 2) {
+        // Board clearly did not submit and the agent cannot fix the field
+        // from provided data: ask about that exact field instead of
+        // reporting unconfirmed. The saved answer drives the retry.
+        const ask: { text: string; options?: readonly string[] }[] = unfixable.length ? unfixable
+          : refills.map(r => ({ text: r.label }))
+        deps.onEvent?.("check", "Submit check — NOT submitted, board pointed out field errors",
+          errorLines.join("\n") +
+          "\nThe agent could not fix these from your provided data, so it is asking about the exact field. Nothing was submitted.")
+        await page.screenshot({ type: "jpeg", quality: 40 }).then(shot =>
+          deps.onEvent?.("screenshot", "Page after submit (field errors)", ask[0]!.text,
+            "data:image/jpeg;base64," + shot.toString("base64"))).catch(() => {})
+        return { state: "paused", pending: {
+          kind: "question", text: ask[0]!.text,
+          ...(ask[0]!.options && { options: ask[0]!.options }),
+          ...(ask.length > 1 && { questions: ask }),
+        } } as const
+      }
+      deps.onEvent?.("check", "Board pointed out field errors — refilling and resubmitting",
+        errorLines.join("\n") + "\nRefilling: " +
+        refills.map(r => r.label + " = " + r.candidate).join("; ") +
+        ". Nothing was submitted yet, so resubmitting cannot duplicate the application.")
+      for (const refill of refills) {
+        const field = prepared.form.fields[refill.i]!
+        refilledOnce.add(field.text)
+        const error = fieldErrors.find(e => normField(e.label) === normField(field.text) ||
+          normField(e.label).includes(normField(field.text)))
+        const controlId = error?.id ?? field.id
+        const control = controlId
+          ? page.locator(cssId(controlId))
+          : page.locator("input, textarea, select").nth(field.index)
+        try {
+          if (field.type === "file" && prepared.upload) await control.setInputFiles(prepared.upload)
+          else if (field.type === "radio" || field.type === "checkbox") {
+            const optionIndex = field.options?.indexOf(refill.candidate) ?? -1
+            if (optionIndex >= 0)
+              await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`)
+                .nth(optionIndex).check({ timeout: 3_000 })
+          } else if (field.type === "combobox") {
+            await control.scrollIntoViewIfNeeded().catch(() => {})
+            await control.click({ timeout: 3_000 }).catch(() => {})
+            await control.press("Control+A").catch(() => {})
+            await control.pressSequentially(refill.candidate, { delay: 30 }).catch(() => {})
+            await page.waitForTimeout(500)
+            const option = page.locator('[role="option"], [role="listbox"] li, .select__option')
+              .filter({ hasText: refill.candidate }).first()
+            await option.click({ timeout: 3_000 }).catch(() => {})
+          } else if (field.options) await control.selectOption({ label: refill.candidate })
+          else await control.fill(refill.candidate).catch(async () => {
+            await control.click({ timeout: 3_000 }).catch(() => {})
+            await control.press("Control+A").catch(() => {})
+            await control.pressSequentially(refill.candidate, { delay: 10 }).catch(() => {})
+          })
+        } catch {
+          deps.onEvent?.("diagnostic", "Refill error", field.text)
+        }
+        prepared.values[refill.i] = refill.candidate
+      }
+      await page.waitForTimeout(500)
+    }
+    if (!confirmation && !codePrompt && !captchaError && !fieldErrors.length) {
       const snap = await page.evaluate(() => ({
         text: document.body?.innerText ?? "",
         formFields: document.querySelectorAll("input, textarea, select").length,
         submitButton: Array.from(document.querySelectorAll("button, input[type=submit]"))
           .some(el => /submit|apply/i.test((el as HTMLElement).innerText ?? (el as HTMLInputElement).value ?? "")),
       })).catch(() => null)
-      if (!snap) return aiRead
-      let path = ""
-      try { path = new URL(page.url()).pathname } catch {}
-      aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
-      if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
-        "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
-      if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
-      return aiRead
-    }
-    const startedAt = Date.now()
-    let aiEarlyChecked = false
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
-      confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
-      if (confirmation) break
-      codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
-      if (codePrompt) break
-      captchaError = captchaSubmitError(await page.evaluate(() =>
-        (document.body?.innerText ?? "").slice(0, 20000)).catch(() => ""))
-      if (captchaError) break
-      const failed = await page.evaluate(() =>
-        /application not submitted|submission failed|failed to submit/i
-          .test(document.body?.innerText ?? "")).catch(() => false)
-      if (failed) break
-      // One early AI read once the board had time to answer; a proof
-      // quote ends the wait, anything else keeps polling to 30s and the
-      // final page gets one last AI read below.
-      if (!aiEarlyChecked && Date.now() - startedAt >= 6_000) {
-        aiEarlyChecked = true
-        aiRead = await aiCheck()
-        if (confirmation) break
+      if (snap) {
+        let path = ""
+        try { path = new URL(page.url()).pathname } catch {}
+        aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
+        if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
+          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
+        if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
       }
-      await page.waitForTimeout(500)
     }
-    if (!confirmation && !codePrompt && !captchaError) aiRead = await aiCheck()
     const shotEvent = async (label: string, detail: string) => {
       const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
       if (shot) deps.onEvent?.("screenshot", label, detail,
