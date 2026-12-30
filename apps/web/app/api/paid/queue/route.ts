@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
-import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor } from "../../../../lib/paid/server"
+import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { isLiveTakeover, isLiveWaiting, isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume, validateTakeoverAction } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
 import { ensureActivityColumn, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
+import { prefilledApplyUrl } from "../../../../lib/paid/prefill"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
   try { return await loadQueue(request) }
@@ -20,7 +21,21 @@ async function loadQueue(request: Request) {
   await ensureActivityColumn(db)
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
-  const runs = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
+  const rows = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
+  // Prefilled official link per run (captcha alternative to the live
+  // takeover): owner's own profile + saved answers in board URL
+  // parameters. Resume file cannot travel in a URL - tracker says so.
+  const [profile] = await db.select({ name: profiles.name, email: profiles.email,
+    phone: profiles.phone, location: profiles.location, links: profiles.links,
+    resumeFileName: profiles.resumeFileName })
+    .from(profiles).where(eq(profiles.userId, user.id)).limit(1)
+  const saved = await db.select({ question: savedAnswers.question, value: savedAnswers.value })
+    .from(savedAnswers).where(eq(savedAnswers.userId, user.id))
+    .orderBy(desc(savedAnswers.updatedAt))
+  const runs = rows.map(run => ({ ...run,
+    prefilled: profile ? prefilledApplyUrl(run.applyUrl,
+      { ...profile, email: profile.email || user.email, name: profile.name || user.name },
+      saved) : null }))
   if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
   const { jobs } = await currentJobs()
   return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs: jobs.filter(isOfficialBoardJob) })

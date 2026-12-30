@@ -976,3 +976,73 @@ export function expandedCaptchaChallenge(): string | null {
     grid[0].replace(/\s+/g, " ").trim().slice(0, 120) + "\""
   return null
 }
+
+// Captcha takeover framing, serialized. The first live Hevo view put
+// the challenge below/outside the streamed viewport and the user's
+// Scroll buttons appeared dead (wheel events land on the fixed captcha
+// iframe, not the page). Measure the largest rendered captcha surface;
+// when asked, scroll it to the exact centre of the viewport so the
+// whole grid/checkbox is in the screenshot the user clicks. The agent
+// only frames it - the user ticks/solves it.
+export function captchaChallengeView(center: boolean): {
+  found: boolean; signature: string; scrollY: number
+  left: number; top: number; width: number; height: number
+  viewportWidth: number; viewportHeight: number; fullyVisible: boolean
+} {
+  const viewportWidth = document.documentElement.clientWidth
+  const viewportHeight = document.documentElement.clientHeight
+  const candidates: { el: Element; score: number }[] = []
+  const consider = (el: Element, identity: string) => {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el)
+    if (r.width < 120 || r.height < 40 || st.display === "none" ||
+        st.visibility === "hidden" || Number(st.opacity) === 0) return
+    if (el.closest(".grecaptcha-badge")) return
+    // Expanded grid first, then the checkbox widget; area breaks ties.
+    const expanded = r.height >= 140 ? 1_000_000_000 : 0
+    candidates.push({ el, score: expanded + r.width * r.height +
+      (/challenge|grid/i.test(identity) ? 1_000_000 : 0) })
+  }
+  for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+    const identity = (frame.getAttribute("src") ?? "") + " " +
+      (frame.getAttribute("title") ?? "") + " " + frame.className + " " + frame.id
+    if (/captcha|recaptcha|hcaptcha|turnstile|challenges\.cloudflare/i.test(identity))
+      consider(frame, identity)
+  }
+  if (!candidates.length)
+    for (const el of Array.from(document.querySelectorAll(
+      '[data-sitekey], .h-captcha, .g-recaptcha, .cf-turnstile, [class*="captcha" i], [id*="captcha" i]')))
+      consider(el, el.className + " " + el.id)
+  candidates.sort((a, b) => b.score - a.score)
+  const target = candidates[0]?.el
+  if (!target) return { found: false, signature: "", scrollY: Math.round(window.scrollY),
+    left: 0, top: 0, width: 0, height: 0, viewportWidth, viewportHeight,
+    fullyVisible: false }
+  if (center) {
+    target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+    const r = target.getBoundingClientRect()
+    window.scrollBy(r.left + r.width / 2 - viewportWidth / 2,
+      r.top + r.height / 2 - viewportHeight / 2)
+  }
+  const r = target.getBoundingClientRect()
+  return { found: true,
+    signature: [Math.round(r.width), Math.round(r.height),
+      Math.round(r.left + window.scrollX), Math.round(r.top + window.scrollY)].join("x"),
+    scrollY: Math.round(window.scrollY),
+    left: Math.round(r.left), top: Math.round(r.top),
+    width: Math.round(r.width), height: Math.round(r.height),
+    viewportWidth, viewportHeight,
+    fullyVisible: r.left >= 0 && r.top >= 0 &&
+      r.right <= viewportWidth && r.bottom <= viewportHeight }
+}
+
+// Reliable takeover scroll, serialized: scroll the document itself.
+// page.mouse.wheel() alone did nothing live when the pointer sat over
+// the fixed captcha iframe. Returns the new scroll position so the
+// tracker frame proves the page actually moved.
+export function scrollTakeoverPage(dy: number): number {
+  const before = window.scrollY
+  window.scrollBy(0, dy)
+  if (window.scrollY === before && document.scrollingElement)
+    document.scrollingElement.scrollTop += dy
+  return Math.round(window.scrollY)
+}

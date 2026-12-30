@@ -4,7 +4,7 @@ import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
+import { captchaChallengeView, captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, scrollTakeoverPage, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -161,6 +161,7 @@ export interface Dependencies {
 export type TakeoverAction =
   | { type: "click"; x: number; y: number }
   | { type: "scroll"; dy: number }
+  | { type: "center" }
   | { type: "submit" }
   | { type: "cancel" }
 
@@ -806,7 +807,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const fillIndices = async (only: Set<number> | null) => {
   for (const { field, i } of fillOrder) {
     if (only && !only.has(i)) continue
-    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: !!deps.takeoverAction })
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     // The DOM shifts while filling (intl-tel-input removes its search
@@ -845,7 +846,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // submitting before registration said "Resume/CV is required".
       let registered = ""
       for (let waited = 0; waited < 30_000 && !registered; waited += 1_000) {
-        const state = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+        const state = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: !!deps.takeoverAction })
           .catch(() => null)
         if (state?.kind === "ready") {
           registered = state.uploads[field.text] ??
@@ -1202,7 +1203,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (field.type === "file") {
       const fileUpload = uploads.get(i) ?? upload
       if (!fileUpload) continue
-      const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+      const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: !!deps.takeoverAction })
       if (check.kind !== "ready") break
       const at = check.form.fields.findIndex(f => f.text === field.text && f.type === "file")
       if (at < 0) continue
@@ -1223,7 +1224,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     }
     if (!["text","email","tel","url","number","textarea","search",
           "date","month","week","time","datetime-local","range"].includes(field.type)) continue
-    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: !!deps.takeoverAction })
     if (check.kind !== "ready") break
     const fresh = check.form.fields.find(f => f.text === field.text && f.type === field.type)
     if (!fresh) continue
@@ -1601,12 +1602,34 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         reason + "\nYour details are already filled on this page. Click the CAPTCHA in the live view below, then press Submit now. The form will not restart.")
       const deadline = Date.now() + (deps.takeoverTimeoutMs ?? 10 * 60_000)
       let first = true
+      // Taller stream viewport: an expanded grid can be ~720px tall, so
+      // the default 720px viewport cropped its header/Next button.
+      await page.setViewportSize({ width: 1280, height: 900 }).catch(() => {})
+      let lastSignature = ""
+      let manualScrollUntil = 0
       while (Date.now() < deadline) {
-        const shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+        // Frame the challenge before every frame: centre it when it
+        // first appears, changes (new grid after a click), or is not
+        // fully visible - unless the user just scrolled on purpose.
+        let view = await page.evaluate(captchaChallengeView, false).catch(() => null)
+        if (view?.found && (view.signature !== lastSignature ||
+            (!view.fullyVisible && Date.now() >= manualScrollUntil))) {
+          view = await page.evaluate(captchaChallengeView, true).catch(() => view)
+          await page.waitForTimeout(250)
+          view = await page.evaluate(captchaChallengeView, false).catch(() => view)
+        }
+        if (view?.found) lastSignature = view.signature
+        let shot = await page.screenshot({ type: "jpeg", quality: 38, scale: "css" })
           .catch(() => null)
+        if (shot && shot.length > 620_000)
+          shot = await page.screenshot({ type: "jpeg", quality: 22, scale: "css" })
+            .catch(() => null)
         if (shot && shot.length <= 620_000)
           deps.onEvent?.("takeover", "Live filled form — click the CAPTCHA here",
-            "Tap/click directly on this view. Scroll buttons move the page.",
+            "Tap/click the CAPTCHA checkbox or photo tiles directly on this view, then press Submit now." +
+            (view?.found
+              ? ` CAPTCHA ${view.width}x${view.height} at ${view.left},${view.top}; page scroll ${view.scrollY}.`
+              : ` Page scroll ${view?.scrollY ?? 0}.`),
             "data:image/jpeg;base64," + shot.toString("base64"))
         const done = await page.evaluate(receipt, url.origin).catch(() => undefined)
         if (done) return { confirmation: done }
@@ -1615,15 +1638,25 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         if (!action) continue
         if (action.type === "cancel") return null
         if (action.type === "submit") return "submit"
-        if (action.type === "scroll") {
-          await page.mouse.wheel(0, Math.max(-1200, Math.min(1200, action.dy))).catch(() => {})
+        if (action.type === "center") {
+          await page.evaluate(captchaChallengeView, true).catch(() => {})
+          manualScrollUntil = 0
+        } else if (action.type === "scroll") {
+          // Scroll the document itself; mouse.wheel over the fixed
+          // captcha iframe never moved the page live.
+          const dy = Math.max(-1200, Math.min(1200, action.dy))
+          await page.evaluate(scrollTakeoverPage, dy).catch(() => {})
+          manualScrollUntil = Date.now() + 20_000
         } else if (action.type === "click") {
-          const size = page.viewportSize() ?? { width: 1280, height: 720 }
+          const size = page.viewportSize() ?? { width: 1280, height: 900 }
           const x = Math.max(0, Math.min(1, action.x)) * size.width
           const y = Math.max(0, Math.min(1, action.y)) * size.height
+          await page.mouse.move(x, y).catch(() => {})
           await page.mouse.click(x, y).catch(() => {})
+          // A click can open the next grid: re-centre on the next frame.
+          lastSignature = ""
         }
-        await page.waitForTimeout(700)
+        await page.waitForTimeout(350)
       }
       deps.onEvent?.("diagnostic", "CAPTCHA takeover timed out",
         "No submit within the takeover window; the filled page was closed and nothing was submitted.")
@@ -1637,7 +1670,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     // Visible captcha already on the filled form: hand this exact page
     // to the user before any submit click, details already filled.
     const preCaptcha = await page.evaluate(expandedCaptchaChallenge).catch(() => null) ??
-      await page.evaluate(inspect, { url: prepared.url.href, form: prepared.form, values: prepared.values, click: false })
+      await page.evaluate(inspect, { url: prepared.url.href, form: prepared.form, values: prepared.values, click: false, allowCaptcha: false })
         .then(r => r.kind === "paused" && r.pending.kind === "captcha" ? r.pending.text : null)
         .catch(() => null)
     if (preCaptcha) {

@@ -315,6 +315,20 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   screenshot. Timeout/cancel/no live channel falls back to the paused
   captcha outcome: NOT submitted, apply yourself on the official form.
   The agent never solves a captcha itself.
+- Captcha takeover framing (Task 76, Hevo live 30 Dec 2026): the user
+  could not see the captcha in the live view and Scroll up/down did
+  nothing. The stream viewport is 1280x900 (an expanded grid is ~720px
+  tall) and the agent centres the largest rendered captcha surface in
+  it before every frame - on first appearance, when a click opens a
+  new grid, or whenever it is not fully visible - unless the user just
+  scrolled on purpose (20s grace). Scroll actions scroll the document
+  itself, never mouse.wheel over the fixed captcha iframe. Clicks map
+  against the image box exactly. Only the newest stream frame is ever
+  queued (stale frames are dropped, proof events never wait behind
+  them), the tracker polls the live view every second, scrolls the
+  takeover panel into view when it opens, and Submit now stays in a
+  sticky bar above the view. Every fill-time inspect allows a visible
+  captcha when takeover is available, so details fill first.
 - Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
   captcha can reject the submit itself (Ashby: "There was a problem
   verifying this submission with CAPTCHA..."). That is a definite
@@ -667,3 +681,11 @@ regression test:
   the checkbox widget, or grid instruction text), not only error
   text: exact "Not submitted — board blocked the submit with
   CAPTCHA", apply yourself, screenshot proof. Never solve a captcha.
+- Prefilled official link (Task 76, Mayank 30 Dec 2026): besides the
+  live takeover, tracker offers "Open filled form" — official board
+  URL with the agent-filled fields in URL parameters where the board
+  family is known. Never claim every field is filled: list the fields
+  put in the link, warn boards honour different parameters, state the
+  resume file cannot travel in a URL and the user uploads it there
+  (exact saved resume downloadable owner-only). Live takeover stays
+  the fallback.

@@ -1653,3 +1653,28 @@ production build pass. Live refresh count recorded after deploy.
   browser tests skipped - no Chromium on this machine, download
   failed; new takeover agent fixtures included in the skipped set),
   web takeover validation test pass. Live proof needs a captcha job run.
+## 2026-12-30 — Task 76 captcha framing + prefilled official link
+- Live Hevo takeover: captcha grid outside the streamed viewport,
+  Scroll buttons appeared dead (wheel over fixed captcha iframe),
+  window expired, nothing submitted. Also fill-time inspect lacked
+  allowCaptcha, so a visible captcha paused before details filled.
+- Fix: fill with allowCaptcha, visible captcha takeover before submit;
+  1280x900 stream; agent centres the largest captcha surface (expanded
+  grid first) on appear/change/not-fully-visible, Centre CAPTCHA
+  button, document scroll for Scroll up/down, exact image-box click
+  mapping, sticky Submit now, 1s tracker poll, frame coalescing in
+  the queue poster (only newest frame posts), 500ms action poll.
+- Alternative (Mayank): tracker "Open filled form" opens the official
+  board form with agent-filled fields in URL parameters (Lever,
+  Greenhouse, Ashby, Workable, SmartRecruiters, Recruitee, Headcount;
+  owner profile + saved answers, server-side). Tracker lists the
+  fields put in the link, warns boards honour different parameters,
+  and states the resume cannot travel in a URL — user uploads it
+  there; "Download resume" serves the exact saved file owner-only.
+  Live takeover remains the fallback. Prefill honouring per board is
+  not live-verified; copy says check the fields there.
+- Verification: takeover fixture with captcha 1,900px down-page
+  asserts auto-centring in the 900px stream, scroll down/up really
+  moves the page, centred click solves, agent submits; timeout
+  fixture exact paused captcha; queue frame-coalescing test; web
+  click-mapping + prefilled-link tests. Typecheck pass.

@@ -64,6 +64,35 @@ export function lineBuffer(onLine: (line: string) => void) {
   }
 }
 
+// Live takeover frames are a stream, not proof: only the newest frame
+// matters. Queueing every ~200k screenshot behind slow event posts made
+// the tracker show stale views seconds behind the real page (user
+// clicked where the captcha no longer was). Normal events stay ordered;
+// a takeover frame replaces any unsent one and never blocks them.
+export function eventPoster(post: (event: object) => Promise<unknown>) {
+  let chain: Promise<unknown> = Promise.resolve()
+  let pendingFrame: object | null = null
+  let frameQueued = false
+  const send = (event: object) => {
+    chain = chain.then(() => post(event)).catch(() => {})
+    return chain
+  }
+  return {
+    push(event: object) {
+      if ((event as { step?: string }).step !== "takeover") { send(event); return }
+      pendingFrame = event
+      if (frameQueued) return
+      frameQueued = true
+      chain = chain.then(async () => {
+        frameQueued = false
+        const frame = pendingFrame; pendingFrame = null
+        if (frame) await post(frame).catch(() => {})
+      }).catch(() => {})
+    },
+    async drain() { await chain },
+  }
+}
+
 function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler, onTakeover?: TakeoverHandler): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
@@ -188,7 +217,9 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
       // fire-and-forget let complete overtake the final screenshot event,
       // complete cleared claimedBy, and the screenshot append then matched
       // no row - submitted runs showed no confirmation screenshot.
-      let events: Promise<unknown> = post("event", { runId: claim.run.id, step: "agent-started", label: "Agent started applying" }).catch(() => {})
+      const events = eventPoster(event =>
+        post("event", { runId: claim.run.id, ...(event as object) }))
+      events.push({ step: "agent-started", label: "Agent started applying" })
       const onAsk: AskHandler = async questions => {
         await post("wait", { runId: claim.run.id, action: "ask", questions })
         // Poll for the tracker answers while the lease heartbeat (30s,
@@ -209,13 +240,11 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
           .catch(() => null) as { action?: unknown; timeout?: boolean } | null
         if (result?.action) return result.action
         if (result?.timeout) return { type: "cancel" }
-        await sleep(2_000)
+        await sleep(500)
         return null
       }
-      outcome = await execute(claim, event => {
-        events = events.then(() => post("event", { runId: claim.run.id, ...event })).catch(() => {})
-      }, onAsk, onTakeover)
-      await events
+      outcome = await execute(claim, event => events.push(event), onAsk, onTakeover)
+      await events.drain()
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"
       outcome = { state: "unconfirmed", reason: "Run interrupted: " + detail + ". Review before retrying." }

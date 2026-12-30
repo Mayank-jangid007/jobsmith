@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, takeoverClickPoint, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -12,6 +12,8 @@ interface Run {
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
   takeoverShot?: string | null; takeoverUntil?: string | null
+  prefilled?: { url: string; board: string; fields: string[];
+    resumeFileName: string | null } | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -45,6 +47,30 @@ function elapsed(createdAt: string|undefined, now: number){
   return `${Math.floor(m/60)}h ${m%60}m ago`
 }
 
+// Alternative to the live view: official board form with the agent's
+// filled fields carried in URL parameters. Boards honour different
+// parameters, and a resume file can never travel in a URL - say both
+// plainly, and offer the exact saved resume for upload there.
+function FilledFormLink({ run }: { run: Run }) {
+  if (!run.prefilled) return null
+  return (
+    <div className="mt-2">
+      <div className="flex flex-wrap gap-2">
+        <a className="secondary px-4 py-2" href={run.prefilled.url}
+          target="_blank" rel="noopener noreferrer">Open filled form</a>
+        <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
+      </div>
+      <p className="mt-1 text-xs text-neutral-400">
+        Opens the official {run.prefilled.board} form with these fields filled:{" "}
+        {run.prefilled.fields.join(", ")}. Check them there — boards honour
+        different link fields. Resume cannot be sent in a link: upload{" "}
+        {run.prefilled.resumeFileName ?? "your resume"} yourself on that form,
+        then solve the CAPTCHA and submit.
+      </p>
+    </div>
+  )
+}
+
 export function PaidPanel() {
   const [state, setState] = useState<State | null>(null)
   const [selected, setSelected] = useState<string[]>([])
@@ -58,6 +84,7 @@ export function PaidPanel() {
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const [now, setNow] = useState(Date.now())
   const tracker = useRef<HTMLDivElement>(null)
+  const takeoverSeen = useRef<Set<string>>(new Set())
 
   const latest = useRef(0)
   async function load(trackerOnly = false) {
@@ -80,8 +107,21 @@ export function PaidPanel() {
   const takeoverLive = state?.runs.some(run => ["claimed", "submitting"].includes(run.status) &&
     !!run.takeoverUntil && new Date(run.takeoverUntil).getTime() > Date.now())
   useEffect(() => {
+    // Bring the live captcha view to the user the moment it opens;
+    // it sat below the activity thread and looked like nothing came.
+    for (const run of state?.runs ?? []) {
+      if (!["claimed", "submitting"].includes(run.status) || !run.takeoverUntil ||
+          new Date(run.takeoverUntil).getTime() <= Date.now()) continue
+      const key = run.id + run.takeoverUntil
+      if (takeoverSeen.current.has(key)) continue
+      takeoverSeen.current.add(key)
+      document.getElementById("captcha-takeover-" + run.id)
+        ?.scrollIntoView({ block: "start", behavior: "smooth" })
+    }
+  }, [state])
+  useEffect(() => {
     if (!pending || busy) return
-    const timer = setInterval(() => { if (!document.hidden) void load(true) }, takeoverLive ? 2000 : 4000)
+    const timer = setInterval(() => { if (!document.hidden) void load(true) }, takeoverLive ? 1000 : 4000)
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => { clearInterval(timer); clearInterval(tick) }
   }, [pending, busy, takeoverLive])
@@ -295,28 +335,30 @@ export function PaidPanel() {
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
               {["claimed","submitting"].includes(run.status) && !!run.takeoverUntil &&
                 new Date(run.takeoverUntil).getTime() > now && (
-                <div className="mt-3 rounded-xl border border-amber-400/60 p-3" role="alert">
+                <div id={"captcha-takeover-" + run.id} className="mt-3 rounded-xl border border-amber-400/60 p-3" role="alert">
                   <p className="text-sm font-semibold text-amber-200">CAPTCHA — your details are already filled. Solve it here, then submit.</p>
-                  <p className="mt-1 text-sm text-amber-100/90">This is the agent&apos;s live filled form. Click the CAPTCHA directly on the view below (it refreshes every few seconds), use scroll if needed, then press Submit now. Do not type any password here.</p>
-                  {run.takeoverShot
-                    ? <button type="button" className="mt-2 block w-full cursor-pointer p-0" aria-label="Live filled form — click the CAPTCHA"
-                        onClick={event => {
-                          const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
-                          void captchaAction(run, { type: "click",
-                            x: (event.clientX - rect.left) / rect.width,
-                            y: (event.clientY - rect.top) / rect.height })
-                        }}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={run.takeoverShot} alt="Live view of your filled application form with CAPTCHA" className="w-full rounded-lg border border-neutral-700" />
-                      </button>
-                    : <p className="mt-2 text-sm text-neutral-300">Loading the live filled form…</p>}
-                  <div className="mt-2 flex flex-wrap gap-2">
+                  <p className="mt-1 text-sm text-amber-100/90">Tick the checkbox or click the photo tiles directly on the live view below — the CAPTCHA is centred in it. Then press Submit now. Do not type any password here.</p>
+                  <div className="sticky top-2 z-10 mt-2 flex flex-wrap gap-2 rounded-lg bg-neutral-950/95 p-2">
                     <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: -600 })}>Scroll up</button>
                     <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: 600 })}>Scroll down</button>
+                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "center" })}>Centre CAPTCHA</button>
                     <button className="primary px-4 py-2" onClick={() => captchaAction(run, { type: "submit" })}>Submit now</button>
                     <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "cancel" })}>Cancel</button>
                   </div>
-                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted and you can apply yourself on the official form.</p>
+                  {run.takeoverShot
+                    ? <button type="button" className="mt-2 block w-full cursor-pointer p-0 leading-none" aria-label="Live filled form — click the CAPTCHA"
+                        onClick={event => {
+                          const img = event.currentTarget.querySelector("img")
+                          const point = img && takeoverClickPoint(event.clientX, event.clientY,
+                            img.getBoundingClientRect())
+                          if (point) void captchaAction(run, { type: "click", ...point })
+                        }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={run.takeoverShot} alt="Live view of your filled application form with CAPTCHA" draggable={false} className="block w-full select-none rounded-lg border border-neutral-700" />
+                      </button>
+                    : <p className="mt-2 text-sm text-neutral-300">Loading the live filled form…</p>}
+                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted. Or open the filled official form instead:</p>
+                  <FilledFormLink run={run} />
                 </div>
               )}
               {((run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login")) || captchaBlocked(run)) && (() => {
@@ -331,6 +373,7 @@ export function PaidPanel() {
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">{notice.linkLabel}</a>
                     <span className="break-all text-xs text-neutral-400">{run.applyUrl}</span>
                   </div>
+                  <FilledFormLink run={run} />
                 </div>
                 )
               })()}

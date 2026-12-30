@@ -442,4 +442,54 @@ test("captcha takeover actions validated and bounded (Task 75)", async () => {
   assert.equal(isLiveTakeover({ ...live, takeoverUntil: new Date(Date.now() - 1000) }), false)
   assert.equal(isLiveTakeover({ ...live, status: "paused" }), false)
   assert.equal(isLiveTakeover({ ...live, claimedBy: null }), false)
+  const { takeoverClickPoint } = await import("../lib/paid/approval.ts")
+  const rect = { left: 100, top: 200, width: 640, height: 450 }
+  assert.deepEqual(takeoverClickPoint(100, 200, rect), { x: 0, y: 0 })
+  assert.deepEqual(takeoverClickPoint(420, 425, rect), { x: 0.5, y: 0.5 })
+  assert.deepEqual(takeoverClickPoint(740, 650, rect), { x: 1, y: 1 })
+  assert.deepEqual(takeoverClickPoint(0, 9999, rect), { x: 0, y: 1 })
+  assert.equal(takeoverClickPoint(10, 10, { left: 0, top: 0, width: 0, height: 10 }), null)
+})
+
+test("prefilled official link carries agent-filled fields per board (Task 76)", async () => {
+  const { prefilledApplyUrl, resumeDownload } = await import("../lib/paid/prefill.ts")
+  const profile = { name: "Sam Example", email: "sam@example.test",
+    phone: "+91 99999 99999", location: "Gurugram, Haryana",
+    links: ["https://www.linkedin.com/in/sam", "https://github.com/sam",
+      "https://sam.dev"], resumeFileName: "Sam_Resume.pdf" }
+  const saved = [{ question: "Current company", value: "Nscon" }]
+  const lever = prefilledApplyUrl(
+    "https://jobs.lever.co/hevodata/abc/apply?lever-source=Jobsmith", profile, saved)!
+  const leverUrl = new URL(lever.url)
+  assert.equal(lever.board, "Lever")
+  assert.equal(leverUrl.searchParams.get("name"), "Sam Example")
+  assert.equal(leverUrl.searchParams.get("email"), "sam@example.test")
+  assert.equal(leverUrl.searchParams.get("org"), "Nscon")
+  assert.equal(leverUrl.searchParams.get("urls[LinkedIn]"), "https://www.linkedin.com/in/sam")
+  assert.equal(leverUrl.searchParams.get("urls[GitHub]"), "https://github.com/sam")
+  assert.equal(leverUrl.searchParams.get("lever-source"), "Jobsmith")
+  assert.ok(lever.fields.includes("Current company"))
+  assert.equal(lever.resumeFileName, "Sam_Resume.pdf")
+  const gh = new URL(prefilledApplyUrl(
+    "https://job-boards.greenhouse.io/acme/jobs/1?gh_src=x", profile)!.url)
+  assert.equal(gh.searchParams.get("first_name"), "Sam")
+  assert.equal(gh.searchParams.get("last_name"), "Example")
+  assert.equal(gh.searchParams.get("gh_src"), "x")
+  const ashby = new URL(prefilledApplyUrl(
+    "https://jobs.ashbyhq.com/acme/abc/application", profile)!.url)
+  assert.equal(ashby.searchParams.get("_systemfield_email"), "sam@example.test")
+  const workable = new URL(prefilledApplyUrl(
+    "https://apply.workable.com/acme/j/ABC/apply", profile)!.url)
+  assert.equal(workable.searchParams.get("firstname"), "Sam")
+  // Only official board hosts over https; anything else gets no link.
+  assert.equal(prefilledApplyUrl("https://evil.example/apply", profile), null)
+  assert.equal(prefilledApplyUrl("http://jobs.lever.co/a/b/apply", profile), null)
+  assert.equal(prefilledApplyUrl("https://jobs.lever.co.evil.example/a/apply", profile), null)
+  assert.equal(prefilledApplyUrl("not a url", profile), null)
+  const file = resumeDownload({ resumeFileName: 'Sam "Resume".pdf',
+    resumeData: Buffer.from("pdf-bytes").toString("base64"),
+    resumeMediaType: "application/pdf" })!
+  assert.equal(file.fileName, "Sam _Resume_.pdf")
+  assert.equal(file.bytes.toString(), "pdf-bytes")
+  assert.equal(resumeDownload({ resumeData: null }), null)
 })

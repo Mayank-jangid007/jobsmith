@@ -141,3 +141,16 @@ export function latestScreenshot(run: {
   const shots = (run.activity ?? []).filter(event => event.screenshot)
   return shots.at(-1)?.screenshot
 }
+
+// Exact click mapping for the live captcha view: coordinates are
+// normalized against the IMAGE box itself (not its button wrapper,
+// whose inline-image baseline gap shifted clicks down a few px -
+// enough to miss a photo tile edge). Clamped to the viewport.
+export function takeoverClickPoint(clientX: number, clientY: number,
+  rect: { left: number; top: number; width: number; height: number }) {
+  if (!rect.width || !rect.height) return null
+  return {
+    x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+  }
+}
