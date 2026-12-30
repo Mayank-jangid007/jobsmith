@@ -1556,3 +1556,26 @@ production build pass. Live refresh count recorded after deploy.
   Ashby no-form SPA, Gemini grounding (invented rejected, exact
   option kept). Full suite 202 pass / 0 fail / 1 skip (sandbox
   Chromium), root + web typecheck pass, production build pass.
+
+### 2026-12-30 — Task 72, Lever resume parse status is not a question
+
+- Prompt — Hevo bug: resume uploaded with filename proof, agent paused
+  with question "Resume/CV <filename> ATTACH Couldn't auto-read
+  Analyzing Success", retry looped the same. File fields must never
+  become a text question when a filename is present; strip status
+  text from the label, ignore resume parse status, continue fill and
+  submit. Lever fixture, tests, push, deploy.
+- What was wrong — Lever rewrites the upload block label after parsing,
+  so the file field was renamed mid-fill and read as a brand-new
+  required field; the mid-fill added-field check paused asking that
+  label as a text question.
+- Fix — File labels strip filename + ATTACH + parse status
+  (couldn't auto-read / analyzing / success) to a stable name
+  (Resume / Resume/CV / Cover Letter) before and after upload; the
+  added-field check never treats a file field (or a renamed field
+  with the same id+type) as a new question.
+- Verification — New Lever fixture reproduced the exact live pause
+  text before the fix, then fills and submits with no question asked
+  and filename proof in the activity. Full suite 203 pass / 0 fail /
+  1 skip (sandbox Chromium), root + web typecheck pass, production
+  build pass.

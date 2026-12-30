@@ -620,3 +620,12 @@ regression test:
   A definite board rejection is "Not submitted" with the board reason,
   never generic unconfirmed. No screenshot/vision AI: text, DOM and
   network classification only.
+- File-field label status (Task 72, Hevo Lever live 30 Dec 2026):
+  resume uploaded with filename proof, then the agent paused asking
+  the file label itself as a text question ("Resume/CV <filename>
+  ATTACH Couldn't auto-read resume ... Analyzing... Success!") and
+  every retry looped. Board parse status is not a question: file
+  labels strip filename + attach/parse status to a stable field name
+  (Resume / Resume/CV / Cover Letter), a file field never becomes a
+  text question once a filename is present, and a renamed field with
+  the same id+type is the same field. Fill and submit continue.

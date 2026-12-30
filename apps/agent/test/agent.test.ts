@@ -252,6 +252,67 @@ test("Lever real structure: type=button btn-submit outside form fills and submit
   assert.deepEqual(submissions, [JSON.stringify(["Sam Example", "sam@example.test", "resume.pdf"])])
 })
 
+test("Lever resume parse status in label is not a question: fills and submits (Task 72)", async t => {
+  if (!await hasBrowser(t)) return
+  // Hevo Lever live (30 Dec 2026): resume uploaded with filename proof,
+  // then the agent paused asking the file label itself as a text
+  // question - "Resume/CV <filename> ATTACH Couldn't auto-read resume
+  // Analyzing... Success!" - and every retry looped the same way.
+  // Lever rewrites the upload block label after parsing; that status
+  // text renames the field, so it read as a brand-new required field.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">
+      <li class="application-question">
+        <div class="application-label">Resume/CV<span class="required">✱</span></div>
+        <div class="application-field">
+          <input id="resume-upload-input" name="resume" type="file" required>
+          <span class="filename"></span>
+          <span class="parse-status"></span>
+        </div>
+      </li>
+      <label>Full name *<input id="name" required></label>
+      <label>Email<input id="email" type="email" required></label>
+      <label>Can you relocate?<select id="move" required>
+        <option value="">Choose</option><option value="n">No</option><option value="y">Yes</option>
+      </select></label>
+    </form>
+    <button type="button" id="btn-submit" data-qa="btn-submit"
+      class="template-btn-submit">Submit application</button>
+    <script>
+      const input = document.querySelector("#resume-upload-input")
+      input.addEventListener("change", () => {
+        const name = input.files[0].name
+        document.querySelector(".filename").textContent = name
+        document.querySelector(".application-label").textContent =
+          "Resume/CV " + name + " ATTACH Couldn't auto-read resume. " +
+          "Please fill in the fields below. Analyzing... Success!"
+        document.querySelector(".parse-status").textContent =
+          "Couldn't auto-read resume. Analyzing... Success!"
+      })
+      document.querySelector("#btn-submit").onclick = () => {
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value,
+          document.querySelector("#move").value,
+          input.files[0].name]))
+        document.body.textContent = "Application received!"
+      }
+    </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(asked, [])
+  assert.ok(events.some(e => /Resume uploaded .*filename shown in the board UI: resume\.pdf/.test(e)),
+    events.join("\n"))
+  assert.deepEqual(submissions,
+    [JSON.stringify(["Sam Example", "sam@example.test", "y", "resume.pdf"])])
+})
+
 test("submit button rendering after fill does not pause preflight (Task 71)", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = customFixture(t, `<!doctype html>

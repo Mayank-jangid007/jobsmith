@@ -400,9 +400,33 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     // question: when it is the only name and semantics identified the
     // field, the semantic name wins.
     const placeholderOnly = names[0] && names[0] === clean(control.getAttribute("placeholder"))
-    const label = ((weak.test(names[0] ?? "") || placeholderOnly) ? inferred : undefined) ?? names[0] ??
+    const rawLabel = ((weak.test(names[0] ?? "") || placeholderOnly) ? inferred : undefined) ?? names[0] ??
       clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
       .replace(/[_-]+/g, " ")) ?? inferred ?? nearby
+    // File labels are unstable board status, not a question. Lever
+    // rewrites the upload block after parsing (Hevo live, 30 Dec 2026:
+    // resume uploaded with filename proof, then the label read
+    // "Resume/CV <filename> ATTACH Couldn't auto-read resume ...
+    // Analyzing... Success!"). That renamed the field mid-fill, so it
+    // looked like a brand-new required field and the agent paused
+    // asking the label itself as a text question; every retry looped.
+    // Strip filename + attach/parse status and keep the stable field
+    // name, so the same field keeps the same identity before and
+    // after upload.
+    const label = type !== "file" || !rawLabel ? rawLabel : (() => {
+      const stripped = rawLabel
+        .replace(/(^|\s)[^\s/\\]+\.(?:pdf|docx?|txt|rtf)\b/gi, " ")
+        .replace(/\battach(?:\s+(?:resume\/?cv|resume|cv|cover letter|file))?\b/gi, " ")
+        .replace(/couldn'?t auto-?read[^.!]*(?:[.!]|$)/gi, " ")
+        .replace(/please fill in the fields below\.?/gi, " ")
+        .replace(/\b(?:analy[sz]ing|parsing|processing|uploading|uploaded|success|done|complete|completed|reading your (?:resume|cv)|auto-?read(?:ing)?)\b[.!…]*/gi, " ")
+        .replace(/[✱*]+/g, " ")
+        .replace(/\s+/g, " ").replace(/^[\s—–:|-]+|[\s—–:|-]+$/g, "").trim()
+      if (/cover letter/i.test(stripped) || /cover/.test(semantic)) return "Cover Letter"
+      if (/resume\s*\/\s*cv/i.test(stripped)) return "Resume/CV"
+      if (/resume|\bcv\b/i.test(stripped)) return "Resume"
+      return stripped || inferred || "Resume"
+    })()
     if (!label) {
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
@@ -442,7 +466,8 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       values.push((control as HTMLInputElement).checked ? option : "")
       continue
     }
-    const field: Field = { index, type, required, id: control.id || undefined, text: legend && legend !== label ? legend + " — " + label : label }
+    const field: Field = { index, type, required, id: control.id || undefined,
+      text: type !== "file" && legend && legend !== label ? legend + " — " + label : label }
     if (type==="combobox") {
       // Options ONLY from this control's own listbox. Falling back to every
       // [role=option] in the document handed Yes/No questions the Phone
@@ -529,7 +554,15 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const current = { action, fields, ...(submitMissing && { submitMissing: true }) }
   if (!expected.form) return { kind: "ready", form: current, values, uploads, uploading }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
-    const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
+    // A file field is never a text question: once a filename is shown
+    // (or planned) the upload is done, and board parse status around
+    // it ("Couldn't auto-read ... Analyzing... Success!") must not
+    // pause the run. A renamed field with the same id+type is the
+    // same field, not a new one either.
+    const added = fields.find((field, at) => field.type !== "file" &&
+      !expected.form?.fields.some(old => old.text === field.text ||
+        (!!field.id && old.id === field.id && old.type === field.type)) &&
+      !(values[at] && /\.(?:pdf|docx?|txt|rtf)$/i.test(values[at]!)))
     // A field that appears mid-fill (required or not) shifts control indexes;
     // stop and ask instead of filling the wrong control. The saved answer
     // lets the next run plan the whole form from the start.
