@@ -1378,3 +1378,26 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   previous saved cover letter never reused. Insufficient profile =
   same-page ask. Also landing/profile headline English fix from
   Task 63 sweep ("Your resume, once. Jobs, every day, automatically.").
+
+## Task 65 - File upload registration fix (30 Dec 2026)
+- Live bug: agent paused "The file upload did not register in the
+  board UI: Resume; Cover Letter. Nothing was submitted." on the
+  Tailscale Greenhouse form after the instruction retry.
+- Local probe on the real form (dry-run, no submit): setInputFiles
+  fired the S3 POST and S3 returned 201, but Greenhouse removed the
+  file input and stayed on a 0% progress bar - no filename chip.
+  Cause: the route guard replayed the upload POST with route.fetch
+  from Node, so the page XHR never saw upload progress/completion.
+  Second gap: verify only looked at the (removed) input, so even a
+  registered upload read blank.
+- Fix: upload-service hosts (amazonaws.com, storage.googleapis.com,
+  blob.core.windows.net) use route.continue() - real browser XHR.
+  inspect() reports uploaded filename chips by label plus
+  still-uploading labels; fill polls up to 30s for the filename in
+  the board UI; pre-submit verifies the chip, waits while uploading,
+  re-uploads only when the input still exists, never submits
+  unverified.
+- Tests: agent 50/50 in sandbox Chromium (new: upload-service host
+  check; Greenhouse chip fixture - input removed, progress bar, then
+  filename, still submits). Web + answers + queue 87/87. Root + web
+  typecheck pass; production build pass.

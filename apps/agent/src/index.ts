@@ -14,6 +14,18 @@ import { inspect, receipt, securityCodePrompt, validationErrors } from "./form.t
 // by fill, file refill and text refill alike - no raw "#"+id anywhere.
 export const cssId = (id: string) => `[id=${JSON.stringify(id)}]`
 
+// Board file uploads go to object storage (Greenhouse/Ashby post the
+// resume + cover letter to an S3 bucket before submit). These requests
+// must go through the BROWSER (route.continue), never route.fetch:
+// fetch replays the POST from Node and fulfils a buffered response, so
+// the page's XHR never sees upload progress and Greenhouse leaves the
+// field on a 0% progress bar with the file input removed - S3 returned
+// 201 yet the board UI never showed the filename and the run paused
+// "The file upload did not register in the board UI: Resume; Cover
+// Letter" (Tailscale live, 30 Dec 2026, reproduced locally).
+export const isUploadService = (hostname: string) =>
+  /(^|\.)(amazonaws\.com|storage\.googleapis\.com|blob\.core\.windows\.net)$/i.test(hostname)
+
 export interface Application {
   jobId: string
   job: Job
@@ -503,13 +515,39 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Re-upload of the same file fires no change event unless cleared
       // first - the board then never registers the retry upload.
       await control.evaluate(el => { (el as HTMLInputElement).value = "" }).catch(() => {})
-      await control.setInputFiles(uploads.get(i) ?? upload!);
-      // Board uploads the file to object storage asynchronously; filling
-      // on immediately can submit before the upload registers.
-      if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {})
-      await page.waitForTimeout(2_000); deps.onEvent?.("resume-uploaded",
+      const fileToUpload = uploads.get(i) ?? upload!
+      if (await control.count() === 0) {
+        // Board already took the file and removed the input (Greenhouse
+        // upload chip). Re-uploading is impossible and unnecessary when
+        // the filename is shown; when it is not shown yet the pre-submit
+        // check waits/pauses with the exact reason - never submit.
+        deps.onEvent?.("diagnostic", "Upload control already replaced by the board",
+          field.text + " " + fileToUpload.name)
+      } else {
+      await control.setInputFiles(fileToUpload);
+      // Board uploads the file to object storage asynchronously and
+      // Greenhouse removes the input, showing a progress bar then a
+      // filename chip. Poll until the board UI shows the filename (or
+      // the input still holds the file) instead of a fixed sleep:
+      // submitting before registration said "Resume/CV is required".
+      let registered = ""
+      for (let waited = 0; waited < 30_000 && !registered; waited += 1_000) {
+        const state = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+          .catch(() => null)
+        if (state?.kind === "ready") {
+          registered = state.uploads[field.text] ??
+            Object.values(state.uploads).find(name => name === fileToUpload.name) ?? ""
+          const at = state.form.fields.findIndex(f => f.text === field.text && f.type === "file")
+          if (!registered && at >= 0 && state.values[at]) registered = state.values[at]!
+          if (!registered && !state.uploading.includes(field.text) && waited >= 3_000) break
+        }
+        if (!registered) await page.waitForTimeout(1_000)
+      }
+      deps.onEvent?.("resume-uploaded",
         /cover letter/i.test(field.text) ? "Cover letter uploaded" : "Resume uploaded",
-        field.text + " " + (uploads.get(i) ?? upload!).name + " -> #" + (await control.getAttribute("id").catch(() => "?"))) }
+        field.text + " " + fileToUpload.name + (registered
+          ? " — filename shown in the board UI: " + registered
+          : " — filename not shown in the board UI yet")) } }
     else if (field.type === "radio" || field.type === "checkbox") {
       // Checkbox groups (skills, consent) can need several boxes; radio
       // exactly one. Custom-styled boards hide the real input, so a failed
@@ -818,7 +856,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const fresh = check.form.fields[at]!
       // Board UI must show the filename; input.files alone is not proof
       // the board registered the upload (S3 POST can fail silently).
-      if (check.values[at]) continue
+      if (check.values[at] || check.uploads[field.text] ||
+          Object.values(check.uploads).includes(fileUpload.name)) continue
+      // Still uploading (progress bar, input replaced): re-uploading is
+      // impossible; the pre-submit check waits for the filename.
+      if (check.uploading.includes(field.text)) continue
       const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator("input, textarea, select").nth(fresh.index)
       await control.setInputFiles(fileUpload).catch(() => {})
       if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {})
@@ -900,7 +942,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     initial.form.fields.forEach((field, i) => {
       const planned = values[i]!
       const at = verify.form.fields.findIndex(f => f.text === field.text && f.type === field.type)
-      const shown = at >= 0 ? verify.values[at]! : ""
+      // Greenhouse removes the file input after upload and shows a
+      // filename chip instead: that chip is the board-UI proof.
+      const shown = (at >= 0 ? verify.values[at]! : "") ||
+        (field.type === "file" ? verify.uploads[field.text] ??
+          Object.values(verify.uploads).find(name => name === planned) ?? "" : "")
       const short = (v: string) => v.length > 60 ? v.slice(0, 57) + "…" : v
       if (!planned) {
         // Missing-data check (Mayank, 30 Dec 2026): every required
@@ -952,12 +998,24 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // (batch answers only accepted kind "question") - dead button.
       const askable = bad.filter(f => f.type !== "file")
       const badFiles = bad.filter(f => f.type === "file")
-      if (badFiles.length && checkAttempt < 2) {
+      if (badFiles.length && checkAttempt < 4) {
+        // Upload still in progress (progress bar, no filename yet): wait
+        // on the same page and re-check. The input is gone, so a
+        // re-upload attempt would only fail on a missing control.
+        if (badFiles.some(f => verify.uploading.includes(f.text))) {
+          deps.onEvent?.("check", "Waiting for the board to register the upload",
+            badFiles.map(f => f.text).join("; ") +
+            " — the board is still uploading; nothing will be submitted until the filename is shown.")
+          await page.waitForTimeout(5_000)
+          continue
+        }
         // Board did not register the upload: re-upload only that file
         // on the same page and re-check. Never submit unverified.
-        const failure = await fillIndices(new Set(badFiles.map(f => f.i)))
-        if (failure) return failure
-        continue
+        if (checkAttempt < 2) {
+          const failure = await fillIndices(new Set(badFiles.map(f => f.i)))
+          if (failure) return failure
+          continue
+        }
       }
       if (badFiles.length) return { state: "paused", pending: { kind: "resume", text:
         "The file upload did not register in the board UI: " + badFiles.map(f => f.text).join("; ") +
@@ -1029,7 +1087,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       // Resume uploads go to board-owned object storage (Greenhouse
       // posts the file to its S3 bucket before submit). Aborting that
       // POST left "Resume/CV is required" at submit despite the upload.
-      const uploadSvc = /(^|\.)(amazonaws\.com|storage\.googleapis\.com|blob\.core\.windows\.net)$/i.test(target.hostname)
+      const uploadSvc = isUploadService(target.hostname)
       if (!sameBoard && !captchaSvc && !uploadSvc && req.method() !== "GET") return route.abort()
       if (captchaSvc && req.method() !== "GET" && !attempted) {
         // invisible captcha token fetch is part of rendering; allow it
@@ -1037,6 +1095,9 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       if (deps.blockRequest && await deps.blockRequest(route).catch(() => false))
         return route.abort()
       if (serveOffline) return serveOffline(route)
+      // Real browser XHR for object-storage uploads: progress events
+      // fire and the board registers the filename (see isUploadService).
+      if (uploadSvc) return route.continue()
       // Playwright's continue() follows redirects without routing each hop.
       try {
         const response = await route.fetch({ maxRedirects: 0, timeout: uploadSvc ? 60_000 : 15_000 })

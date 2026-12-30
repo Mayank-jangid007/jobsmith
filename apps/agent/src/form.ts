@@ -18,7 +18,15 @@ type Inspection =
   // values = what the DOM currently shows per field (identity order of
   // form.fields), so the agent can emit a pre-submit check listing exactly
   // what is on the form before clicking submit.
-  | { kind: "ready"; form: Form; values: string[] }
+  | { kind: "ready"; form: Form; values: string[];
+      // Files the board UI shows as uploaded, by field label. Greenhouse
+      // removes the file input from the DOM while/after uploading to S3
+      // and shows a filename chip in its place, so the field itself is
+      // gone from form.fields - without this map a registered upload
+      // read as blank and the run paused "did not register" (Tailscale
+      // live, 30 Dec 2026). uploading = labels still showing a progress
+      // bar with no filename yet.
+      uploads: Record<string, string>; uploading: string[] }
   | { kind: "paused"; pending: Pending }
   | { kind: "clicked" }
 
@@ -384,9 +392,25 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       control instanceof HTMLSelectElement ? control.selectedOptions[0]?.label ?? "" :
       type === "combobox" ? comboValue : control.value)
   }
-  if (!fields.length) return review("Check the empty application form.")
+  const uploads: Record<string, string> = {}
+  const uploading: string[] = []
+  for (const box of Array.from(document.querySelectorAll(
+      ".file-upload, [class*='file-upload' i], [class*='uploaded-file' i]"))) {
+    if (box.parentElement?.closest(".file-upload, [class*='file-upload' i], [class*='uploaded-file' i]")) continue
+    const labelText = clean(textOf(box.querySelector(
+      ".upload-label, .label, legend, [class*='label' i]"))) ?? ""
+    const label = /cover/i.test(labelText) ? "Cover Letter"
+      : /resume|\bcv\b/i.test(labelText) ? "Resume" : labelText.replace(/\*$/, "").trim()
+    if (!label) continue
+    const match = (box.textContent ?? "").match(/[\w][\w .()-]*\.(?:pdf|docx?|txt|rtf)\b/i)
+    if (match) uploads[label] = match[0].trim()
+    else if (box.querySelector('[role="progressbar"], [class*="progressbar" i], [class*="progress" i]'))
+      uploading.push(label)
+  }
+  if (!fields.length && !Object.keys(uploads).length)
+    return review("Check the empty application form.")
   const current = { action, fields }
-  if (!expected.form) return { kind: "ready", form: current, values }
+  if (!expected.form) return { kind: "ready", form: current, values, uploads, uploading }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
     const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
     // A field that appears mid-fill (required or not) shifts control indexes;
@@ -394,10 +418,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     // lets the next run plan the whole form from the start.
     if (added && !expected.values) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
     if (added?.required) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
-    if (!expected.values) return { kind: "ready", form: current, values }
+    if (!expected.values) return { kind: "ready", form: current, values, uploads, uploading }
     // Re-render/index/option changes during filling are normal on SPA boards.
   }
-  if (!expected.values) return { kind: "ready", form: current, values }
+  if (!expected.values) return { kind: "ready", form: current, values, uploads, uploading }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
   // Greenhouse phone-country single-value shows only "+91" after picking

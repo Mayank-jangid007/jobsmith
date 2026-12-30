@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, captchaSubmitError, cssId, geminiConfirmation, generateCoverLetter, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiConfirmation, generateCoverLetter, isUploadService, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -793,6 +793,41 @@ test("generated cover letter uploads itself without asking; instruction override
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
   assert.equal(asked, false)
   assert.equal(first.submissions.length, 1)
+})
+
+test("upload service hosts bypass route.fetch so XHR progress fires (Task 65)", () => {
+  assert.equal(isUploadService("grnhse-prod-jben-us-west-2.s3.us-west-2.amazonaws.com"), true)
+  assert.equal(isUploadService("storage.googleapis.com"), true)
+  assert.equal(isUploadService("job-boards.greenhouse.io"), false)
+  assert.equal(isUploadService("amazonaws.com.example.test"), false)
+})
+
+test("Greenhouse chip: input removed, filename shown, still submits (Task 65)", async t => {
+  if (!await hasBrowser(t)) return
+  // Real Greenhouse (Tailscale live): choosing a file removes the input,
+  // shows a progress bar, then a filename chip. The old verify only
+  // looked at the input, read blank, and paused "did not register".
+  const rich: Application = { ...request,
+    profile: { ...request.profile, headline: "Full Stack Developer",
+      skills: ["React", "Node.js"], summary: "I build web apps with React and Node" },
+    job: { ...request.job, company: "Acme", title: "Frontend Developer",
+      description: "React role", skills: ["React"] } }
+  const { deps, submissions } = fixture(t,
+    '<div class="file-upload"><div class="label upload-label">Cover Letter*</div>' +
+    '<div class="file-upload__wrapper"><label for="cover_letter">Attach</label>' +
+    '<input id="cover_letter" type="file"></div></div>' +
+    "<script>document.querySelector('#cover_letter').addEventListener('change', e => {" +
+    "const name = e.target.files[0].name; const box = e.target.closest('.file-upload');" +
+    "box.innerHTML = '<div class=\"label upload-label\">Cover Letter*</div>' +" +
+    "'<div role=\"progressbar\" aria-valuenow=\"0\"></div>';" +
+    "setTimeout(() => { box.innerHTML = '<div class=\"label upload-label\">Cover Letter*</div>' +" +
+    "'<div>' + name + '</div>' }, 700) })</script>")
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(rich, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.equal(submissions.length, 1)
+  assert.ok(events.some(e => /Cover Letter Cover_Letter\.txt — filename shown/.test(e)), events.join("\n"))
 })
 
 test("validationErrors names Resume/CV and Cover Letter required (Task 61)", async t => {

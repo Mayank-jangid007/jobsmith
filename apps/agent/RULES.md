@@ -566,3 +566,15 @@ regression test:
   overrides generation; a previous job's saved cover letter is never
   reused. Too little profile data = generation unavailable, ask the
   user on the same page.
+- File upload registration (Task 65, Tailscale live 30 Dec 2026):
+  object-storage upload POSTs (S3/GCS/Azure blob) go through the
+  browser with route.continue(), never route.fetch - fetch replays
+  from Node, the page XHR sees no upload progress, and Greenhouse
+  stays on a 0% progress bar with the file input removed even though
+  S3 returned 201 ("The file upload did not register in the board UI:
+  Resume; Cover Letter"). Greenhouse removes the file input while
+  uploading and then shows a filename chip: inspect() reports those
+  chips (uploads map) and still-uploading labels; pre-submit verifies
+  the chip filename, waits while a progress bar shows, and never
+  submits unverified. After setInputFiles the agent polls up to 30s
+  for the filename to appear in the board UI.
