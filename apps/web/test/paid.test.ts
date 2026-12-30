@@ -244,3 +244,23 @@ test("tracker groups: running on top, submitted separate", async () => {
   assert.deepEqual(groups.submitted.map(r => r.id), ["done1", "done2"])
   assert.deepEqual(groupRuns([]), { running: [], attention: [], submitted: [] })
 })
+
+test("agent emails: only first question pause and submitted, two per application", async () => {
+  const { emailKindForOutcome, agentEmail } = await import("../lib/paid/email-rule.ts")
+  // First pause emails once; every later pause on the same application is silent.
+  assert.equal(emailKindForOutcome("paused", "question", false), "question")
+  assert.equal(emailKindForOutcome("paused", "captcha", false), "captcha")
+  assert.equal(emailKindForOutcome("paused", "question", true), null)
+  assert.equal(emailKindForOutcome("paused", "captcha", true), null)
+  // Failed / unconfirmed never email; submitted always does.
+  assert.equal(emailKindForOutcome("failed", null, false), null)
+  assert.equal(emailKindForOutcome("unconfirmed", null, false), null)
+  assert.equal(emailKindForOutcome("submitted", null, false), "submitted")
+  assert.equal(emailKindForOutcome("submitted", null, true), "submitted")
+  const mail = agentEmail(
+    { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "submitted", detail: "Thank you for applying" },
+    "Mayank",
+  )
+  assert.match(mail.subject, /submitted/)
+  assert.match(mail.html, /Thank you for applying/)
+})

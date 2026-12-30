@@ -6,6 +6,7 @@ import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
 import { ensureActivityColumn } from "../../../../lib/paid/activity"
+import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
   try { return await loadQueue(request) }
@@ -17,6 +18,7 @@ async function loadQueue(request: Request) {
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   if (entitlement.migrationPending) return NextResponse.json({ error: "Could not verify your Paid plan. Try again later." }, { status: 503 })
   await ensureActivityColumn(db)
+  await ensurePauseNotifiedColumn(db)
   const runs = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
   const { jobs } = await currentJobs()

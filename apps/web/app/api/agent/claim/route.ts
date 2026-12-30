@@ -4,24 +4,23 @@ import { nextUserJob, secretMatches } from "../../../../lib/paid/logic"
 import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
-import { notifyAgentStopped } from "../../../../lib/paid/notify"
+import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   if (!queueReady()) return NextResponse.json({ run: null })
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   const body = await request.json().catch(() => ({})) as { workerId?: string; busy?: string[] }
+  await ensurePauseNotifiedColumn(db)
   const workerId = String(body.workerId || "agent").slice(0, 80)
   const runs = applicationRuns
   // Lost responses and hard host stops must never cause automatic resubmission.
   const stale = await db.update(runs).set({ status: "unconfirmed", claimedBy: null, updatedAt: new Date(),
     stopReason: "Worker disconnected", proof: { state: "unconfirmed", reason: "Worker disconnected" } })
     .where(and(eq(runs.status, "claimed"), lt(runs.claimedAt, new Date(Date.now() - 300_000)))).returning()
-  // Each stale run transitions once, so each gets exactly one email.
-  for (const run of stale) {
-    await notifyAgentStopped({ userId: run.userId, company: run.company, title: run.title,
-      kind: "unconfirmed", detail: "The agent stopped responding before the submission could be confirmed." })
-  }
+  // No email for stale/unconfirmed runs: only the first question pause and
+  // submitted email the user (two-email rule, 30 Dec 2026).
+  void stale
   const busy = await db.select({ userId: runs.userId }).from(runs).where(eq(runs.status, "claimed"))
   if (busy.length >= 6) return NextResponse.json({ run: null })
   const history = db.select({ userId: runs.userId, last: sql<Date | null>`max(${runs.claimedAt})`.mapWith(runs.claimedAt).as("last") })

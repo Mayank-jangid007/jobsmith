@@ -122,6 +122,9 @@ export const applicationRuns = pgTable("application_run", {
   activity: jsonb("activity").$type<ActivityEvent[]>().notNull().default([]),
   claimedBy: text("claimedBy"), claimedAt: timestamp("claimedAt", { mode: "date" }),
   submittedAt: timestamp("submittedAt", { mode: "date" }),
+  // Set when the one "agent needs your answer" email for this application
+  // has been sent, so later question pauses do not email again.
+  pauseNotifiedAt: timestamp("pauseNotifiedAt", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 }, table => [

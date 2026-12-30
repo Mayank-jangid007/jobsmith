@@ -3,12 +3,13 @@ import { and, eq } from "drizzle-orm"
 import { secretMatches, validateWorkerOutcome } from "../../../../lib/paid/logic"
 import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
-import { notifyAgentStopped } from "../../../../lib/paid/notify"
+import { emailKindForOutcome, ensurePauseNotifiedColumn, notifyAgentEmail } from "../../../../lib/paid/notify"
 import { appendActivity } from "../../../../lib/paid/activity"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
+  await ensurePauseNotifiedColumn(db)
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
   const outcome = validateWorkerOutcome(body.outcome)
@@ -33,16 +34,28 @@ export async function POST(request: Request) {
         ? (outcome.pending.questions?.map(q => q.text).join(" · ") ?? outcome.pending.text)
         : outcome.reason,
   }).catch(() => {})
-  // The claimed -> paused/failed/unconfirmed transition above happens once
-  // per pause, so this email is sent once per pause. Never blocks the reply.
-  if (outcome.state === "paused" || outcome.state === "failed" || outcome.state === "unconfirmed") {
-    await notifyAgentStopped({
+  // Two emails per application at most (30 Dec 2026): the first question
+  // pause, and submitted. Repeat pauses and failed/unconfirmed runs never
+  // email; the tracker shows those. pauseNotifiedAt is set only after the
+  // pause email actually sends, so a mail outage retries on the next pause
+  // instead of silently swallowing the one allowed email.
+  const emailKind = emailKindForOutcome(
+    outcome.state,
+    outcome.state === "paused" ? outcome.pending.kind : null,
+    Boolean(updated.pauseNotifiedAt),
+  )
+  if (emailKind) {
+    const sent = await notifyAgentEmail({
       userId: updated.userId, company: updated.company, title: updated.title,
-      kind: outcome.state === "paused" ? (outcome.pending.kind === "captcha" ? "captcha" : "question") : outcome.state,
+      kind: emailKind,
       detail: outcome.state === "paused"
         ? (outcome.pending.questions?.map(q => q.text).join("\n") ?? outcome.pending.text)
-        : outcome.reason,
+        : outcome.state === "submitted" ? outcome.confirmation : null,
     })
+    if (sent && emailKind !== "submitted") {
+      await db.update(applicationRuns).set({ pauseNotifiedAt: new Date() })
+        .where(eq(applicationRuns.id, runId)).catch(() => {})
+    }
   }
   return NextResponse.json({ ok: true, run: updated })
 }

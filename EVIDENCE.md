@@ -1092,3 +1092,23 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   web typecheck pass (run in the fresh task49 copy with these files
   synced, this clone's deps are broken). Not live-verified until
   deploy; check tracker sections after Vercel redeploy.
+
+## Task 52 - Agent emails: two per application only (30 Dec 2026)
+- User: "har question pr mail aya band krdo sirf do mail ane chhaiye ek
+  aplication pr ek to quesiton aye jab or ek submit ho jab bus" - stop
+  emailing on every question; per application only one mail when a
+  question comes and one when it is submitted.
+- Before: every pause (question/captcha), every failure and every
+  unconfirmed run emailed, and submitted never emailed - the opposite
+  of the rule.
+- Now (lib/paid/email-rule, pure + regression-tested): first question/
+  captcha pause emails once, repeat pauses on the same application are
+  silent, failed/unconfirmed/stale-worker runs never email, submitted
+  always emails with the board confirmation. pauseNotifiedAt column
+  (self-healing ALTER, same pattern as activity) records the one pause
+  mail and is set only after the mail actually sends, so a Brevo outage
+  retries on the next pause instead of swallowing the allowed mail.
+- Tests: new two-email regression test; web paid tests 21/21. Root +
+  web typecheck pass in the task49 copy. Not live-verified until deploy;
+  Brevo env on Vercel still unconfirmed, so mail delivery itself needs
+  one real pause/submit after deploy to prove.
