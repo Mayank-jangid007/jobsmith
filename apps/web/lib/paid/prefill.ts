@@ -13,6 +13,7 @@ export interface PrefillProfile {
   name?: string | null; email?: string | null; phone?: string | null
   location?: string | null; links?: string[] | null
   resumeFileName?: string | null
+  expectedCtc?: string | null; availability?: string | null
 }
 export interface PrefilledLink {
   // Plain official apply URL. It opens EMPTY — fields are filled by
@@ -61,9 +62,22 @@ function labelOf(el,optionOnly){
     return parts.filter(Boolean).join(" ");
   }
   if(el.id){var l=document.querySelector('label[for="'+el.id+'"]');if(l)parts.push(l.textContent)}
+  var labelledBy=el.getAttribute&&el.getAttribute("aria-labelledby");
+  if(labelledBy)labelledBy.split(/\s+/).forEach(function(id){
+    var n=document.getElementById&&document.getElementById(id);
+    if(n)parts.push(n.textContent)});
   var wrap=el.closest?el.closest("label"):null;
   if(wrap)parts.push(wrap.textContent);
-  var q=el.closest?el.closest(".application-question,.application-field,[class*=question],[class*=field]"):null;
+  // Lever custom cards (Current CTC / Notice Period / 5-day office)
+  // carry the question in an ancestor block, not a label[for]. Walk
+  // up a few ancestors and take the first short block text so the
+  // exact question is visible to matching (Task 88).
+  var node=el.parentElement||null;
+  for(var depth=0;node&&depth<6;depth++,node=node.parentElement){
+    var text=(node.textContent||"").trim();
+    if(text&&text.length<300){parts.push(text);break}
+  }
+  var q=el.closest?el.closest(".application-question,.custom-question,li,[class*=question]"):null;
   if(q&&q.textContent&&q.textContent.length<300)parts.push(q.textContent);
   parts.push(el.getAttribute&&el.getAttribute("aria-label"));
   parts.push(el.getAttribute&&el.getAttribute("placeholder"));
@@ -187,6 +201,21 @@ export function autofillData(profile: PrefillProfile,
     github: links.find(l => /github\.com/i.test(l)) ?? savedValue(saved, /github/i),
     portfolio: links.find(l => !/linkedin\.com|github\.com/i.test(l)) ??
       savedValue(saved, /portfolio|personal (?:website|site)/i),
+    // Custom-card screening fields (Hevo Lever, Task 88): these were
+    // left empty in the filled form because autofill had no explicit
+    // rules for them and token-overlap saved matching missed. Values
+    // come from the profile + saved answers the agent itself used.
+    currentCtc: savedValue(saved,
+      /current (?:ctc|salary|compensation)|present (?:ctc|salary)/i),
+    expectedCtc: (profile.expectedCtc ?? "").trim() ||
+      savedValue(saved, /expected (?:ctc|salary|compensation)/i),
+    noticePeriod: (() => {
+      const raw = savedValue(saved, /^notice period/i) ||
+        (profile.availability ?? "").trim()
+      return /^(?:immediate|immediately|no notice)/i.test(raw) ? "0" : raw
+    })(),
+    officeDays: savedValue(saved,
+      /comfortable working \d+ days|days (?:a week )?from (?:the )?office|work from office/i),
   }
   // Order matters: first/last before full name, LinkedIn/GitHub before
   // a generic website field. Match runs on label+aria+placeholder+
@@ -202,6 +231,10 @@ export function autofillData(profile: PrefillProfile,
     { label: "Portfolio URL", value: values.portfolio, match: "portfolio|personal (website|site)|website|blog" },
     { label: "Current company", value: values.company, match: "current (company|employer|organi[sz]ation)|\\borg\\b|company name" },
     { label: "Current location", value: values.location, match: "current location|where are you (based|located)|\\blocation\\b|\\bcity\\b", not: "preferred|job location|work location" },
+    { label: "Expected CTC", value: values.expectedCtc, match: "expected (ctc|salary|compensation)|salary expectation" },
+    { label: "Current CTC", value: values.currentCtc, match: "current (ctc|salary|compensation)|present (ctc|salary)", not: "expected" },
+    { label: "Notice Period", value: values.noticePeriod, match: "notice period" },
+    { label: "Work from office", value: values.officeDays, match: "comfortable working \\d+ days|days (a week )?from (the )?office|work from office" },
   ]
   const rules = allRules.filter(rule => rule.value)
   if (!rules.length) return null

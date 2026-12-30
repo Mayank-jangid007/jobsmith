@@ -1849,3 +1849,25 @@ production build pass. Live refresh count recorded after deploy.
 - Verification: typecheck pass; full suite 221 tests, 158 pass,
   0 fail, 63 skip (no Chromium here, naya Task 87 fixture skip set
   me); production build pass.
+
+## Task 88 - filled form: custom cards filled + submit root causes (30 Dec 2026)
+- Prompt: Mayank - Hevo filled form me Current CTC, Expected CTC,
+  Notice Period, 5-day office required empty, submit fail; manually
+  type karke submit click phir bhi submit nahi.
+- Root cause: chaaro Lever custom-card fields the; autofill me inke
+  explicit rules nahi the (token-overlap saved matching miss), label
+  ancestor block me tha, aur script ek early pass me chalti thi
+  jabki board JS cards baad me render karta hai. Submit side:
+  sandboxed opaque-origin iframe me localStorage access throw karta
+  hai (board JS submit handler wire karne se pehle mar sakta hai),
+  CSP me worker-src missing tha (hCaptcha blob workers blocked,
+  execute hang), aur target="_top" form sandbox silently block
+  karta hai.
+- Changed: explicit rules Current CTC (saved), Expected CTC
+  (profile/saved), Notice Period (saved/availability, Immediate=0),
+  5-day office (saved Yes/No); ancestor/aria-labelledby label
+  lookup; autofill re-runs + MutationObserver pehle seconds me;
+  storage shim board scripts se pehle; form target _self pin;
+  CSP worker-src/child-src blob:; submit watchdog - 15s me page
+  wahi rahe to exact "submit did not go through" + official link.
+- Verification: typecheck, full suite, production build (below).

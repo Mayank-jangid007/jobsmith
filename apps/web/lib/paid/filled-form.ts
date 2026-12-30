@@ -31,16 +31,39 @@ export function officialFormUrl(applyUrl: string): URL | null {
   return boardForUrl(url) ? url : null
 }
 
+// Injected FIRST in <head>, before board scripts: the sandboxed
+// iframe has an opaque origin, where localStorage/sessionStorage
+// access throws. Board JS that touches storage unguarded dies before
+// wiring its submit handler - the form then does nothing on submit
+// even when filled by hand (Hevo, Task 88). An in-memory shim keeps
+// board JS alive without giving it Jobsmith storage.
+const STORAGE_GUARD = `<script>(function(){
+function shim(){var data={};return{
+  getItem:function(k){return k in data?data[k]:null},
+  setItem:function(k,v){data[k]=String(v)},
+  removeItem:function(k){delete data[k]},
+  clear:function(){data={}},
+  key:function(i){return Object.keys(data)[i]||null},
+  get length(){return Object.keys(data).length}}}
+["localStorage","sessionStorage"].forEach(function(name){
+  try{var s=window[name];s.setItem("__js_probe","1");
+    s.removeItem("__js_probe")}
+  catch(e){try{Object.defineProperty(window,name,
+    {value:shim(),configurable:true})}catch(_){}}
+});
+})();</script>`
+
 // Injected after the board's own scripts: run autofill, then attach
 // the saved resume to the first empty resume/CV file input via
 // DataTransfer (the only way to set a file input from script).
 // Never submits, never touches CAPTCHA/OTP/password.
 function injectScript(autofillScript: string,
-  resume: FilledFormResume | null): string {
+  resume: FilledFormResume | null, officialUrl: URL): string {
   const resumeJson = resume
     ? JSON.stringify(resume).replace(/</g, "\\u003c") : "null"
   return `<script>(function(){
 var resume=${resumeJson};
+var official=${JSON.stringify(officialUrl.href)};
 function attachResume(){
   if(!resume)return "none";
   var inputs=document.querySelectorAll('input[type="file"]');
@@ -79,9 +102,64 @@ function run(){
   }
   window.__jobsmithFilledForm={resume:state};
 }
+// Board JS renders custom-card questions (CTC / notice / office
+// days) after first paint; a single early run missed them and the
+// form failed submit with required fields empty (Hevo, Task 88).
+// Re-run autofill as the page settles and on DOM changes for the
+// first seconds. Re-runs are safe: filled fields are skipped,
+// checked radios stay checked, resume attach reports "already".
+var runs=0;
+function runAgain(){
+  if(runs>=12)return;
+  runs++;run();
+}
+// Submit watchdog: if the user presses submit and the page is
+// still here 15s later (board JS/CAPTCHA refused inside the
+// iframe), say so exactly with the official link instead of
+// silently doing nothing. A real submit navigates this iframe
+// away, so the timer dies with the page.
+document.addEventListener("click",function(event){
+  var el=event.target&&event.target.closest
+    ?event.target.closest("button,input[type=submit]"):null;
+  if(!el)return;
+  var text=((el.textContent||"")+" "+(el.value||"")+" "+
+    (el.className||"")).toLowerCase();
+  if(!/submit|apply/.test(text))return;
+  setTimeout(function(){
+    var box=document.getElementById("jobsmith-autofill");
+    if(!box||document.getElementById("jobsmith-submit-note"))return;
+    var note=document.createElement("div");
+    note.id="jobsmith-submit-note";
+    note.textContent="Submit did not go through inside Jobsmith. "+
+      "Nothing was submitted. Open the official form and submit there: ";
+    var link=document.createElement("a");
+    link.href=official;link.target="_blank";link.rel="noopener noreferrer";
+    link.textContent="Open official form";
+    link.setAttribute("style","color:#93c5fd");
+    note.appendChild(link);box.appendChild(note);
+  },15000);
+},true);
+function start(){
+  [300,1000,2000,3500,5500].forEach(function(ms){
+    setTimeout(runAgain,ms)});
+  if(window.MutationObserver&&document.body){
+    var timer=null;
+    var observer=new MutationObserver(function(records){
+      var own=records.every(function(r){
+        var t=r.target;
+        return t&&t.closest&&t.closest("#jobsmith-autofill")});
+      if(own)return;
+      if(runs>=12){observer.disconnect();return}
+      clearTimeout(timer);
+      timer=setTimeout(runAgain,400);
+    });
+    observer.observe(document.body,{childList:true,subtree:true});
+    setTimeout(function(){observer.disconnect()},12000);
+  }
+}
 if(document.readyState==="loading")
-  document.addEventListener("DOMContentLoaded",function(){setTimeout(run,300)});
-else setTimeout(run,300);
+  document.addEventListener("DOMContentLoaded",start);
+else start();
 })();</script>`
 }
 
@@ -93,7 +171,7 @@ export function rewriteOfficialHtml(html: string, officialUrl: URL,
   autofillScript: string, resume: FilledFormResume | null): string {
   let out = html.replace(
     /<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "")
-  const base = `<base href="${officialUrl.origin}/">`
+  const base = `<base href="${officialUrl.origin}/">` + STORAGE_GUARD
   out = /<head[^>]*>/i.test(out)
     ? out.replace(/<head[^>]*>/i, match => match + base)
     : base + out
@@ -112,11 +190,15 @@ export function rewriteOfficialHtml(html: string, officialUrl: URL,
           target = resolved.href
       } catch { /* keep official URL */ }
     }
-    const cleaned = attrs.replace(
-      /\s*\baction\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")
-    return `<form${cleaned} action="${target}">`
+    // Pin target to this iframe: a board form with target="_top"
+    // is silently blocked by the sandbox (no allow-top-navigation),
+    // so submit appears to do nothing.
+    const cleaned = attrs
+      .replace(/\s*\baction\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")
+      .replace(/\s*\btarget\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")
+    return `<form${cleaned} action="${target}" target="_self">`
   })
-  const injection = injectScript(autofillScript, resume)
+  const injection = injectScript(autofillScript, resume, officialUrl)
   return /<\/body>/i.test(out)
     ? out.replace(/<\/body>/i, injection + "</body>")
     : out + injection
@@ -138,6 +220,10 @@ export function filledFormCsp(officialUrl: URL): string {
     "font-src https: data:",
     `connect-src ${board} ${captcha} https://*.lever.co https://*.greenhouse.io https://*.ashbyhq.com https://*.workable.com https://*.smartrecruiters.com https://*.recruitee.com https://*.amazonaws.com`,
     `frame-src ${captcha} ${board}`,
+    // hCaptcha spawns blob: workers; default-src 'none' blocked
+    // them, so execute() could hang and submit never fired.
+    `worker-src blob: ${captcha} ${board}`,
+    `child-src blob: ${captcha} ${board}`,
     `form-action ${board}`,
     "base-uri " + board,
     "frame-ancestors 'self'",

@@ -440,11 +440,13 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   const profile = { name: "Sam Example", email: "sam@example.test",
     phone: "+91 99999 99999", location: "Gurugram, Haryana",
     links: ["https://www.linkedin.com/in/sam", "https://github.com/sam",
-      "https://sam.dev"], resumeFileName: "Sam_Resume.pdf" }
+      "https://sam.dev"], resumeFileName: "Sam_Resume.pdf",
+    expectedCtc: "5 LPA", availability: "Immediate" }
   const saved = [
     { question: "Current company", value: "Nscon" },
-    { question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore?", value: "Yes" },
-    { question: "Notice Period", value: "0" },
+    { question: "Current CTC", value: "25000" },
+    { question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore?",
+      value: "Yes, I am comfortable working 5 days from office in HSR Layout, Bangalore." },
     { question: "Instruction: Hevo — SDE I", value: "secret instruction" },
   ]
   const lever = prefilledApplyUrl(
@@ -488,7 +490,9 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
     mk({ name: "urls[LinkedIn]", label: "LinkedIn URL" }),
     mk({ name: "urls[GitHub]", label: "GitHub URL" }),
     mk({ name: "urls[Portfolio]", label: "Portfolio URL" }),
-    mk({ name: "cards[abc][field0]", label: "Notice Period ✱" }),
+    mk({ name: "cards[abc][field0]", label: "Current CTC ✱" }),
+    mk({ name: "cards[abc][field2]", label: "Expected CTC ✱" }),
+    mk({ name: "cards[abc][field3]", label: "Notice Period ✱" }),
     mk({ name: "cards[abc][field1]", type: "radio", value: "Yes",
       wrap: "Yes", question: "Are you comfortable working 5 days from office in HSR Layout, Bangalore? Yes No" }),
     mk({ name: "cards[abc][field1]", type: "radio", value: "No",
@@ -525,9 +529,13 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   assert.equal(byName("urls[LinkedIn]").value, "https://www.linkedin.com/in/sam")
   assert.equal(byName("urls[GitHub]").value, "https://github.com/sam")
   assert.equal(byName("urls[Portfolio]").value, "https://sam.dev")
-  assert.equal(byName("cards[abc][field0]").value, "0")
-  assert.equal(els[10]!.checked, true)   // Yes radio
-  assert.equal(els[11]!.checked, false)  // No radio untouched
+  // Hevo custom cards (Task 88): all four required fields fill from
+  // profile + saved answers, none left empty for submit to fail.
+  assert.equal(byName("cards[abc][field0]").value, "25000")
+  assert.equal(byName("cards[abc][field2]").value, "5 LPA")
+  assert.equal(byName("cards[abc][field3]").value, "0")
+  assert.equal(els[12]!.checked, true)   // Yes radio (5-day office)
+  assert.equal(els[13]!.checked, false)  // No radio untouched
   assert.equal(byName("password").value, "")
   assert.equal(byName("captcha").value, "")
   assert.equal(byName("resume").value, "")
@@ -567,11 +575,23 @@ test("filled form inside Jobsmith: official host only, form posts to board, resu
   // same-board relative action resolves on the board.
   assert.equal((out.match(/action="https:\/\/jobs\.lever\.co\/hevodata\/abc\/apply"/g) ?? []).length, 3)
   assert.ok(!out.includes("evil.example"))
+  // Submit root causes (Task 88): storage shim before board scripts
+  // (opaque-origin localStorage throws), form target pinned to the
+  // iframe (sandbox blocks _top), watchdog with official link.
+  assert.match(out, /__js_probe/)
+  assert.ok(out.indexOf("__js_probe") < out.indexOf("/js/app.js"))
+  assert.equal((out.match(/target="_self"/g) ?? []).length, 3)
+  assert.match(out, /Submit did not go through inside Jobsmith/)
   assert.match(out, /__jobsmithFilledForm/)
+  // Late-rendered custom cards: autofill re-runs as the board page
+  // settles instead of one early pass (Task 88).
+  assert.match(out, /MutationObserver/)
+  assert.match(out, /runAgain/)
   assert.match(out, /Sam_Resume\.pdf/)
   assert.match(out, /DataTransfer/)
   const csp = filledFormCsp(official)
   assert.match(csp, /form-action https:\/\/jobs\.lever\.co/)
+  assert.match(csp, /worker-src blob:/)
   assert.match(csp, /frame-ancestors 'self'/)
   assert.ok(!/connect-src[^;]*'self'/.test(csp))
 })
