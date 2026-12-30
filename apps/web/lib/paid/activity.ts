@@ -14,14 +14,22 @@ export function ensureActivityColumn(db: Db) {
   return healed
 }
 
+// "check" = agent verification proof (pre-submit field read-back, submit
+// outcome); "diagnostic" = exact failure evidence (combobox/fill/no-receipt).
+// Both were emitted by the agent for weeks but rejected here because the
+// steps were missing from this list, so the tracker never showed why a run
+// stopped or what the agent actually filled (30 Dec 2026).
 export const ACTIVITY_STEPS = ["queued", "agent-started", "form-opened", "resume-uploaded",
-  "questions-filled", "submitting", "submitted", "paused", "failed", "unconfirmed", "screenshot"] as const
+  "questions-filled", "check", "diagnostic", "submitting", "submitted", "paused",
+  "failed", "unconfirmed", "screenshot"] as const
 
 export function cleanActivityEvent(body: Record<string, unknown>): ActivityEvent | null {
   const step = String(body.step ?? "")
   if (!(ACTIVITY_STEPS as readonly string[]).includes(step)) return null
   const label = String(body.label ?? step).replace(/\u0000/g, "").slice(0, 200)
-  const detail = body.detail ? String(body.detail).replace(/\u0000/g, "").slice(0, 500) : undefined
+  // A pre-submit check lists every field with its value; 500 chars cut it off.
+  const detail = body.detail ? String(body.detail).replace(/\u0000/g, "")
+    .slice(0, step === "check" ? 4000 : 800) : undefined
   let screenshot: string | undefined
   if (typeof body.screenshot === "string" && body.screenshot.startsWith("data:image/jpeg;base64,")
       && body.screenshot.length < 900_000) screenshot = body.screenshot

@@ -160,6 +160,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const { profile, saved, job } = request
   const personal = saved.filter(item => item.userId === profile.userId)
   const values: string[] = []
+  // Where each planned value came from, shown in the pre-submit check so
+  // the user can see profile vs saved-answer vs resume per field.
+  const sources: string[] = []
   // Collect EVERY unknown required question in one pass. Pausing on the
   // first one made the user answer, re-queue, restart the whole form
   // (resume re-upload included), then pause on the next question - 4-5
@@ -172,35 +175,37 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const isResume = /\b(?:résumé|resume|cv)\b/i.test(field.text) && !/cover letter/i.test(field.text)
       if (!isResume) {
         // An optional extra file (e.g. cover letter) must not block applying.
-        if (!field.required) { values.push(""); continue }
+        if (!field.required) { values.push(""); sources.push("left blank (optional)"); continue }
         return { state: "paused", pending: { kind: "review", text: "Provide the requested file: " + field.text } } as const
       }
       // Ashby renders a second unlabeled file control that also maps to
       // "Resume". Reuse the saved resume for it instead of pausing in a
       // loop asking for a file the profile already provided.
-      if (upload) { values.push(upload.name); continue }
+      if (upload) { values.push(upload.name); sources.push("your uploaded resume"); continue }
       const result = await deps.resume(profile.userId, job)
       if (!result.ok) return { state: "paused", pending: { kind: "resume", text: result.reason } } as const
       const { file } = result
       upload = { name: file.name, mimeType: file.mediaType,
         buffer: "path" in file ? await readFile(file.path) : Buffer.from(file.bytes) }
       if (!upload.buffer.length) return { state: "failed", reason: "Resume is empty." } as const
-      values.push(file.name)
+      values.push(file.name); sources.push("your uploaded resume")
     } else {
       let answer = await deps.answer(profile, personal, job, question)
+      let viaGemini = false
       if ((answer.kind === "input" || !answer.value.trim()) && field.required) {
         const g = await geminiAnswer(profile, personal, job, question)
-        if (g) { answer = { kind: "answer", value: g, source: "saved" }; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
+        if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
       if (answer.kind === "input" || !answer.value.trim() ||
           (field.options && field.type !== "combobox" && field.type !== "checkbox" &&
            field.options.filter(option => option === answer.value).length !== 1)) {
         // Unknown optional fields are left blank; only required ones pause
         // the run to ask the user (tracker question + email notification).
-        if (!field.required) { values.push(""); continue }
-        unknowns.push(question); values.push(""); continue
+        if (!field.required) { values.push(""); sources.push("left blank (optional)"); continue }
+        unknowns.push(question); values.push(""); sources.push("unknown"); continue
       }
       values.push(answer.value)
+      sources.push(viaGemini ? "mapped from your profile" : answer.source === "saved" ? "your saved answer" : "your profile")
     }
   }
 
@@ -494,6 +499,65 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   }
   const filled = values.filter(Boolean).length
   deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
+  // Pre-submit check: read every field back from the live form and record
+  // exactly what is on it (value + where it came from) in the tracker, so
+  // "agent ne kya bhara" is proof, not a claim. A required field whose
+  // form value does not match the planned answer stops the run BEFORE
+  // submit instead of submitting wrong/blank data.
+  const verify = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+    .catch(() => null)
+  if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
+  if (verify?.kind === "ready") {
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    const digits = (v: string) => v.replace(/\D/g, "")
+    const same = (shown: string, planned: string, type: string) => {
+      if (shown === planned || norm(shown) === norm(planned)) return true
+      if (digits(shown).length >= 7 && digits(shown) === digits(planned)) return true
+      if ((type === "combobox" || type === "checkbox") && shown) {
+        const subset = (a: string, b: string) => {
+          const at = a.split(" ").filter(Boolean), bt = b.split(" ").filter(Boolean)
+          return at.length > 0 && at.every(t => bt.includes(t))
+        }
+        const chosen = shown.split(",").map(norm).filter(Boolean)
+        const wanted = planned.split(",").map(norm).filter(Boolean)
+        return chosen.length > 0 && chosen.every(part =>
+          wanted.some(w => w === part || subset(part, w) || subset(w, part)))
+      }
+      return false
+    }
+    const lines: string[] = []
+    const bad: string[] = []
+    let verified = 0
+    initial.form.fields.forEach((field, i) => {
+      const planned = values[i]!
+      const at = verify.form.fields.findIndex(f => f.text === field.text && f.type === field.type)
+      const shown = at >= 0 ? verify.values[at]! : ""
+      const short = (v: string) => v.length > 60 ? v.slice(0, 57) + "…" : v
+      if (!planned) { lines.push("○ " + field.text + " — left blank (optional)"); return }
+      // Boards clear the file input after a registered upload (Ashby), so
+      // an empty file control after our upload is not a failed check.
+      if (field.type === "file") {
+        verified++
+        lines.push("✓ " + field.text + " = " + short(planned) + " (" + sources[i] + ")" +
+          (shown ? "" : " — uploaded, board cleared the file box"))
+        return
+      }
+      if (same(shown, planned, field.type)) {
+        verified++
+        lines.push("✓ " + field.text + " = " + short(shown || planned) + " (" + sources[i] + ")")
+      } else {
+        lines.push("✗ " + field.text + " — planned \"" + short(planned) +
+          "\", form shows \"" + short(shown || "(blank)") + "\"")
+        if (field.required) bad.push(field.text)
+      }
+    })
+    deps.onEvent?.("check",
+      "Pre-submit check — " + verified + "/" + filled + " filled fields verified on the form",
+      lines.join("\n"))
+    if (bad.length) return { state: "paused", pending: { kind: "review", text:
+      "Pre-submit check failed, nothing was submitted. Form value does not match for: " +
+      bad.join("; ") } } as const
+  }
   return { state: "ready", form: initial.form, values, url: new URL(page.url()) } as const
 }
 
@@ -592,12 +656,20 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       if (failed) break
       await page.waitForTimeout(500)
     }
+    const shotEvent = async (label: string, detail: string) => {
+      const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
+      if (shot) deps.onEvent?.("screenshot", label, detail,
+        "data:image/jpeg;base64," + shot.toString("base64"))
+    }
+    let finalPath = ""
+    try { finalPath = new URL(page.url()).pathname } catch {}
     if (!confirmation && codePrompt) {
       // Not submitted yet: the board wants the emailed code entered on
       // the form. The agent never reads mail or codes, so pause for the
       // user with the exact truth instead of a generic unconfirmed.
-      deps.onEvent?.("diagnostic", "Security code prompt",
-        "Board sent a security code to the application email after submit")
+      deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
+        "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
+      await shotEvent("Page after submit (security code prompt)", finalPath)
       return { state: "paused", pending: { kind: "otp", text:
         "Board sent a security code to your email after submit. The application is not submitted until that code is entered on the official form - check your inbox (incl. spam) and submit there, or resume the agent to retry (a new code will be sent)." } } as const
     }
@@ -607,15 +679,19 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         .join(" | ").slice(0, 600)).catch(() => "")
       let path = ""
       try { path = new URL(page.url()).pathname } catch {}
-      deps.onEvent?.("diagnostic", "No receipt page text",
-        (path + " " + text).replace(/\s+/g, " ").slice(0, 400))
+      deps.onEvent?.("check", "Submit check — submit clicked, NO confirmation found on the page",
+        "Final page: " + (path || finalPath) +
+        "\nThe agent clicked submit and waited 30s; no confirmation text or confirmation page appeared." +
+        (text ? "\nPage said: " + text.replace(/\s+/g, " ").slice(0, 300) : "") +
+        "\nScreenshot below shows exactly what the board displayed. If a confirmation email arrived, it did submit - do not apply again.")
+      await shotEvent("Page after submit (no confirmation found)", path || finalPath)
       return uncertain
     }
+    deps.onEvent?.("check", "Submit check — confirmation found, application submitted",
+      "Final page: " + finalPath + "\nBoard said: \"" + confirmation + "\"")
     // Let a confirmation SPA finish rendering before the proof shot.
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
-    const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
-    if (shot) deps.onEvent?.("screenshot", "Screenshot proof", confirmation,
-      "data:image/jpeg;base64," + shot.toString("base64"))
+    await shotEvent("Screenshot proof", confirmation)
     return { state: "submitted", confirmation }
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)

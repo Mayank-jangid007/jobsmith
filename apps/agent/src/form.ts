@@ -15,7 +15,10 @@ export interface Form {
 }
 
 type Inspection =
-  | { kind: "ready"; form: Form }
+  // values = what the DOM currently shows per field (identity order of
+  // form.fields), so the agent can emit a pre-submit check listing exactly
+  // what is on the form before clicking submit.
+  | { kind: "ready"; form: Form; values: string[] }
   | { kind: "paused"; pending: Pending }
   | { kind: "clicked" }
 
@@ -334,7 +337,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   }
   if (!fields.length) return review("Check the empty application form.")
   const current = { action, fields }
-  if (!expected.form) return { kind: "ready", form: current }
+  if (!expected.form) return { kind: "ready", form: current, values }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
     const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
     // A field that appears mid-fill (required or not) shifts control indexes;
@@ -342,10 +345,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     // lets the next run plan the whole form from the start.
     if (added && !expected.values) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
     if (added?.required) return pause({ kind: "question", text: added.text, ...(added.options && { options: added.options }) })
-    if (!expected.values) return { kind: "ready", form: current }
+    if (!expected.values) return { kind: "ready", form: current, values }
     // Re-render/index/option changes during filling are normal on SPA boards.
   }
-  if (!expected.values) return { kind: "ready", form: current }
+  if (!expected.values) return { kind: "ready", form: current, values }
   // An empty expected value means an optional field deliberately left blank;
   // a select may still show its default option label.
   // Greenhouse phone-country single-value shows only "+91" after picking

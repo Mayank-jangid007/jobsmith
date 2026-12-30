@@ -134,7 +134,9 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   values must match the answer, not merely be non-empty. A mismatch or
   a disabled submit pauses for review instead of submitting bad data.
 - The tracker thread records each step: agent started, form opened,
-  page check, resume uploaded, questions filled (n of m), submitting,
+  page check, resume uploaded, questions filled (n of m), pre-submit
+  check (every field + value + source), submitting, submit check
+  (final page + confirmation text or no-confirmation), screenshot,
   then submitted/paused/failed/unconfirmed with the exact reason.
   Real errors are shown (emails/URLs redacted), never a generic
   "error loading form".
@@ -185,7 +187,20 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   Unconfirmed and
   submitted entries are never auto-retried (duplicate-application risk);
   they need manual review. Paused and pre-submit failures may retry.
-- A screenshot proof is captured only after a verified confirmation.
+- A screenshot proof is captured after a verified confirmation, and
+  also when submit was clicked but no confirmation was found (or a
+  security-code prompt answered), so the tracker shows exactly what
+  the board displayed instead of a bare "unconfirmed".
+- Checks (Task 49): before submit, every field is read back from the
+  live form and a "Pre-submit check" tracker event lists each field
+  with the value on the form and its source (your profile / your
+  saved answer / mapped from your profile / your uploaded resume),
+  ✓ verified, ✗ mismatch, ○ optional blank. A required mismatch
+  pauses BEFORE submit, nothing is submitted. After the click, a
+  "Submit check" event records the final page path and the board's
+  confirmation text, or plainly that no confirmation was found.
+  Check/diagnostic events must be in the server's ACTIVITY_STEPS
+  allowlist - an emitted step the server rejects is invisible proof.
 - Every application leaves a tracker entry with its final state and
   reason. Captcha/questionnaire/failure pauses notify the user by
   email with the exact question or reason and the tracker link.

@@ -218,3 +218,15 @@ test("batch pause accepts all answers at once, rejects partial (Task 47)", async
   assert.equal(screeningAnswers(run, [
     { question: "Relatives here?", answer: "India+91" }, { question: "Other offers?", answer: "No" }]), null)
 })
+
+test("agent check and diagnostic events are accepted for the tracker", async () => {
+  const { cleanActivityEvent } = await import("../lib/paid/activity.ts")
+  // Regression: the agent emitted diagnostic/check proof for weeks while
+  // the server rejected unknown steps, so the tracker showed no evidence.
+  const check = cleanActivityEvent({ step: "check", label: "Pre-submit check",
+    detail: "✓ Email = a@b.test (your profile)\n".repeat(60) })
+  assert.ok(check)
+  assert.ok(check!.detail!.length > 500, "field list is not cut at 500 chars")
+  assert.ok(cleanActivityEvent({ step: "diagnostic", label: "Combobox check", detail: "wanted India" }))
+  assert.equal(cleanActivityEvent({ step: "bogus", label: "x" }), null)
+})

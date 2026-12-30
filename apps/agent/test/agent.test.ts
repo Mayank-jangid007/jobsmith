@@ -586,3 +586,37 @@ test("all unknown questions pause together, one restart not one per question (Ta
     ] })
   assert.deepEqual(submissions, [])
 })
+
+test("tracker checks prove what was filled and that submit confirmed", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = fixture(t)
+  const events: { step: string; label: string; detail?: string; screenshot?: string }[] = []
+  deps.onEvent = (step, label, detail, screenshot) => events.push({ step, label, detail, screenshot })
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  const pre = events.find(e => e.step === "check" && /Pre-submit check/.test(e.label))
+  assert.ok(pre, "pre-submit check event emitted")
+  assert.match(pre!.label, /4\/4 filled fields verified/)
+  assert.match(pre!.detail!, /✓ Full name = Sam Example \(your profile\)/)
+  assert.match(pre!.detail!, /✓ Email = sam@example\.test/)
+  assert.match(pre!.detail!, /✓ Can you relocate\? = Yes \(your saved answer\)/)
+  assert.match(pre!.detail!, /✓ Resume = resume\.pdf \(your uploaded resume\)/)
+  const post = events.find(e => e.step === "check" && /Submit check/.test(e.label))
+  assert.match(post!.label, /confirmation found/)
+  assert.match(post!.detail!, /Application received!/)
+  assert.ok(events.some(e => e.step === "screenshot" && e.screenshot?.startsWith("data:image/jpeg")))
+})
+
+test("unconfirmed submit still leaves check proof and a screenshot", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = fixture(t, "", "Thanks. Application not submitted.")
+  const events: { step: string; label: string; detail?: string; screenshot?: string }[] = []
+  deps.onEvent = (step, label, detail, screenshot) => events.push({ step, label, detail, screenshot })
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "unconfirmed")
+  const post = events.find(e => e.step === "check" && /Submit check/.test(e.label))
+  assert.match(post!.label, /NO confirmation found/)
+  assert.match(post!.detail!, /clicked submit/)
+  assert.ok(events.some(e => e.step === "screenshot" && /no confirmation/.test(e.label) &&
+    e.screenshot?.startsWith("data:image/jpeg")))
+})

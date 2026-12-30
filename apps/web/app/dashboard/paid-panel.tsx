@@ -299,11 +299,13 @@ export function PaidPanel() {
                       <span className={`absolute -left-[21px] top-1 size-2 rounded-full ${i === run.activity!.length - 1 && STATUS[run.status]?.live ? "animate-pulse bg-emerald-400" : "bg-neutral-600"}`} />
                       <p className="text-sm"><strong>{event.label}</strong>
                         <span className="ml-2 text-xs text-neutral-500">{new Date(event.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" })}</span></p>
-                      {event.detail && <p className="text-sm text-neutral-400">{event.detail}</p>}
+                      {event.detail && (event.step === "check"
+                        ? <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-neutral-900 p-2 font-mono text-[12px] leading-relaxed text-neutral-300">{event.detail}</pre>
+                        : <p className={`whitespace-pre-wrap break-words text-sm ${event.step === "diagnostic" ? "text-neutral-500" : "text-neutral-400"}`}>{event.detail}</p>)}
                       {event.screenshot && (
                         <a href={event.screenshot} target="_blank" rel="noopener noreferrer">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={event.screenshot} alt="Screenshot proof of submitted application" className="mt-2 max-h-64 rounded-lg border border-neutral-800" />
+                          <img src={event.screenshot} alt="Screenshot of the board page the agent saw" className="mt-2 max-h-64 rounded-lg border border-neutral-800" />
                         </a>
                       )}
                     </li>

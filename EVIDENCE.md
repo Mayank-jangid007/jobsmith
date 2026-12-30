@@ -1015,3 +1015,28 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   security-code otp pause; ambiguous "Application not submitted" and
   pre-existing confirmation tests still pass. Live NICE re-queue after
   deploy is still the real proof; not live-verified yet.
+
+## Task 49 - agent checks: tracker proof of what was filled/submitted (30 Dec 2026)
+- User: "agent me checks dalo taki pta chale ki sahi me wo form bhar
+  rha hai ya nhi, submit kr rha hai ya nhi... jisse clearly pta chale
+  agent ne kya kya krliya kya kr rha hai wo kro." NICE confirmation
+  mail had arrived but nobody could tell whether the agent or the
+  manual submit caused it; AiPrise also ended generic unconfirmed.
+- Root opacity bug: the agent emitted "diagnostic" events (page check,
+  combobox check, fill error, no-receipt page text) for weeks, but
+  cleanActivityEvent's ACTIVITY_STEPS allowlist never included
+  "diagnostic", so the server rejected every one and the tracker
+  showed none of the evidence.
+- Fix: "check" + "diagnostic" accepted (check detail up to 4000 chars
+  for the field list). Pre-submit check reads every field back from
+  the live form and records field = value (source: your profile /
+  your saved answer / mapped from your profile / your uploaded
+  resume), verified count in the label; a required mismatch pauses
+  before submit. Submit check records final page path + confirmation
+  text, or plainly NO confirmation found with page text; screenshot
+  is captured on unconfirmed/security-code outcomes too, not only on
+  confirmed. Tracker renders check detail as a pre-wrap proof block.
+- Tests: agent fixture captures events - pre-submit check lists
+  name/email/saved-answer/resume with sources, submit check carries
+  confirmation, unconfirmed run still leaves check + screenshot;
+  web test pins check/diagnostic acceptance and detail length.
