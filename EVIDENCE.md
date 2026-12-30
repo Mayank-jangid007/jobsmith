@@ -1923,3 +1923,14 @@ production build pass. Live refresh count recorded after deploy.
   63 skip; production build pass; zip unzip -t OK. Live proof =
   Mayank install + tracker sync + Hevo official form filled, CAPTCHA
   solve, submit - not claimed yet.
+
+## Task 93 - Official form new tab, bookmarklet + extension side by side (31 Dec 2026)
+- Prompt: Mayank - official form Jobsmith andar mat kholo, normal new
+  tab me khule; drag wala bookmarklet wapas lao; extension aur
+  bookmarklet dono side by side rakho.
+- Changed: tracker captcha box se direct official embed iframe +
+  framing check button hataya; "Open official form" ab plain link
+  target=_blank (new tab). Bookmarklet fallback details ke andar
+  chhupa tha - ab extension box ke side by side (md:grid-cols-2)
+  hamesha visible card: drag Jobsmith autofill + steps. Extension
+  copy bhi new tab ke hisaab se. Filled form inside Jobsmith waisa hi.

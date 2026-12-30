@@ -55,27 +55,8 @@ function elapsed(createdAt: string|undefined, now: number){
 // boards that refuse to run inside Jobsmith.
 function FilledFormLink({ run }: { run: Run }) {
   const [open, setOpen] = useState(false)
-  // Task 91: direct official embed - iframe src is the board URL
-  // itself, so the frame origin is the board's and its CAPTCHA
-  // hostname check passes inside Jobsmith. Fields open empty there
-  // (cross-origin, Jobsmith cannot autofill it); the filled proxy
-  // above stays for checking/copying answers. Board framing
-  // headers decide - checked server-side before offering it.
-  const [official, setOfficial] = useState<
-    "idle" | "checking" | "open" | "blocked">("idle")
   if (!run.prefilled) return null
   const prefilled = run.prefilled
-  async function openOfficialHere() {
-    if (official === "open") { setOfficial("idle"); return }
-    setOfficial("checking")
-    try {
-      const response = await fetch(
-        `/api/paid/filled-form?mode=check&runId=${encodeURIComponent(run.id)}`,
-        { cache: "no-store" })
-      const data = await response.json()
-      setOfficial(data?.embeddable ? "open" : "blocked")
-    } catch { setOfficial("blocked") }
-  }
   return (
     <div className="mt-2 rounded-lg border border-neutral-800 p-3">
       <p className="text-sm font-semibold">Open the filled form here</p>
@@ -91,83 +72,59 @@ function FilledFormLink({ run }: { run: Run }) {
         <button type="button" className="secondary px-4 py-2"
           onClick={() => setOpen(value => !value)}>
           {open ? "Close filled form" : "Open filled form"}</button>
-        <button type="button" className="secondary px-4 py-2"
-          disabled={official === "checking"}
-          onClick={() => void openOfficialHere()}>
-          {official === "checking" ? "Checking…"
-            : official === "open" ? "Close official form"
-            : "Open official form here (CAPTCHA works)"}</button>
+        <a className="secondary px-4 py-2" href={prefilled.url}
+          target="_blank" rel="noopener noreferrer">Open official form</a>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
       </div>
-      <div className="mt-3 rounded-lg border border-emerald-900 p-3">
-        <p className="text-sm font-semibold">
-          Filled fields + submit together: Jobsmith Autofill extension</p>
-        <p className="mt-1 text-sm text-neutral-300">
-          One-time install, then every official form fills itself —
-          fields and resume — in a new tab or in the official form
-          here, where the CAPTCHA opens and submit works. You solve
-          the CAPTCHA and submit; it never submits itself.</p>
-        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
-          <li>Download and unzip the extension below.</li>
-          <li>Open chrome://extensions, turn on Developer mode,
-            click Load unpacked, select the unzipped folder.</li>
-          <li>Come back to this tracker once — it syncs your profile
-            and resume automatically.</li>
-          <li>Open the official form here or in a new tab: fields
-            arrive filled. Solve the CAPTCHA, press submit.</li>
-        </ol>
-        <a className="secondary mt-2 inline-block px-4 py-2"
-          href="/api/paid/extension">Download extension (.zip)</a>
-      </div>
-      <p className="mt-2 text-sm text-neutral-300">
-        CAPTCHA note: the filled form above runs on Jobsmith's domain, so
-        some boards (Lever) refuse to open their CAPTCHA inside it. The
-        official form here loads straight from {prefilled.board}, so its
-        CAPTCHA opens here — but fields start empty there and your resume
-        must be uploaded on that form.
-      </p>
-      {official === "blocked" && (
-        <p className="mt-2 text-sm text-neutral-300">
-          {prefilled.board} does not allow its form to be shown inside
-          another site, so the CAPTCHA cannot open here. Use the fallback
-          below: open the official form, click the Jobsmith autofill
-          bookmark, solve the CAPTCHA there and submit.
-        </p>
-      )}
       {open && (
         <iframe title={`Filled official form for ${run.company} ${run.title}`}
           src={`/api/paid/filled-form?runId=${encodeURIComponent(run.id)}`}
           sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
           className="mt-3 h-[80vh] w-full rounded-lg border border-neutral-700 bg-white" />
       )}
-      {official === "open" && (
-        <iframe title={`Official form for ${run.company} ${run.title}`}
-          src={prefilled.url}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
-          referrerPolicy="no-referrer"
-          className="mt-3 h-[80vh] w-full rounded-lg border border-neutral-700 bg-white" />
-      )}
-      <details className="mt-3">
-        <summary className="cursor-pointer text-sm text-neutral-300">
-          Form not loading or CAPTCHA not working here? Use the fallback
-        </summary>
-        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
-          <li>Drag this button to your bookmarks bar (one time only):{" "}
-            <a className="secondary inline-block cursor-grab px-3 py-1"
-              ref={el => { if (el) el.setAttribute("href", prefilled.bookmarklet) }}
-              onClick={event => event.preventDefault()}
-              title="Drag me to the bookmarks bar">Jobsmith autofill</a>
-          </li>
-          <li>Press <strong>Open official form</strong> below. It opens empty — that is normal, the company site does not accept filled fields from a link.</li>
-          <li>On that empty form, click the <strong>Jobsmith autofill</strong> bookmark. Only then do the fields fill. A box on the form lists exactly what it filled — check every field.</li>
-          <li>Download your resume above and upload {prefilled.resumeFileName ?? "it"} on that form yourself.</li>
-          <li>Solve the CAPTCHA and submit yourself. Autofill never submits.</li>
-        </ol>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <a className="secondary px-4 py-2" href={prefilled.url}
-            target="_blank" rel="noopener noreferrer">Open official form</a>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-emerald-900 p-3">
+          <p className="text-sm font-semibold">
+            Filled fields + submit together: Jobsmith Autofill extension</p>
+          <p className="mt-1 text-sm text-neutral-300">
+            One-time install, then every official form fills itself —
+            fields and resume — in a new tab, where the CAPTCHA opens
+            and submit works. You solve the CAPTCHA and submit; it
+            never submits itself.</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
+            <li>Download and unzip the extension below.</li>
+            <li>Open chrome://extensions, turn on Developer mode,
+              click Load unpacked, select the unzipped folder.</li>
+            <li>Come back to this tracker once — it syncs your profile
+              and resume automatically.</li>
+            <li>Open the official form in a new tab: fields arrive
+              filled. Solve the CAPTCHA, press submit.</li>
+          </ol>
+          <a className="secondary mt-2 inline-block px-4 py-2"
+            href="/api/paid/extension">Download extension (.zip)</a>
         </div>
-      </details>
+        <div className="rounded-lg border border-neutral-800 p-3">
+          <p className="text-sm font-semibold">
+            Or drag the bookmarklet (no install)</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
+            <li>Drag this button to your bookmarks bar (one time only):{" "}
+              <a className="secondary inline-block cursor-grab px-3 py-1"
+                ref={el => { if (el) el.setAttribute("href", prefilled.bookmarklet) }}
+                onClick={event => event.preventDefault()}
+                title="Drag me to the bookmarks bar">Jobsmith autofill</a>
+            </li>
+            <li>Press <strong>Open official form</strong> above. It opens
+              in a new tab, empty — that is normal, the company site
+              does not accept filled fields from a link.</li>
+            <li>On that empty form, click the <strong>Jobsmith autofill</strong>{" "}
+              bookmark. Only then do the fields fill. A box on the form
+              lists exactly what it filled — check every field.</li>
+            <li>Download your resume above and upload{" "}
+              {prefilled.resumeFileName ?? "it"} on that form yourself.</li>
+            <li>Solve the CAPTCHA and submit yourself. Autofill never submits.</li>
+          </ol>
+        </div>
+      </div>
     </div>
   )
 }
