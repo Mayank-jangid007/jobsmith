@@ -1261,3 +1261,27 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   pass (board errors -> refill name+salary 6 -> submitted; unfixable
   email error -> 1 refill+resubmit ke baad question pause, loop
   nahi). Not live-verified until deploy.
+
+## Task 59 - Submitted screenshot + Submitting/Applied steps (30 Dec 2026)
+- User: Software Engineer, CX submit ho gaya par screenshot nahi aaya;
+  UI me Submitting step show nahi hota, submit hone par complete bhi
+  show nahi karta.
+- Wajah teen thi: (1) "submitting" sirf activity event tha, run status
+  poora submit "claimed" rehta tha, step bar status padhta hai isliye
+  step 3 kabhi dikha hi nahi. (2) Worker events fire-and-forget the;
+  complete screenshot event se aage nikal jata tha, claimedBy clear,
+  screenshot append kisi row se match nahi karta tha - proof shot
+  chup-chaap gayab. (3) Badi screenshot server 900k cap par bina bole
+  drop ho jati thi, aur jo shot aata bhi tha wo thread ke neeche daba
+  rehta tha.
+- Fix: submitting event ab status='submitting' karta hai (lease, stale
+  sweep, busy count, complete sab use accept karte hain); worker events
+  order me post karke complete se pehle await karta hai; late
+  screenshot/check append complete ke baad bhi land hota hai; badi
+  screenshot quality gira kar shrink hoti hai; UI step runProgress se
+  (status + activity fallback, purani runs par bhi step 3/4 sahi) aur
+  submitted card par "Submitted - application complete" + board quote
+  + confirmation screenshot bada dikhta hai.
+- Tests: root + web typecheck pass; web paid + agent queue tests pass
+  incl. naye runProgress/latestScreenshot aur screenshot-before-complete
+  ordering regression. Not live-verified until deploy.

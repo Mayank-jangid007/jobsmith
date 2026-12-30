@@ -61,3 +61,30 @@ test("container runner executes the real child and preserves PlanGate without sy
   })
   assert.deepEqual(outcome, { state: "failed", reason: "Unavailable on this plan" })
 })
+
+test("screenshot event lands before complete, never overtaken by it", async () => {
+  const stop = new AbortController()
+  const order: string[] = []
+  let claimed = false
+  const queue: typeof fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body))
+    if (String(url).endsWith("event")) {
+      // Slow screenshot post: fire-and-forget used to let complete win,
+      // claimedBy cleared, and the screenshot append matched no row.
+      if (body.step === "screenshot") await new Promise(r => setTimeout(r, 40))
+      order.push("event:" + body.step)
+      return Response.json({ ok: true })
+    }
+    if (String(url).endsWith("complete")) { order.push("complete"); return Response.json({ ok: true }) }
+    if (claimed) { stop.abort(); return Response.json({ run: null }) }
+    claimed = true
+    return Response.json({ run: { id: "r1", userId: "u1" } })
+  }
+  await poll({ secret: "s", baseUrl: "https://queue.test" }, stop.signal,
+    async (_claim, onEvent) => {
+      onEvent?.({ step: "submitting", label: "Submitting application" })
+      onEvent?.({ step: "screenshot", label: "Screenshot proof", screenshot: "data:image/jpeg;base64,x" })
+      return { state: "submitted", confirmation: "ok" } as never
+    }, queue, () => {})
+  assert.deepEqual(order, ["event:agent-started", "event:submitting", "event:screenshot", "complete"])
+})

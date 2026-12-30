@@ -117,9 +117,15 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     let outcome: Outcome
     try {
       if (active.has(claim.run.userId)) throw new Error("Duplicate user")
-      void post("event", { runId: claim.run.id, step: "agent-started", label: "Agent started applying" }).catch(() => {})
-      outcome = await execute(claim, event =>
-        void post("event", { runId: claim.run.id, ...event }).catch(() => {}))
+      // Events post in order and finish() awaits them before complete:
+      // fire-and-forget let complete overtake the final screenshot event,
+      // complete cleared claimedBy, and the screenshot append then matched
+      // no row - submitted runs showed no confirmation screenshot.
+      let events: Promise<unknown> = post("event", { runId: claim.run.id, step: "agent-started", label: "Agent started applying" }).catch(() => {})
+      outcome = await execute(claim, event => {
+        events = events.then(() => post("event", { runId: claim.run.id, ...event })).catch(() => {})
+      })
+      await events
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"
       outcome = { state: "unconfirmed", reason: "Run interrupted: " + detail + ". Review before retrying." }

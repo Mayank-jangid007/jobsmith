@@ -45,7 +45,9 @@ export async function appendActivity(db: Db, runId: string, event: ActivityEvent
       SET "activity" = (SELECT coalesce(jsonb_agg(e ORDER BY n), '[]'::jsonb) FROM (
         SELECT e, n FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
         ORDER BY n DESC LIMIT 50) s), "updatedAt" = now()
-      WHERE "id" = ${runId} AND "claimedBy" = ${workerId}`)
+      WHERE "id" = ${runId} AND ("claimedBy" = ${workerId}
+        OR ("claimedBy" IS NULL AND "status" IN ('submitted','paused','unconfirmed','failed')
+          AND ${event.step} IN ('screenshot','check','diagnostic')))`)
   } else {
     await db.execute(sql`UPDATE "application_run"
       SET "activity" = (SELECT coalesce(jsonb_agg(e ORDER BY n), '[]'::jsonb) FROM (

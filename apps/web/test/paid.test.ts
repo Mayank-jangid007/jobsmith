@@ -371,3 +371,18 @@ test("worker lease: a live long run is never disconnected, a silent one is", asy
   assert.deepEqual(cleanActiveRunIds([" a ", "a", "", 7, null]), ["a", "7"])
   assert.deepEqual(cleanActiveRunIds("nope"), [])
 })
+
+test("tracker steps: submitting shows step 3, submitted step 4 with screenshot", async () => {
+  const { runProgress, latestScreenshot } = await import("../lib/paid/approval.ts")
+  assert.equal(runProgress({ status: "queued" }), 1)
+  assert.equal(runProgress({ status: "claimed" }), 2)
+  // Old runs stayed "claimed" through submit; activity must lift the bar.
+  assert.equal(runProgress({ status: "claimed", activity: [{ step: "submitting" }] }), 3)
+  assert.equal(runProgress({ status: "submitting" }), 3)
+  assert.equal(runProgress({ status: "submitted" }), 4)
+  assert.equal(runProgress({ status: "claimed", activity: [{ step: "submitted" }] }), 4)
+  assert.equal(runProgress({ status: "unconfirmed", activity: [{ step: "submitting" }] }), 3)
+  const shot = "data:image/jpeg;base64,abc"
+  assert.equal(latestScreenshot({ activity: [{}, { screenshot: shot }] }), shot)
+  assert.equal(latestScreenshot({ activity: [] }), undefined)
+})

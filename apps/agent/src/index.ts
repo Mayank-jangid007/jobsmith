@@ -942,7 +942,11 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       }
     }
     const shotEvent = async (label: string, detail: string) => {
-      const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
+      // Server drops screenshots >=900k chars silently; shrink a big
+      // confirmation page instead of losing the promised proof shot.
+      let shot = await page.screenshot({ type: "jpeg", quality: 40, scale: "css" }).catch(() => null)
+      if (shot && shot.length > 600_000)
+        shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" }).catch(() => shot)
       if (shot) deps.onEvent?.("screenshot", label, detail,
         "data:image/jpeg;base64," + shot.toString("base64"))
     }

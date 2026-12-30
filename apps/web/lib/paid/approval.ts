@@ -116,3 +116,28 @@ export function groupRuns<T extends { status: string }>(runs: T[]) {
   }
   return { running, attention, submitted }
 }
+
+// Tracker step (1 Queued, 2 Applying, 3 Submitting, 4 Applied). Status is
+// the source of truth, but activity is the fallback: older runs stayed
+// "claimed" through submit (submitting was only an activity line), so
+// step 3 never showed and a submitted run could look stuck at step 2.
+export function runProgress(run: {
+  status: string
+  activity?: { step: string }[] | null
+  proof?: { confirmation?: string } | null
+}): number {
+  const steps = (run.activity ?? []).map(event => event.step)
+  if (run.status === "submitted" || steps.includes("submitted") || run.proof?.confirmation) return 4
+  if (run.status === "submitting" || steps.includes("submitting")) return 3
+  if (run.status === "queued") return 1
+  return 2
+}
+
+// Latest proof screenshot on a run, shown big on the submitted card
+// instead of buried at the bottom of the activity thread.
+export function latestScreenshot(run: {
+  activity?: { screenshot?: string }[] | null
+}): string | undefined {
+  const shots = (run.activity ?? []).filter(event => event.screenshot)
+  return shots.at(-1)?.screenshot
+}

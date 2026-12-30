@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, loginNotice, mergeRuns, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -218,14 +218,27 @@ export function PaidPanel() {
                 </span>
               </div>
               <p className="mt-1 text-sm text-neutral-300">{STATUS[run.status]?.detail ?? ""}{run.createdAt ? ` · started ${new Date(run.createdAt).toLocaleString("en-IN")} (${elapsed(run.createdAt, now)})` : ""}</p>
-              <div className="mt-3 flex items-center gap-1" aria-label={`Progress step ${STATUS[run.status]?.step ?? 1} of 4`}>
+              <div className="mt-3 flex items-center gap-1" aria-label={`Progress step ${runProgress(run)} of 4`}>
                 {["Queued","Applying","Submitting","Applied"].map((step,i)=>(
                   <span key={step} className="flex flex-1 flex-col gap-1">
-                    <span className={`h-1.5 rounded-full ${i < (STATUS[run.status]?.step ?? 1) ? "bg-emerald-400" : "bg-neutral-800"} ${STATUS[run.status]?.live && i === (STATUS[run.status]?.step ?? 1)-1 ? "animate-pulse" : ""}`} />
-                    <span className={`text-[11px] ${i < (STATUS[run.status]?.step ?? 1) ? "text-emerald-300" : "text-neutral-500"}`}>{step}</span>
+                    <span className={`h-1.5 rounded-full ${i < runProgress(run) ? "bg-emerald-400" : "bg-neutral-800"} ${STATUS[run.status]?.live && i === runProgress(run)-1 ? "animate-pulse" : ""}`} />
+                    <span className={`text-[11px] ${i < runProgress(run) ? "text-emerald-300" : "text-neutral-500"}`}>{step}</span>
                   </span>
                 ))}
               </div>
+              {runProgress(run) === 4 && (
+                <div className="mt-3 rounded-xl border border-emerald-400/50 p-3">
+                  <p className="text-sm font-semibold text-emerald-300">Submitted ✓ — application complete</p>
+                  {run.proof?.confirmation && <p className="mt-1 text-sm text-neutral-300">Board said: “{run.proof.confirmation}”</p>}
+                  {latestScreenshot(run)
+                    ? <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={latestScreenshot(run)} alt="Screenshot of the confirmation page after submit" className="mt-2 w-full rounded-lg border border-neutral-800" />
+                        <span className="mt-1 block text-xs text-neutral-400">Confirmation page screenshot — tap to open full size</span>
+                      </a>
+                    : <p className="mt-1 text-sm text-neutral-400">Confirmation screenshot is saved in the activity thread below.</p>}
+                </div>
+              )}
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {!!run.activity?.length && (

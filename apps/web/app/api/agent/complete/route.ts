@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   // remove clears claimedBy/the row, closing this window. Other
   // unconfirmed runs have claimedBy null, so they never match here.
   }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId),
-    or(eq(applicationRuns.status, "claimed"), eq(applicationRuns.status, "unconfirmed")))).returning()
+    or(eq(applicationRuns.status, "claimed"), eq(applicationRuns.status, "submitting"), eq(applicationRuns.status, "unconfirmed")))).returning()
   if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
   await appendActivity(db, runId, {
     at: new Date().toISOString(), step: outcome.state,

@@ -485,6 +485,13 @@ regression test:
   disconnected; Railway drain on redeploy; late outcome recovery;
   stale run never auto-resubmits (duplicate risk).
 - Tracker: Running now on top, Needs attention, Submitted separate;
+  "submitting" is a real run status (step 3 of 4 shows during submit +
+  receipt wait, lease/stale/complete all accept it), submitted shows
+  step 4 Applied with the confirmation-page screenshot big on the card.
+  Worker posts activity events in order and awaits them before
+  complete - fire-and-forget let complete overtake the screenshot,
+  claimedBy cleared, and the proof shot silently matched no row.
+  Oversized screenshots shrink instead of hitting the server size cap.
   checks/diagnostics actually reach tracker (allowlist); max two
   emails per application (first question/captcha/login pause +
   submitted); failed/unconfirmed never email.

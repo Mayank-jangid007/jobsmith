@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (activeRunIds.length) {
     const now = new Date()
     await db.update(runs).set({ claimedAt: now, updatedAt: now })
-      .where(and(inArray(runs.id, activeRunIds), eq(runs.claimedBy, workerId), eq(runs.status, "claimed")))
+      .where(and(inArray(runs.id, activeRunIds), eq(runs.claimedBy, workerId), inArray(runs.status, ["claimed", "submitting"])))
   }
   // Lost responses and hard host stops must never cause automatic resubmission.
   // A run is disconnected only when its lease AND its last activity are both
@@ -34,13 +34,13 @@ export async function POST(request: Request) {
   const stale = await db.update(runs).set({ status: "unconfirmed", updatedAt: new Date(),
     stopReason: "Worker disconnected — no heartbeat for 2 minutes. Review before retrying.",
     proof: { state: "unconfirmed", reason: "Worker disconnected — no heartbeat for 2 minutes. Review before retrying." } })
-    .where(and(eq(runs.status, "claimed"), lt(runs.claimedAt, cutoff),
+    .where(and(inArray(runs.status, ["claimed", "submitting"]), lt(runs.claimedAt, cutoff),
       or(isNull(runs.updatedAt), lt(runs.updatedAt, cutoff)))).returning()
   // No email for stale/unconfirmed runs: only the first question pause and
   // submitted email the user (two-email rule, 30 Dec 2026).
   void stale
   if (body.heartbeatOnly) return NextResponse.json({ run: null })
-  const busy = await db.select({ userId: runs.userId }).from(runs).where(eq(runs.status, "claimed"))
+  const busy = await db.select({ userId: runs.userId }).from(runs).where(inArray(runs.status, ["claimed", "submitting"]))
   if (busy.length >= 6) return NextResponse.json({ run: null })
   const history = db.select({ userId: runs.userId, last: sql<Date | null>`max(${runs.claimedAt})`.mapWith(runs.claimedAt).as("last") })
     .from(runs).groupBy(runs.userId).as("history")
