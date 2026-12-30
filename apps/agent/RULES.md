@@ -56,10 +56,22 @@ same commit and add a regression test for the failure that caused it.
 - Ashby-style pages have no `<form>` element: the page itself is the
   form only when it clearly holds an application (email control plus a
   file control or Ashby markers). Email + random controls is not enough.
-- Submit button: visible, enabled, application wording preferred
-  ("Submit application", "Apply now", ...), real `type=submit`
-  preferred, social/search/save/draft buttons excluded. Multiple
-  matches are ranked, not an automatic pause; no match pauses.
+- Submit button: every visible clickable is a candidate (button,
+  input, link, div/span role=button or submit-identity), ranked by
+  wording + id/class/data-qa identity + type + form ownership;
+  social/search/save/draft excluded. Lever's JS button
+  (type=button, btn-submit, outside the form) counts. No candidate
+  at preflight does not pause: fields fill first (the button may
+  render/enable late) and only a still-missing button after filling
+  pauses with the exact reason. (Hevo Lever, 30 Dec 2026: visible
+  SUBMIT APPLICATION, blank fields, submit-button pause.)
+- Field identity is a semantic scan, not one board's markup: label,
+  aria-label/labelledby/describedby, placeholder, name, id, type,
+  role, title, data-testid/data-qa, autocomplete and nearby
+  heading/question text. A placeholder example value is never the
+  question. Gemini is a mapping fallback only: exact option or a
+  value grounded in profile/saved facts; invented answers are
+  rejected and the field pauses for the user.
 - Every run emits a diagnostic "Page check" thread event (title and
   control counts only, never field values) so a pause shows what the
   agent actually saw.

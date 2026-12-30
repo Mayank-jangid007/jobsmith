@@ -101,7 +101,7 @@ export function generateCoverLetter(profile: ApplicationProfile, job: Job): stri
 // Gemini field-mapping fallback: only when deterministic rules cannot answer
 // a required field. Sends question+options+profile facts, must return an
 // exact option or a value copied from profile; never invents credentials.
-async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAnswer[], job: Job,
+export async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAnswer[], job: Job,
   question: { text: string; options?: readonly string[] }): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY
   if (!key || /password|otp|captcha|verification code/i.test(question.text)) return null

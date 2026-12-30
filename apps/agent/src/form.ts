@@ -12,6 +12,13 @@ interface Field extends FormQuestion {
 export interface Form {
   action: string
   fields: Field[]
+  // No submit control identified at preflight. Filling still proceeds:
+  // boards render/enable the button late (Lever Hevo live, 30 Dec 2026:
+  // blue SUBMIT APPLICATION visible in the screenshot, fields blank,
+  // run paused "Identify the application submit button" before filling
+  // anything). The final pre-click inspection re-checks; only if it is
+  // still missing after filling does the run pause with that reason.
+  submitMissing?: boolean
 }
 
 type Inspection =
@@ -206,24 +213,69 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       form.querySelector('[contenteditable]:not([contenteditable=false]), [role="textbox"]:not(input, textarea)')) {
     return review("Review embedded or custom application controls on the company board.")
   }
-  const submitPool = synthetic ? Array.from(document.querySelectorAll("button, input")) : Array.from(form.elements)
-  const submitters = submitPool.filter(
-    (el): el is HTMLButtonElement | HTMLInputElement =>
-      (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
-      (el.type === "submit" || (synthetic && el.type === "button")),
-  )
+  // Submit control detection. Lever's real button is not reliably a
+  // form-owned type=submit: it can be type=button (JS + invisible
+  // captcha execute on click), sit outside the <form> element, or carry
+  // its identity in id/class/data-qa ("btn-submit",
+  // "template-btn-submit") rather than only its text. Searching only
+  // form.elements for type=submit missed the visible blue
+  // "SUBMIT APPLICATION" button on Hevo Lever (30 Dec 2026) and paused
+  // with every field still blank. Rank every visible clickable on the
+  // page by wording + identity + type + form ownership instead.
   const visibleEl = (el:Element) => { const r=el.getBoundingClientRect(), s=getComputedStyle(el); return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility!=="hidden"&&Number(s.opacity)!==0&&!el.closest("[hidden]") }
-  const submitText = (el:HTMLButtonElement|HTMLInputElement) => (el.innerText||el.value||el.getAttribute("aria-label")||"").replace(/\s+/g," ").trim()
-  let matching = submitters.filter(el => visibleEl(el) && !(el as HTMLButtonElement).disabled &&
-    /^(?:submit(?: (?:your |my )?application)?|apply(?: now| for this (?:job|role|position))?|send(?: (?:my|your))? application|complete application|finish application|submit application now)$/i.test(submitText(el)))
-  if (!matching.length) matching = submitters.filter(el=>visibleEl(el)&&/submit|apply/i.test(submitText(el))&&!/linkedin|indeed|google|facebook|search|save|draft/i.test(submitText(el)))
-  // Prefer real submit type, then application wording, then last (form footer)
-  matching.sort((a,b)=>((b.type==="submit"?2:0)+(/application/i.test(submitText(b))?1:0))-((a.type==="submit"?2:0)+(/application/i.test(submitText(a))?1:0)))
-  const submit = matching[0]
-  if (!submit) return review("Identify the application submit button on the company board.")
-  const action = synthetic ? location.href :
-    submit.hasAttribute("formaction") ? submit.formAction : form.action
-  if (new URL(action).origin !== location.origin || (!synthetic && (form.target || submit.formTarget))) {
+  const submitText = (el:Element) => ((el as HTMLElement).innerText || (el as HTMLInputElement).value ||
+    el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g," ").trim()
+  const pool = Array.from(document.querySelectorAll(
+    "button, input[type='submit'], input[type='button'], input[type='image'], [role='button'], a, " +
+    "div[class*='submit' i], span[class*='submit' i], div[id*='submit' i], [data-qa*='submit' i]"))
+  const soleFormSubmit = pool.filter(el =>
+    (el as HTMLButtonElement).type === "submit" &&
+    (synthetic || (el as HTMLButtonElement).form === form)).length === 1
+  const scored = pool.flatMap((el, order) => {
+    if (!visibleEl(el)) return []
+    const owner = (el as HTMLButtonElement).form
+    // A control owned by a different form (search, LinkedIn apply) is
+    // never ours; an unowned button beside the form can be (Lever).
+    if (!synthetic && owner && owner !== form) return []
+    const text = submitText(el)
+    if (/linkedin|indeed|google|facebook|search|save|draft|sign in|log in/i.test(text)) return []
+    // A plain link only counts with submit identity or a same-page
+    // target; an "Apply" nav link to another page is not a submitter.
+    const identity = [el.id, el.className, el.getAttribute("data-qa"),
+      el.getAttribute("name"), el.getAttribute("aria-label")].join(" ")
+    if (el.tagName === "A") {
+      const href = (el as HTMLAnchorElement).href
+      const samePage = !href || href.split("#")[0] === location.href.split("#")[0]
+      if (!samePage && !/submit/i.test(identity)) return []
+    }
+    let points = 0
+    if (/^(?:submit(?: (?:your |my )?application)?|apply(?: now| for this (?:job|role|position))?|send(?: (?:my|your))? application|complete application|finish application|submit application now)$/i.test(text)) points += 100
+    else if (/submit (?:your |my )?application/i.test(text)) points += 80
+    else if (/\bsubmit\b/i.test(text)) points += 60
+    else if (/apply (?:now|for this)/i.test(text)) points += 50
+    else if (/\bapply\b/i.test(text)) points += 30
+    if (/btn-submit|submit-application|application-submit|template-btn-submit/i.test(identity)) points += 70
+    else if (/submit/i.test(identity)) points += 40
+    if ((el as HTMLButtonElement).type === "submit") points += 20
+    if (!synthetic && owner === form) points += 15
+    if (soleFormSubmit && (el as HTMLButtonElement).type === "submit" &&
+        (synthetic || owner === form)) points += 30
+    // Disabled at preflight still identifies the button: filling the
+    // form is often what enables it. The final click check refuses a
+    // still-disabled button.
+    if ((el as HTMLButtonElement).disabled) points -= 5
+    return points >= 50 ? [{ el: el as HTMLElement, points, order }] : []
+  })
+  // Highest score wins; ties go to the later element (form footer).
+  scored.sort((a, b) => b.points - a.points || b.order - a.order)
+  const submit = scored[0]?.el
+  if (!submit && expected.values)
+    return review("Identify the application submit button on the company board.")
+  const submitMissing = !submit
+  const action = synthetic || !submit ? (synthetic ? location.href : form.action) :
+    submit.hasAttribute("formaction") ? (submit as HTMLButtonElement).formAction : form.action
+  if (new URL(action).origin !== location.origin ||
+      (!synthetic && (form.target || (submit as HTMLButtonElement | undefined)?.formTarget))) {
     return review("Verify the application destination on the company board.")
   }
 
@@ -278,47 +330,79 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
       .map(clean).filter(Boolean) as string[]
-    // Ashby renders some core fields with no linked <label>, empty name and
-    // label text in a sibling/ancestor div. Infer those core fields from
-    // type/autocomplete/id/data-testid, then by position (first text = Name),
-    // instead of pausing with "Identify application field N".
+    // Universal semantic scan (Mayank, 30 Dec 2026: every form has a
+    // different design; the agent must understand all fields and all
+    // submit buttons). A field's identity comes from every signal the
+    // board gives - label, aria, placeholder, name, id, type, role,
+    // title, data-testid/data-qa, autocomplete, described-by help text
+    // and nearby heading/question text - not one board's markup.
+    const describedBy = control.getAttribute("aria-describedby")?.split(/\s+/)
+      .map(id => textOf(document.getElementById(id))).join(" ")
     const hint = [control.id, control.name, control.getAttribute("autocomplete"),
-      control.getAttribute("data-testid"), control.getAttribute("aria-label"),
-      control.getAttribute("placeholder")].join(" ").toLowerCase()
+      control.getAttribute("data-testid"), control.getAttribute("data-qa"),
+      control.getAttribute("aria-label"), control.getAttribute("title"),
+      control.getAttribute("placeholder"), control.getAttribute("role"),
+      type, describedBy].join(" ").toLowerCase()
     const ancestorLabel = (() => {
       let node: Element | null = control
       for (let depth = 0; depth < 6 && node; depth++) {
         node = node.parentElement
-        const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend")
+        const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > p")
         const value = clean(textOf(found))
-        if (value && value.length <= 80) return value
+        if (value && value.length <= 120) return value
         const prev = clean(textOf(node?.previousElementSibling))
-        if (prev && prev.length <= 80 && !prev.includes("\n")) return prev
+        if (prev && prev.length <= 120 && !prev.includes("\n")) return prev
       }
       return undefined
     })()
+    // Nearby question text: the closest container holding only this
+    // control, minus option/help noise. Workable/generic boards put the
+    // question in a plain div beside the input with no label element.
+    const nearby = (() => {
+      let node: Element | null = control
+      for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
+        node = node.parentElement
+        if (node.querySelectorAll("input, textarea, select").length > 1) break
+        const value = clean(textOf(node))
+        if (value && value.length >= 3 && value.length <= 160) return value
+      }
+      return undefined
+    })()
+    const semantic = hint + " " + (ancestorLabel ?? "") + " " + (nearby ?? "")
     const inferred =
-      type === "file" ? (/cover/.test(hint) || /cover letter/i.test(ancestorLabel ?? "")
+      type === "file" ? (/cover/.test(semantic)
         ? "Cover Letter"
         : fields.some(field => field.type === "file") ? "Additional file" : "Resume") :
       type === "email" || /e-?mail/.test(hint) ? "Email" :
-      type === "tel" || /phone|mobile|telephone/.test(hint) ? "Phone" :
-      /resume|cv|cover/.test(hint) ? "Resume" :
-      /full.?name|your name|^name$|candidate.?name/.test(hint) ? "Name" :
+      type === "tel" || /phone|mobile|telephone|whatsapp/.test(hint) ? "Phone" :
+      /cover.?letter/.test(hint) ? "Cover Letter" :
+      /resume|\bcv\b/.test(hint) ? "Resume" :
+      /first.?name/.test(hint) ? "First name" :
+      /last.?name|surname/.test(hint) ? "Last name" :
+      /full.?name|your name|candidate.?name/.test(hint) ? "Name" :
       /linkedin/.test(hint) ? "LinkedIn" :
       /github/.test(hint) ? "GitHub" :
-      /portfolio|website|url/.test(hint) ? "Portfolio" :
-      /location|city/.test(hint) ? "Location" :
-      ancestorLabel ??
+      /portfolio|website/.test(hint) ? "Portfolio" :
+      /current.?company|employer|organisation|organization/.test(hint) ? "Current company" :
+      /expected.?(ctc|salary|compensation)|salary.?expect/.test(hint) ? "Expected CTC" :
+      /current.?(ctc|salary|compensation)/.test(hint) ? "Current CTC" :
+      /notice.?period/.test(hint) ? "Notice period" :
+      /years?.?(of )?experience|experience.?years|total.?experience/.test(hint) ? "Years of experience" :
+      /location|city|address/.test(hint) ? "Location" :
+      ancestorLabel ?? nearby ??
       (type === "text" && !fields.some(field => /^(?:full )?name$/i.test(field.text)) ? "Name" : undefined)
     // Greenhouse file labels read just "Attach": the field is the resume
     // (id=resume) or cover letter, and planning keys off that name.
     // Taking "Attach" literally skipped the resume upload entirely and
     // submit then failed "Resume/CV is required".
-    const label = (type === "file" && /^(?:attach|upload|choose file|browse|select file)$/i.test(names[0] ?? "")
-      ? inferred : undefined) ?? names[0] ??
+    const weak = /^(?:attach|upload|choose file|browse|select file|field|input|answer|response|enter.*|type.*|select.*|choose.*|please.*)$/i
+    // A placeholder is an example value ("you@example.com"), not the
+    // question: when it is the only name and semantics identified the
+    // field, the semantic name wins.
+    const placeholderOnly = names[0] && names[0] === clean(control.getAttribute("placeholder"))
+    const label = ((weak.test(names[0] ?? "") || placeholderOnly) ? inferred : undefined) ?? names[0] ??
       clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
-      .replace(/[_-]+/g, " ")) ?? inferred
+      .replace(/[_-]+/g, " ")) ?? inferred ?? nearby
     if (!label) {
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
@@ -442,7 +526,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   }
   if (!fields.length && !Object.keys(uploads).length)
     return review("Check the empty application form.")
-  const current = { action, fields }
+  const current = { action, fields, ...(submitMissing && { submitMissing: true }) }
   if (!expected.form) return { kind: "ready", form: current, values, uploads, uploading }
   if (JSON.stringify(current) !== JSON.stringify(expected.form)) {
     const added = fields.find(field => !expected.form?.fields.some(old => old.text === field.text))
@@ -491,7 +575,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     }
     return [oldField.text+" (got \""+value.slice(0,40)+"\")"]
   })
-  if (mismatched.length || submit.matches(":disabled")) {
+  if (mismatched.length || !submit || (submit as HTMLButtonElement).disabled) {
     return review("Review the completed application and correct any invalid fields: " +
       (mismatched.join("; ") || "submit disabled"))
   }

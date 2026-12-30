@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, captchaSubmitError, cssId, geminiConfirmation, generateCoverLetter, isUploadService, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -132,6 +132,21 @@ function fixture(t: TestContext, extra = "", message = "Application received!") 
   return { deps, tracker, submissions, visits: () => visits }
 }
 
+// Dry-run fixture with a board's real structure (submit control, label
+// style, form ownership) instead of the standard in-form submit button.
+function customFixture(t: TestContext, body: string) {
+  const { deps, tracker } = setup(t)
+  const submissions: string[] = []
+  deps.getBrowser = async () => browser
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => { if (event.type() === "log") submissions.push(event.text()) })
+    await route.fulfill({ contentType: "text/html", body })
+  }
+  return { deps, tracker, submissions }
+}
+
 test("offline form fills, uploads, confirms, closes and blocks another run", async t => {
   if (!await hasBrowser(t)) return
   const { deps, tracker, submissions, visits } = fixture(t)
@@ -209,6 +224,140 @@ test("Lever-style radio question with div label fills from saved answer", async 
   const proof = await apply(request, deps)
   assert.equal(proof.state, "submitted")
   assert.equal(submissions.length, 1)
+})
+
+test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {
+  if (!await hasBrowser(t)) return
+  // Hevo Lever live (30 Dec 2026): blue SUBMIT APPLICATION visible in
+  // the screenshot, every field blank, paused "Identify the
+  // application submit button". Lever's button is JS-driven
+  // (type=button, id btn-submit, template-btn-submit) and can sit
+  // outside the <form>; only form-owned type=submit was searched.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">${standard}</form>
+    <div class="application-submit">
+      <button type="button" id="btn-submit" data-qa="btn-submit"
+        class="template-btn-submit">Submit application</button>
+    </div>
+    <script>
+      document.querySelector("#btn-submit").onclick = () => {
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value,
+          document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      }
+    </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.deepEqual(submissions, [JSON.stringify(["Sam Example", "sam@example.test", "resume.pdf"])])
+})
+
+test("submit button rendering after fill does not pause preflight (Task 71)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form method="post">${standard}
+    <button type="submit" id="late" style="display:none">Submit application</button></form>
+    <script>
+      document.querySelector("#name").addEventListener("input", () =>
+        document.querySelector("#late").style.display = "block")
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); console.log("sent")
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.deepEqual(submissions, ["sent"])
+})
+
+test("no submit control ever: fields fill, then exact pause, nothing sent (Task 71)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t,
+    `<!doctype html><form method="post">${standard}</form>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.pending.kind, "review")
+  assert.match(proof.pending.text, /Identify the application submit button/)
+  assert.deepEqual(submissions, [])
+})
+
+test("Workable/generic nearby-label fields and div role=button submit (Task 71)", async t => {
+  if (!await hasBrowser(t)) return
+  // No <label> elements: question text in plain divs, identity in
+  // name/data-qa/placeholder, submit is a clickable div.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form method="post">
+      <div class="field"><div>Full name *</div><input name="candidate_name" required></div>
+      <div class="field"><div>Email address *</div><input data-qa="email" placeholder="you@example.com" required></div>
+      <div class="field"><div>Can you relocate?</div>
+        <select name="relocate" required><option value="">Choose</option>
+        <option value="n">No</option><option value="y">Yes</option></select></div>
+      <div class="field"><div>Resume *</div><input type="file" name="resume_file" required></div>
+      <div role="button" class="btn-submit" tabindex="0">Submit application</div>
+    </form>
+    <script>
+      document.querySelector(".btn-submit").onclick = () => {
+        console.log(JSON.stringify([
+          document.querySelector("[name=candidate_name]").value,
+          document.querySelector("[data-qa=email]").value,
+          document.querySelector("[name=relocate]").value,
+          document.querySelector("[name=resume_file]").files[0].name]))
+        document.body.textContent = "Application received!"
+      }
+    </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions, [JSON.stringify(["Sam Example", "sam@example.test", "y", "resume.pdf"])])
+})
+
+test("Ashby no-form SPA: div fields and button submit (Task 71)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <div class="ashby-application-form">
+      <div><label>Full name *</label><input name="name" required></div>
+      <div><label>Email *</label><input name="email" type="email" required></div>
+      <div><label>Can you relocate?</label>
+        <select name="relocate" required><option value="">Choose</option>
+        <option value="n">No</option><option value="y">Yes</option></select></div>
+      <div><label>Resume *</label><input type="file" name="resume" required></div>
+      <button type="button" class="ashby-submit">Submit application</button>
+    </div>
+    <script>
+      document.querySelector(".ashby-submit").onclick = () => {
+        console.log("sent"); document.body.textContent = "Application received!"
+      }
+    </script>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions, ["sent"])
+})
+
+test("Gemini mapping is grounded: invented free text rejected, exact option kept (Task 71)", async () => {
+  const profile = { userId: "candidate", skills: [], fullName: "Sam Example",
+    email: "sam@example.test", location: "Gurugram" }
+  const job = request.job
+  const originalFetch = globalThis.fetch
+  const originalKey = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = "fixture"
+  const reply = (value: string) => async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ value }) }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } })
+  try {
+    globalThis.fetch = reply("I have 10 years at Google") as typeof fetch
+    assert.equal(await geminiAnswer(profile, [], job, { text: "Describe your background" }), null)
+    globalThis.fetch = reply("Gurugram") as typeof fetch
+    assert.equal(await geminiAnswer(profile, [], job, { text: "Current location" }), "Gurugram")
+    globalThis.fetch = reply("Maybe") as typeof fetch
+    assert.equal(await geminiAnswer(profile, [], job,
+      { text: "Can you relocate?", options: ["Yes", "No"] }), null)
+    globalThis.fetch = reply("yes") as typeof fetch
+    assert.equal(await geminiAnswer(profile, [], job,
+      { text: "Can you relocate?", options: ["Yes", "No"] }), "Yes")
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = originalKey
+  }
 })
 
 for (const [description, kind, extra] of [

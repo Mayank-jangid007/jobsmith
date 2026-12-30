@@ -1524,3 +1524,35 @@ production build pass. Live refresh count recorded after deploy.
   CAPTCHA text still pause; post-submit CAPTCHA rejection still pauses.
   Full suite 196 pass / 0 fail / 1 skip (sandbox Chromium), root + web
   typecheck pass, production build pass.
+
+### 2026-12-30 — Task 71, universal form understanding + Lever submit button
+
+- Prompt — Hevo Lever retry: no captcha, fields blank, reason
+  "Identify the application submit button" while the screenshot showed
+  a blue SUBMIT APPLICATION button. User order: every form has a
+  different design; the agent must understand all submit buttons and
+  all fields. No invented answers.
+- What was wrong — Submit search only looked inside the chosen form
+  for type=submit. Lever's JS-driven button (type=button, id
+  btn-submit, template-btn-submit, can sit outside the form) was
+  invisible to it, and the preflight pause fired before any filling.
+  Field identity also leaned on label elements; a placeholder example
+  ("you@example.com") could become the question text.
+- Fix — Submit candidates: every visible clickable (button/input/
+  link/div/span role=button or submit identity) scored by wording,
+  id/class/data-qa identity, type and form ownership; other-form and
+  social/search/save controls excluded. Missing submit at preflight
+  no longer pauses: fields fill, final inspection re-checks, only a
+  still-missing button pauses with the exact reason. Semantic field
+  scan: label, aria, placeholder, name, id, type, role, title,
+  data-testid/data-qa, autocomplete, described-by and nearby
+  heading/question text; placeholder values never name a field.
+  Gemini stays mapping-only (exact option or profile-grounded value;
+  invented free text rejected).
+- Verification — Dry-run fixtures, no real submission: Lever real
+  structure (type=button btn-submit outside form), submit rendering
+  after fill, no-submit-ever (fills then exact pause, nothing sent),
+  Workable/generic nearby-label fields with div role=button submit,
+  Ashby no-form SPA, Gemini grounding (invented rejected, exact
+  option kept). Full suite 202 pass / 0 fail / 1 skip (sandbox
+  Chromium), root + web typecheck pass, production build pass.
