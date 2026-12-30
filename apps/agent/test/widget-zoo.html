@@ -1,0 +1,51 @@
+<!doctype html><html><body>
+<h1>Widget Zoo</h1>
+<form id="zoo">
+ <label for="name">Full Name *</label><input id="name" name="name">
+ <label for="email">Email</label><input id="email" type="email">
+ <label for="salary">Expected CTC</label><input id="salary" type="number">
+ <label for="city">City</label>
+ <select id="city"><option value="">Select</option><option>India (+91)</option>
+ <option>Bengaluru</option><option>Gurgaon</option></select>
+ <fieldset id="relocate"><legend>Willing to relocate?</legend>
+  <input type="radio" id="r-yes" name="relocate" value="Yes"><label for="r-yes">Yes</label>
+  <input type="radio" id="r-no" name="relocate" value="No"><label for="r-no">No</label>
+ </fieldset>
+ <label for="consent">I agree to privacy policy</label>
+ <input id="consent" type="checkbox">
+ <fieldset id="langs"><legend>Languages</legend>
+  <input type="checkbox" id="l-en" value="English"><label for="l-en">English</label>
+  <input type="checkbox" id="l-hi" value="Hindi"><label for="l-hi">Hindi</label>
+ </fieldset>
+ <label for="skill">Primary Skill</label>
+ <input id="skill" role="combobox" autocomplete="off">
+ <div id="skill-options" role="listbox" style="display:none"></div>
+ <label for="dob">Date of Birth (DD/MM/YYYY)</label><input id="dob" placeholder="DD/MM/YYYY">
+ <label for="resume">Resume</label><input id="resume" type="file" style="display:none">
+ <label for="bio">About you</label><div id="bio" contenteditable="true"></div>
+ <input name="website" style="display:none" aria-hidden="true">
+ <label for="auth">Authorized to work in India?</label>
+ <select id="auth"><option value="">Select</option><option>Yes</option><option>No</option></select>
+ <div id="explain-wrap" style="display:none">
+  <label for="explain">Explain</label><textarea id="explain"></textarea></div>
+ <button type="submit" id="submit">Submit Application</button>
+</form>
+<script>
+const skills=["React","React Native","Node.js","Next.js"];
+const input=document.getElementById("skill"), box=document.getElementById("skill-options");
+input.addEventListener("input",()=>{
+  const q=input.value.toLowerCase();
+  const hits=skills.filter(s=>s.toLowerCase().includes(q));
+  box.innerHTML=hits.map(s=>'<div role="option">'+s+'</div>').join("");
+  box.style.display=hits.length?"block":"none";
+  box.querySelectorAll("[role=option]").forEach(o=>o.onclick=()=>{
+    input.value=o.textContent; box.style.display="none";});
+});
+document.getElementById("auth").addEventListener("change",e=>{
+  document.getElementById("explain-wrap").style.display=
+    e.target.value==="No"?"block":"none";});
+document.getElementById("zoo").addEventListener("submit",e=>{
+  e.preventDefault();
+  fetch("/apply/submit",{method:"POST",body:"x"}).catch(()=>{});
+  document.body.insertAdjacentHTML("beforeend","<p>Application submitted</p>");});
+</script></body></html>

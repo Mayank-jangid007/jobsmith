@@ -439,3 +439,6 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   }
   return { kind: "answer", value, source }
 }
+
+export { findSavedAnswer, riskyDiff, normalizeQuestion } from "./match.ts";
+export { scopeForQuestion } from "./scope.ts";
