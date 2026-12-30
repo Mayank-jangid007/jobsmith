@@ -133,8 +133,10 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   required marker in the field block.
 - Before submit, filled values are read back and compared (normalized).
   File fields are exempt (boards clear them after upload); combobox
-  values must match the answer, not merely be non-empty. A mismatch or
-  a disabled submit pauses for review instead of submitting bad data.
+  values must match the answer, not merely be non-empty. A mismatch on a
+  required field pauses as a question for that exact field (saved answer
+  reused on retry) instead of submitting bad data; a disabled submit
+  pauses for review. A bare review pause never shows an answer box.
 - The tracker thread records each step: agent started, form opened,
   page check, resume uploaded, questions filled (n of m), pre-submit
   check (every field + value + source), submitting, submit check

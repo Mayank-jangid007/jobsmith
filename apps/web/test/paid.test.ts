@@ -219,6 +219,21 @@ test("batch pause accepts all answers at once, rejects partial (Task 47)", async
     { question: "Relatives here?", answer: "India+91" }, { question: "Other offers?", answer: "No" }]), null)
 })
 
+test("review pause: bare text rejected, structured questions accepted (5 LPA dead button)", async () => {
+  const { screeningAnswers, validateWorkerOutcome } = await import("../lib/paid/logic.ts")
+  // Playpower 30 Dec: salary mismatch paused as "review", tracker showed an
+  // answer box, server rejected every save - button looked dead.
+  const bare = validateWorkerOutcome({ state: "paused", pending: { kind: "review",
+    text: "Pre-submit check failed, nothing was submitted. Form value does not match for: Expected salary (in LPA)" } })
+  const bareRun = { status: "paused", stopReason: "review", pendingQuestion: "x", proof: bare }
+  assert.equal(screeningAnswers(bareRun, [{ question: "x", answer: "5" }]), null)
+  const questions = [{ text: "Expected salary (in LPA)" }]
+  const structured = validateWorkerOutcome({ state: "paused", pending: { kind: "review", text: questions[0]!.text, questions } })
+  const run = { status: "paused", stopReason: "review", pendingQuestion: questions[0]!.text, proof: structured }
+  assert.deepEqual(screeningAnswers(run, [{ question: "Expected salary (in LPA)", answer: "5" }]),
+    [{ question: "Expected salary (in LPA)", answer: "5" }])
+})
+
 test("agent check and diagnostic events are accepted for the tracker", async () => {
   const { cleanActivityEvent } = await import("../lib/paid/activity.ts")
   // Regression: the agent emitted diagnostic/check proof for weeks while

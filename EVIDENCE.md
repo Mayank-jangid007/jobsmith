@@ -1158,3 +1158,18 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   heartbeat is not stale; both silent is). Not live-verified until
   deploy; Railway logs worker-start commit + a >5min run staying
   claimed (or a redeploy mid-run finishing) is the live proof.
+
+## Task 54 - 5 LPA dead button (30 Dec 2026)
+- Playpower: profile expected salary "₹6-10 LPA" in a numeric LPA box
+  failed the pre-submit check and paused as kind "review" with a long
+  text. Tracker showed an answer box for review pauses, but the server
+  batch-answer path only accepted kind "question", so every save 409'd
+  and the button looked dead.
+- Fix: pre-submit mismatched required fields pause as "question" for the
+  exact field(s), so the saved answer is reused on retry. Server accepts
+  review batch answers only with structured questions; tracker shows no
+  answer box for a bare review pause (retry guidance instead).
+- Tests: root + web typecheck pass; web paid 23/23 in task49 copy, new
+  review-pause regression included. Not live-verified until deploy;
+  existing stuck run needs Retry agent once, then it asks the salary
+  field as a question and "5" saves.

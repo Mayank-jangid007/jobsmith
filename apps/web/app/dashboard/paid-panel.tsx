@@ -258,7 +258,7 @@ export function PaidPanel() {
                   </div>
                 </div>
               )}
-              {active && state.queueReady && run.status === "paused" && ["question","review"].includes(run.stopReason ?? "") && run.pendingQuestion && (() => {
+              {active && state.queueReady && run.status === "paused" && (run.stopReason === "question" || (run.stopReason === "review" && !!run.proof?.pending?.questions?.length)) && run.pendingQuestion && (() => {
                 const questions = run.proof?.pending?.questions?.length
                   ? run.proof.pending.questions
                   : [{ text: run.pendingQuestion, options: run.proof?.pending?.options }]
@@ -287,6 +287,9 @@ export function PaidPanel() {
                 </div>
                 )
               })()}
+              {run.status === "paused" && run.stopReason === "review" && !run.proof?.pending?.questions?.length && (
+                <p className="mt-3 text-sm text-amber-200">Agent form par ruka hai — upar wali wajah dekho. Jawab dene wala sawal nahi hai; Retry agent dabao, agent dobara try karega aur sawal hoga to yahin poochhega.</p>
+              )}
               {["paused","unconfirmed","failed"].includes(run.status) && (
                 <div className="mt-3 flex justify-end">
                   {["failed","paused"].includes(run.status) && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}

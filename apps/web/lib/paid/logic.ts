@@ -214,8 +214,13 @@ export function screeningAnswers(run: {
   status: string; stopReason: string | null; pendingQuestion: string | null; proof: unknown
 }, answers: unknown) {
   const proof = validateWorkerOutcome(run.proof)
-  if (run.status !== "paused" || run.stopReason !== "question" || proof?.state !== "paused" ||
-      proof.pending.kind !== "question" || !Array.isArray(answers)) return null
+  // "review" pauses are accepted only with structured questions; a bare
+  // review text is not a question and saving an answer against it would
+  // loop forever (the tracker must not offer that dead button either).
+  if (run.status !== "paused" || !["question", "review"].includes(run.stopReason ?? "") ||
+      proof?.state !== "paused" || proof.pending.kind !== run.stopReason ||
+      (run.stopReason === "review" && !proof.pending.questions?.length) ||
+      !Array.isArray(answers)) return null
   const questions = proof.pending.questions?.length
     ? proof.pending.questions : [{ text: proof.pending.text, options: proof.pending.options }]
   if (answers.length !== questions.length) return null

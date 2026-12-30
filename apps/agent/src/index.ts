@@ -600,7 +600,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       return false
     }
     const lines: string[] = []
-    const bad: string[] = []
+    const bad: { text: string; type: string; options?: readonly string[] }[] = []
     let verified = 0
     initial.form.fields.forEach((field, i) => {
       const planned = values[i]!
@@ -622,15 +622,28 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       } else {
         lines.push("✗ " + field.text + " — planned \"" + short(planned) +
           "\", form shows \"" + short(shown || "(blank)") + "\"")
-        if (field.required) bad.push(field.text)
+        if (field.required) bad.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
       }
     })
     deps.onEvent?.("check",
       "Pre-submit check — " + verified + "/" + filled + " filled fields verified on the form",
       lines.join("\n"))
-    if (bad.length) return { state: "paused", pending: { kind: "review", text:
-      "Pre-submit check failed, nothing was submitted. Form value does not match for: " +
-      bad.join("; ") } } as const
+    if (bad.length) {
+      // A mismatched required field (e.g. profile "₹6-10 LPA" in a numeric
+      // salary box) must pause as a QUESTION for that exact field, so the
+      // tracker answer saves against the field and the retry uses it. The
+      // old "review" pause showed an answer box the server then rejected
+      // (batch answers only accepted kind "question") - dead button.
+      const askable = bad.filter(f => f.type !== "file")
+      if (askable.length === bad.length) return { state: "paused", pending: {
+        kind: "question", text: askable[0]!.text,
+        ...(askable[0]!.options && { options: askable[0]!.options }),
+        ...(askable.length > 1 && { questions: askable.map(f => ({ text: f.text, ...(f.options && { options: f.options }) })) }),
+      } } as const
+      return { state: "paused", pending: { kind: "review", text:
+        "Pre-submit check failed, nothing was submitted. Form value does not match for: " +
+        bad.map(f => f.text).join("; ") } } as const
+    }
   }
   return { state: "ready", form: initial.form, values, url: new URL(page.url()) } as const
 }
