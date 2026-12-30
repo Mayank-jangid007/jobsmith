@@ -1401,3 +1401,19 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   check; Greenhouse chip fixture - input removed, progress bar, then
   filename, still submits). Web + answers + queue 87/87. Root + web
   typecheck pass; production build pass.
+
+### 2026-12-30 — Task 66, jobs refresh stuck on 23 Dec
+
+- What was wrong — Live board: 505 jobs, newest posted 23 Dec, almost all
+  Headcount Labs (Greenhouse 2, Lever 5). The Headcount refresh resumed a
+  cursor into a 30-day window ending 23 Dec at 200 records/day, so jobs
+  first seen after 23 Dec never arrived; new arrivals had old posted dates
+  and were buried by posted-date sorting. Remote feeds sent epoch-second
+  dates that were stored raw. Only 11 ATS boards were curated.
+- Fix — Stale Headcount cursor dropped, recent 3-day window read, then
+  incremental; budget 600 records/run. Tailscale, Oddball and Scopely
+  Greenhouse boards added after live connector verification (eligible
+  16/2/3). Remote epoch dates normalized to ISO. Board and DB query sort
+  by first-seen so today's arrivals show first with the New badge.
+- Verification — Typecheck pass, paid+jobs+remote tests 50/50 pass,
+  production build pass. Live refresh count recorded after deploy.

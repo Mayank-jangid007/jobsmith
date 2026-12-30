@@ -86,7 +86,7 @@ export async function currentJobs() {
   if (!db) return fromSnapshot
   try {
     const rows = await db.select().from(jobsTable).where(eq(jobsTable.active, true))
-      .orderBy(desc(jobsTable.postedAt)).limit(500)
+      .orderBy(desc(jobsTable.firstSeenAt), desc(jobsTable.postedAt)).limit(500)
     const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
     if (!rows.length) return fromSnapshot
     const merged = mergeStoredListings(rows.map(rowToListing), fallback)

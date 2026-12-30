@@ -77,7 +77,7 @@ export function mergeListings(existing: readonly Listing[], incoming: readonly L
       .sort((a, b) => Date.parse(a) - Date.parse(b))[0]
     merged.set(key, earliest ? { ...preferred, firstSeenAt: earliest } : preferred)
   }
-  return [...merged.values()].sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+  return [...merged.values()].sort((a, b) => (b.firstSeenAt ?? b.postedAt ?? "").localeCompare(a.firstSeenAt ?? a.postedAt ?? ""))
 }
 
 // Counts shown to users are always computed from the listings actually
@@ -280,6 +280,25 @@ export function secretMatches(provided: string | null, expected: string | undefi
   const a = Buffer.from(provided)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+// Headcount window for one refresh run. A saved cursor only resumes while
+// its window is still recent: resuming a weeks-old window forever means
+// jobs first seen after that window's end never arrive (the board kept
+// showing 23 Dec jobs on 30 Dec). A stale cursor is dropped and the run
+// reads the last three days instead; a completed recent window continues
+// incrementally from where it ended.
+export function headcountWindow(
+  saved: { since: string; until: string; cursor?: string } | undefined,
+  now: Date,
+): { since: string; until: string; cursor?: string } {
+  const day = 86_400_000
+  const untilMs = saved ? Date.parse(saved.until) : Number.NaN
+  if (saved?.cursor && untilMs >= now.getTime() - 2 * day) return saved
+  if (saved && !saved.cursor && untilMs >= now.getTime() - 7 * day && untilMs < now.getTime()) {
+    return { since: saved.until, until: now.toISOString() }
+  }
+  return { since: new Date(now.getTime() - 3 * day).toISOString(), until: now.toISOString() }
 }
 
 // Pick the oldest job of the least recently served eligible user.

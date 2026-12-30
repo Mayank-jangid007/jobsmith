@@ -4,7 +4,7 @@ import type { BoardSource, CompanySlug, Listing, SourceConnector } from "@jobsmi
 import { filterGlobalStages, jobRegion } from "@jobsmith/core/eligibility"
 import { ashby, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
 import type { HeadcountWindow } from "@jobsmith/sources"
-import { listingFromJob, mergeListings, secretMatches } from "../../../../lib/paid/logic"
+import { headcountWindow, listingFromJob, mergeListings, secretMatches } from "../../../../lib/paid/logic"
 import { refreshRuns, storeJobs } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 export const runtime = "nodejs"; export const maxDuration = 60
@@ -21,13 +21,16 @@ const boards: CompanySlug[] = [
   { source: "lever", slug: "hevodata", company: "Hevo Data" },
   { source: "lever", slug: "zimperium", company: "Zimperium" },
   { source: "smartrecruiters", slug: "blueoptima", company: "BlueOptima" },
+  { source: "greenhouse", slug: "tailscale", company: "Tailscale" },
+  { source: "greenhouse", slug: "oddball", company: "Oddball" },
+  { source: "greenhouse", slug: "scopely", company: "Scopely" },
 ]
 const connectors: Record<BoardSource, SourceConnector> = { greenhouse: greenhouse(), lever: lever(), ashby: ashby(), workable: workable(), smartrecruiters: smartrecruiters(), recruitee: recruitee() }
 
 // One refresh run spends at most this many Headcount records, then resumes
 // from the saved cursor next run instead of walking a whole month at once.
-const HEADCOUNT_PAGE = 100
-const HEADCOUNT_BUDGET = 200
+const HEADCOUNT_PAGE = 200
+const HEADCOUNT_BUDGET = 600
 
 function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -102,15 +105,12 @@ async function refresh(request: Request) {
     if (!process.env.HEADCOUNT_API_KEY) {
       return { returned: 0, eligible: 0, stored: 0, detail: "HEADCOUNT_API_KEY absent", next: state.headcount }
     }
-    const until = new Date()
-    const window: HeadcountWindow = state.headcount?.cursor
-      ? { since: state.headcount.since, until: state.headcount.until, cursor: state.headcount.cursor, limit: HEADCOUNT_PAGE, maxRecords: HEADCOUNT_BUDGET }
-      : {
-          since: state.headcount?.until ?? new Date(until.getTime() - 30 * 86_400_000).toISOString(),
-          until: until.toISOString(), limit: HEADCOUNT_PAGE, maxRecords: HEADCOUNT_BUDGET,
-        }
+    const window: HeadcountWindow = {
+      ...headcountWindow(state.headcount, new Date()),
+      limit: HEADCOUNT_PAGE, maxRecords: HEADCOUNT_BUDGET,
+    }
     try {
-      const result = await withTimeout(headcount().fetchJobs(window), 35_000, "headcount")
+      const result = await withTimeout(headcount().fetchJobs(window), 50_000, "headcount")
       if (!result.ok) {
         return { returned: result.usage.records, eligible: 0, stored: 0, detail: result.error, next: state.headcount }
       }

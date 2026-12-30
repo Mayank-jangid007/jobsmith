@@ -14,4 +14,7 @@ export const boards: readonly CompanySlug[] = [
   { source: "lever", slug: "hevodata", company: "Hevo Data" },
   { source: "lever", slug: "zimperium", company: "Zimperium" },
   { source: "smartrecruiters", slug: "blueoptima", company: "BlueOptima" },
+  { source: "greenhouse", slug: "tailscale", company: "Tailscale" },
+  { source: "greenhouse", slug: "oddball", company: "Oddball" },
+  { source: "greenhouse", slug: "scopely", company: "Scopely" },
 ]

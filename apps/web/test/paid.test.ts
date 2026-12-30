@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import test from "node:test"
 import {
-  isPaidActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
+  headcountWindow, isPaidActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
   validateWorkerOutcome, verifyRazorpayCheckout, verifyRazorpayWebhook,
 } from "../lib/paid/logic.ts"
 import type { Listing } from "@jobsmith/core"
@@ -403,4 +403,24 @@ test("tracker steps: submitting shows step 3, submitted step 4 with screenshot",
   const shot = "data:image/jpeg;base64,abc"
   assert.equal(latestScreenshot({ activity: [{}, { screenshot: shot }] }), shot)
   assert.equal(latestScreenshot({ activity: [] }), undefined)
+})
+
+test("headcount window drops a stale cursor so new jobs arrive", () => {
+  const now = new Date("2026-12-30T03:30:00.000Z")
+  // The live bug: a cursor into a window ending 23 Dec resumed every day,
+  // so nothing first seen after 23 Dec ever reached the board.
+  const stale = headcountWindow(
+    { since: "2026-11-23T00:00:00.000Z", until: "2026-12-23T00:00:00.000Z", cursor: "abc" }, now)
+  assert.equal(stale.cursor, undefined)
+  assert.equal(stale.since, "2026-12-27T03:30:00.000Z")
+  assert.equal(stale.until, now.toISOString())
+  // A recent cursor still resumes the same window.
+  const recent = { since: "2026-12-29T00:00:00.000Z", until: "2026-12-30T00:00:00.000Z", cursor: "abc" }
+  assert.deepEqual(headcountWindow(recent, now), recent)
+  // A completed recent window continues incrementally.
+  assert.deepEqual(
+    headcountWindow({ since: "2026-12-28T00:00:00.000Z", until: "2026-12-29T03:30:00.000Z" }, now),
+    { since: "2026-12-29T03:30:00.000Z", until: now.toISOString() })
+  // No saved state reads the last three days, not a 30-day backlog.
+  assert.equal(headcountWindow(undefined, now).since, "2026-12-27T03:30:00.000Z")
 })

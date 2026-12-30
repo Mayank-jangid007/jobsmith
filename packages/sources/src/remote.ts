@@ -17,6 +17,14 @@ function list(value: unknown) {
   return Array.isArray(value) ? value.map(text).filter(Boolean) : []
 }
 
+// Feeds disagree on dates: Arbeitnow sends epoch seconds, others ISO text.
+function postedAt(row: Record<string, unknown>) {
+  const raw = row.pubDate ?? row.created_at ?? row.publication_date
+  const seconds = typeof raw === "number" ? raw : /^\d{10}$/.test(text(raw)) ? Number(raw) : Number.NaN
+  const date = Number.isFinite(seconds) ? new Date(seconds * 1000) : new Date(text(raw))
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined
+}
+
 export function parseRemoteFeed(name: string, body: unknown): Job[] {
   const root = record(body)
   const rows = Array.isArray(root.jobs) ? root.jobs : Array.isArray(root.data) ? root.data : []
@@ -40,7 +48,7 @@ export function parseRemoteFeed(name: string, body: unknown): Job[] {
         location: /india/i.test(location) ? location : `${location} · Remote`,
         countries,
         remote: true,
-        postedAt: text(row.pubDate ?? row.created_at ?? row.publication_date) || undefined,
+        postedAt: postedAt(row),
         description: optionalText([text(row.description ?? row.excerpt), ...list(row.categories), ...list(row.tags), ...list(row.skills)].join(" ")),
         applyUrl: url,
         linkType: "company-site",

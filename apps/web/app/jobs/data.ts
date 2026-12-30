@@ -96,7 +96,8 @@ export function findJobs(jobs: readonly Listing[], filters: Filters, tracker: Tr
     if (city && !normalize(job.location).includes(city)) return false
     const text = normalize([job.title, job.company, job.location, job.source, ...job.skills].join(" "))
     return terms.every(term => text.includes(term))
-  }).sort((a, b) => (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
+  }).sort((a, b) => (b.firstSeenAt ?? b.postedAt ?? "").localeCompare(a.firstSeenAt ?? a.postedAt ?? "")
+    || (b.postedAt ?? "").localeCompare(a.postedAt ?? ""))
 }
 
 // Jobs matched to the saved profile, best score first. A job with no

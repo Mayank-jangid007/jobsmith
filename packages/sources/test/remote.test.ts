@@ -16,3 +16,8 @@ test("foreign junior jobs are kept and counted, senior and core-Java removed tra
   assert.equal(result.foreign, 3); assert.equal(result.jobs.length, 1)
   assert.equal(result.seniorRemoved, 1); assert.equal(result.coreJavaRemoved, 1)
 })
+
+test("epoch-second feed dates become ISO postedAt", () => {
+  const jobs = parseRemoteFeed("arbeitnow", { data: [{ slug: "x", title: "Frontend Developer", company_name: "Acme", url: "https://acme.example/apply", location: "Berlin", created_at: 1798612813, description: "React" }] })
+  assert.equal(jobs[0]?.postedAt, new Date(1798612813 * 1000).toISOString())
+})
