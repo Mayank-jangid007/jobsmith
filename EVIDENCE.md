@@ -1721,3 +1721,14 @@ production build pass. Live refresh count recorded after deploy.
   61 skip (no Chromium on this machine, browser fixtures skipped -
   new captcha-stop fixture is in that set), 0 fail; production build
   pass. Live proof = next captcha job after Railway+Vercel deploy.
+
+## 2026-12-30 — Task 79 rename Open filled form to Open official form
+- Prompt: Mayank clicked Open filled form, form opened empty, called
+  it misleading. Rename button Open official form, steps clear that
+  the form opens empty and the Jobsmith autofill bookmark click fills
+  the fields. Copy autofill script explained as same code pasted in
+  console, never submits, never touches CAPTCHA.
+- Changed: tracker button + captcha notice + agent paused messages +
+  tests. No behaviour change.
+- Verification: typecheck pass; full suite 218 tests, 157 pass,
+  61 skip (no Chromium here), 0 fail.

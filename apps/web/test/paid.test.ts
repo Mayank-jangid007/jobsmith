@@ -298,14 +298,14 @@ test("agent emails: only first question pause and submitted, two per application
   assert.match(mail.html, /Thank you for applying/)
 })
 
-test("captcha pause: agent stopped, Open filled form, remove job (Task 78)", async () => {
+test("captcha pause: agent stopped, Open official form, remove job (Task 78)", async () => {
   const { captchaNotice } = await import("../lib/paid/approval.ts")
   const { agentEmail } = await import("../lib/paid/email-rule.ts")
   const notice = captchaNotice("Acme", "Frontend Developer")
   assert.match(notice.heading, /agent stopped, nothing submitted/)
   assert.match(notice.body, /was not submitted/)
-  assert.match(notice.body, /Open filled form/)
-  assert.equal(notice.linkLabel, "Open filled form")
+  assert.match(notice.body, /Open official form/)
+  assert.equal(notice.linkLabel, "Open official form")
   const mail = agentEmail(
     { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "captcha",
       detail: "Complete the CAPTCHA on the company board.",
@@ -425,14 +425,14 @@ test("headcount window drops a stale cursor so new jobs arrive", () => {
   assert.equal(headcountWindow(undefined, now).since, "2026-12-27T03:30:00.000Z")
 })
 
-test("captcha notice: agent stopped, screenshot, Open filled form, remove job (Task 78)", async () => {
+test("captcha notice: agent stopped, screenshot, Open official form, remove job (Task 78)", async () => {
   const { captchaNotice } = await import("../lib/paid/approval.ts")
   const notice = captchaNotice("Hevo Data", "SDE I")
   assert.match(notice.heading, /agent stopped, nothing submitted/)
   assert.match(notice.body, /CAPTCHA screenshot/)
-  assert.match(notice.body, /Open filled form/)
+  assert.match(notice.body, /Open official form/)
   assert.match(notice.body, /remove this job below/)
-  assert.equal(notice.linkLabel, "Open filled form")
+  assert.equal(notice.linkLabel, "Open official form")
 })
 
 test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async () => {

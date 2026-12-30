@@ -1587,11 +1587,11 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         .catch(() => null)
     if (preCaptcha) {
       deps.onEvent?.("check", "CAPTCHA appeared \u2014 agent stopped, nothing submitted",
-        "Board said: \"" + preCaptcha + "\"\nOpen the filled form from the tracker, solve the CAPTCHA there and submit yourself.")
+        "Board said: \"" + preCaptcha + "\"\nOpen the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
       await proofShot(page, deps, "CAPTCHA screenshot \u2014 agent stopped here", preCaptcha)
       return await finish({ state: "paused", pending: { kind: "captcha", text:
-        "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the filled form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
+        "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
@@ -1887,12 +1887,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       // "Apply yourself" button with the official-form link.
       deps.onEvent?.("check", "Submit check \u2014 NOT submitted, board blocked the submit with CAPTCHA",
         "Final page: " + finalPath + "\nBoard said: \"" + captchaError + "\"" +
-        "\nThe agent stopped here. Open the filled form from the tracker, solve the CAPTCHA there and submit yourself.")
+        "\nThe agent stopped here. Open the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
       await shotEvent("CAPTCHA screenshot \u2014 agent stopped here", finalPath)
       return await finish({ state: "paused", pending: { kind: "captcha", text:
         "Board blocked the submit with CAPTCHA: \"" + captchaError +
-        "\" The application was not submitted. Open the filled form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
+        "\" The application was not submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
     }
     if (!confirmation && codePrompt) {
       // Not submitted yet: the board wants the emailed code entered on

@@ -1628,7 +1628,7 @@ test("closed job page pauses exactly, no retry loop (Task 73 audit)", async t =>
 test("captcha appears: agent stops at once, screenshot proof, nothing submitted (Task 78)", async t => {
   if (!await hasBrowser(t)) return
   // Mayank 30 Dec 2026: live photo view removed. Captcha aate hi agent
-  // band, captcha screenshot tracker me, Open filled form se user khud
+  // band, captcha screenshot tracker me, Open official form se user khud
   // official form bharke captcha solve karke submit karega.
   const { deps, submissions } = fixture(t,
     '<div class="h-captcha"><iframe title="hCaptcha challenge" ' +
@@ -1642,7 +1642,7 @@ test("captcha appears: agent stops at once, screenshot proof, nothing submitted 
   assert.ok(Date.now() - started < 20_000, "agent must stop, not hold the page open")
   assert.equal(proof.state, "paused", JSON.stringify(proof))
   assert.equal(proof.state === "paused" && proof.pending.kind, "captcha")
-  assert.match(proof.state === "paused" ? proof.pending.text : "", /Open the filled form/)
+  assert.match(proof.state === "paused" ? proof.pending.text : "", /Open the official form/)
   assert.equal(submissions.length, 0)
   assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join(" | "))
   assert.ok(!events.some(e => e.startsWith("takeover ")), events.join(" | "))

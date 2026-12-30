@@ -46,7 +46,7 @@ function elapsed(createdAt: string|undefined, now: number){
   return `${Math.floor(m/60)}h ${m%60}m ago`
 }
 
-// Open filled form. The official form link opens EMPTY
+// Open official form. The official form link opens EMPTY
 // (Lever and other boards ignore field values in the URL - verified
 // live 30 Dec 2026), so fields are filled by a one-click autofill
 // bookmark the user runs on the official form itself. Resume file
@@ -61,7 +61,8 @@ function FilledFormLink({ run }: { run: Run }) {
   }
   return (
     <div className="mt-2 rounded-lg border border-neutral-800 p-3">
-      <p className="text-sm font-semibold">Fill the official form yourself in 1 click</p>
+      <p className="text-sm font-semibold">The form opens empty — fill it with 1 click</p>
+      <p className="mt-1 text-sm text-neutral-300">The company site does not accept filled fields from a link, so <strong>Open official form</strong> below opens an empty form. That is normal — the bookmark in step 1 fills it.</p>
       <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-neutral-300">
         <li>Drag this button to your bookmarks bar (one time only):{" "}
           <a className="secondary inline-block cursor-grab px-3 py-1"
@@ -69,21 +70,23 @@ function FilledFormLink({ run }: { run: Run }) {
             onClick={event => event.preventDefault()}
             title="Drag me to the bookmarks bar">Jobsmith autofill</a>
         </li>
-        <li>Open the official {prefilled.board} form (it opens empty — that is normal).</li>
-        <li>On that form, click the <strong>Jobsmith autofill</strong> bookmark. It fills: {prefilled.fields.join(", ")}, plus your saved answers where the question matches. A box on the form lists exactly what it filled — check every field.</li>
+        <li>Press <strong>Open official form</strong> below. The official {prefilled.board} form opens empty.</li>
+        <li>On that empty form, click the <strong>Jobsmith autofill</strong> bookmark in your bookmarks bar. Only then do the fields fill: {prefilled.fields.join(", ")}, plus your saved answers where the question matches. A box on the form lists exactly what it filled — check every field.</li>
         <li>Download your resume here and upload {prefilled.resumeFileName ?? "it"} on that form yourself — a file cannot be sent in a link.</li>
         <li>Solve the CAPTCHA and submit yourself. Autofill never submits.</li>
       </ol>
       <div className="mt-2 flex flex-wrap gap-2">
         <a className="secondary px-4 py-2" href={prefilled.url}
-          target="_blank" rel="noopener noreferrer">Open filled form</a>
+          target="_blank" rel="noopener noreferrer">Open official form</a>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
         <button type="button" className="secondary px-4 py-2" onClick={copyScript}>
           {copied ? "Autofill script copied ✓" : "Copy autofill script"}</button>
       </div>
       <p className="mt-1 text-xs text-neutral-400">
-        No bookmarks bar? Copy the script, open the official form, press
-        Cmd+Option+J, type allow pasting if Chrome asks, paste and press Enter.
+        No bookmarks bar? <strong>Copy autofill script</strong> copies the same
+        field-filling code. Open the official form, press Cmd+Option+J, type
+        allow pasting if Chrome asks, paste and press Enter — the fields fill
+        the same way. It never submits and never touches the CAPTCHA.
       </p>
     </div>
   )
@@ -359,7 +362,7 @@ export function PaidPanel() {
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
                   <p className="text-sm text-amber-200">The agent stopped here: {run.pendingQuestion || run.stopReason}. Open the official form and complete this step, then tell us here and the agent will retry.</p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open filled form</a>
+                    <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
                     <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>
                   </div>
                 </div>
