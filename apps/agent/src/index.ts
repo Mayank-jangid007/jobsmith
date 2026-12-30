@@ -687,9 +687,15 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (coverText !== savedCover) deps.onEvent?.("diagnostic", "Cover letter generated for this job",
         `${job.title} - from your profile and resume`)
     } else {
-      let answer = await deps.answer(profile, personal, job, question)
+      // A placeholder-named field ("Select...") has no real question to
+      // match a saved answer against; trusting one filled a guess and
+      // died bare. Ask it exactly (with board options) instead.
+      const weakLabel = /^(?:select|choose|please select|please choose)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
+        .test(field.text.trim())
+      let answer = weakLabel ? { kind: "input" as const }
+        : await deps.answer(profile, personal, job, question)
       let viaGemini = false
-      if ((answer.kind === "input" || !answer.value.trim()) && field.required) {
+      if (!weakLabel && (answer.kind === "input" || !answer.value.trim()) && field.required) {
         const g = await geminiAnswer(profile, personal, job, question)
         if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
@@ -721,32 +727,37 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       ...(qs[0]!.options && { options: qs[0]!.options }),
       ...(qs.length > 1 && { questions: qs }),
     } } as const)
+  // A closed react-select combobox carries no options in inspect()
+  // (reading the whole document once gave Yes/No questions the Phone
+  // Country dial-code list). But the tracker question needs the exact
+  // board options - "Yes" alone cannot pick between "Yes, I live in
+  // the country" and "Yes, I am willing to relocate". Open only that
+  // field's menu, read its visible options, close it again.
+  const readComboboxOptions = async (field: (typeof initial.form.fields)[number]) => {
+    if (field.options?.length) return [...field.options]
+    if (field.type !== "combobox") return []
+    const control = field.id ? page.locator(cssId(field.id))
+      : page.locator(CONTROL_SELECTOR).nth(field.index)
+    await control.scrollIntoViewIfNeeded().catch(() => {})
+    await control.click({ timeout: 3_000 }).catch(() => {})
+    if ((await control.getAttribute("aria-expanded").catch(() => null)) !== "true")
+      await control.press("ArrowDown").catch(() => {})
+    await page.waitForTimeout(600)
+    const options = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, .select__option'))
+        .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
+        .map(el => el.textContent?.trim() ?? "").filter(Boolean)).catch(() => [])
+    await control.press("Escape").catch(() => {})
+    return [...new Set(options)].slice(0, 30)
+  }
+  type FillResult = { state: "paused"; pending: Pending } | { state: "failed"; reason: string }
   const askAndFill = async (qsIn: { text: string; options?: readonly string[] }[],
-      indices: number[]) => {
+      indices: number[]): Promise<FillResult | "answered" | null> => {
     if (!deps.askUser) return null
-    // A closed react-select combobox carries no options in inspect()
-    // (reading the whole document once gave Yes/No questions the Phone
-    // Country dial-code list). But the tracker question needs the exact
-    // board options - "Yes" alone cannot pick between "Yes, I live in
-    // the country" and "Yes, I am willing to relocate". Open only that
-    // field's menu, read its visible options, close it again.
     const qs = [...qsIn]
     for (const [k, fieldIdx] of indices.entries()) {
-      const field = initial.form.fields[fieldIdx]!
-      if (field.type !== "combobox" || qs[k]!.options?.length) continue
-      const control = field.id ? page.locator(cssId(field.id))
-        : page.locator(CONTROL_SELECTOR).nth(field.index)
-      await control.scrollIntoViewIfNeeded().catch(() => {})
-      await control.click({ timeout: 3_000 }).catch(() => {})
-      if ((await control.getAttribute("aria-expanded").catch(() => null)) !== "true")
-        await control.press("ArrowDown").catch(() => {})
-      await page.waitForTimeout(600)
-      const options = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('[role="option"], [role="listbox"] li, .select__option'))
-          .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
-          .map(el => el.textContent?.trim() ?? "").filter(Boolean)).catch(() => [])
-      await control.press("Escape").catch(() => {})
-      const unique = [...new Set(options)].slice(0, 30)
+      if (qs[k]!.options?.length) continue
+      const unique = await readComboboxOptions(initial.form.fields[fieldIdx]!)
       if (unique.length) qs[k] = { text: qs[k]!.text, options: unique }
     }
     await proofShot(page, deps, "Page while waiting for your answer",
@@ -786,7 +797,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Fill exactly the given field indices (null = every planned field).
   // Resume-from-question passes only the answered indices, so already
   // filled fields and the uploaded resume are never touched again.
-  const fillIndices = async (only: Set<number> | null) => {
+  // Fields already re-asked with exact board options after a fill
+  // failure; a second failure on the user's exact pick is a real
+  // failure (with the question + options named), never a loop.
+  const askedExact = new Set<number>()
+  const autoRetried = new Set<number>()
+  const fillIndices = async (only: Set<number> | null): Promise<FillResult | null> => {
   for (const { field, i } of fillOrder) {
     if (only && !only.has(i)) continue
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
@@ -1168,8 +1184,47 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           filled = true
         } catch { /* fall through */ }
       }
-      if (!filled && field.required)
+      if (!filled && field.required) {
+        // Choice field whose planned/saved answer did not land (Robinhood
+        // retry, 30 Dec 2026: bare "Failed - Could not fill required
+        // field: Select...", no question, no options). Read the board's
+        // exact options: a unique semantic match to the saved answer
+        // fills automatically; otherwise ask the exact question with
+        // the exact options in the tracker on this same page - never a
+        // bare failure the user cannot act on.
+        if (["combobox", "select-one", "select-multiple", "radio", "checkbox"].includes(field.type)) {
+          const options = await readComboboxOptions(field)
+          const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+          const wanted = norm(values[i]!)
+          const matches = options.filter(option => {
+            const o = norm(option)
+            return o === wanted ||
+              (/^(yes|no)$/.test(wanted) && o.startsWith(wanted + " ")) ||
+              (wanted.length >= 3 && (o.includes(wanted) || wanted.includes(o)))
+          })
+          if (matches.length === 1 && matches[0] !== values[i] && !autoRetried.has(i)) {
+            autoRetried.add(i)
+            values[i] = matches[0]!
+            sources[i] = "your saved answer (board wording)"
+            const retry = await fillIndices(new Set([i]))
+            if (!retry) continue
+            return retry
+          }
+          const question = { text: field.text, ...(options.length && { options }) }
+          if (!askedExact.has(i)) {
+            askedExact.add(i)
+            const asked = await askAndFill([question], [i])
+            if (asked === "answered") continue
+            if (asked) return asked
+            // No same-page channel: pause with the exact question +
+            // options so the tracker asks it as a dropdown/radio.
+            return pausedQuestions([question])
+          }
+          return { state: "failed", reason: "Could not fill required field: " + field.text +
+            (options.length ? " (options: " + options.join(" / ") + ")" : "") } as const
+        }
         return { state: "failed", reason: "Could not fill required field: " + field.text } as const
+      }
     }
   }
     return null

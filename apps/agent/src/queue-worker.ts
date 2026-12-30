@@ -25,16 +25,16 @@ function hasSystemdRun() {
     systemdAvailable = spawnSync("systemd-run", ["--version"], { stdio: "ignore" }).error === undefined
   return systemdAvailable
 }
-export function isolated(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
+export function isolated(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler, signal?: AbortSignal): Promise<Outcome> {
   // Railway/containers have no systemd-run (ENOENT) even if --container
   // flag is lost in dashboard start command: fall back to direct spawn.
-  return runChild(claim, hasSystemdRun(), onEvent, onAsk)
+  return runChild(claim, hasSystemdRun(), onEvent, onAsk, signal)
 }
 
 // Railway has no systemd user bus. Run the same short-lived entry point
 // directly, passing only browser runtime settings and the single claim.
-export function containerRun(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
-  return runChild(claim, false, onEvent, onAsk)
+export function containerRun(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler, signal?: AbortSignal): Promise<Outcome> {
+  return runChild(claim, false, onEvent, onAsk, signal)
 }
 
 // Child stderr is a line protocol (EVENT:/ASK:/STAGE:), but a pipe chunk
@@ -75,7 +75,7 @@ export function eventPoster(post: (event: object) => Promise<unknown>) {
   }
 }
 
-function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
+function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler, signal?: AbortSignal): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
     // The child gets browser runtime settings plus the Gemini mapping
@@ -94,6 +94,12 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
             GEMINI_API_KEY, GEMINI_MODEL },
           timeout: 900_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
         })
+    // User pressed Stop in the tracker: kill the browser child now.
+    // The run row already cleared claimedBy, so the unconfirmed
+    // outcome this produces is discarded by the server.
+    const killOnStop = () => { try { child.kill("SIGKILL") } catch { /* already gone */ } }
+    if (signal?.aborted) killOnStop()
+    else signal?.addEventListener("abort", killOnStop, { once: true })
     let output = ""
     let stderrTail = ""
     let stage = "starting"
@@ -132,7 +138,7 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
       clearInterval(beat)
       if (systemd && (error as NodeJS.ErrnoException).code === "ENOENT") {
         systemdAvailable = false
-        runChild(claim, false, onEvent, onAsk).then(resolve, reject)
+        runChild(claim, false, onEvent, onAsk, signal).then(resolve, reject)
       } else reject(error)
     })
     child.stdin.on("error", () => {}) // early termination is handled on close
@@ -160,7 +166,7 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
   // userId -> the run being worked on. The run ids are the lease: every
   // claim poll and a 30s heartbeat report them so the server can tell a
   // live long run from a dead worker (see lib/paid/lease.ts).
-  const active = new Map<string, { runId: string; done: Promise<void> }>()
+  const active = new Map<string, { runId: string; done: Promise<void>; stop: AbortController }>()
   const activeRunIds = () => [...active.values()].map(entry => entry.runId)
   let lastClaim: string | null = null
   let lastOutcome: string | null = null
@@ -175,7 +181,7 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     if (!response.ok) throw new Error("Queue request failed")
     return response.json()
   }
-  async function finish(claim: Claim) {
+  async function finish(claim: Claim, stop = new AbortController()) {
     let outcome: Outcome
     try {
       if (active.has(claim.run.userId)) throw new Error("Duplicate user")
@@ -200,7 +206,7 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
         }
         return null
       }
-      outcome = await execute(claim, event => events.push(event), onAsk)
+      outcome = await execute(claim, event => events.push(event), onAsk, stop.signal)
       await events.drain()
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"
@@ -222,9 +228,18 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
   // redeploy) it has already exited - in both cases the lease must keep
   // renewing or the new worker's stale sweep marks live runs
   // "Worker disconnected". Cleared only after active runs drain.
+  const stopRuns = (result: { stoppedRunIds?: string[] }) => {
+    for (const runId of result.stoppedRunIds ?? [])
+      for (const entry of active.values())
+        if (entry.runId === runId && !entry.stop.signal.aborted) {
+          status("stopped-by-user")
+          entry.stop.abort()
+        }
+  }
   const lease = setInterval(() => {
     if (!active.size) return
     void post("claim", { busy: [...active.keys()], activeRunIds: activeRunIds(), heartbeatOnly: true })
+      .then(result => stopRuns(result as { stoppedRunIds?: string[] }))
       .catch(() => status("lease-error"))
   }, 30_000)
   try {
@@ -232,15 +247,17 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
       if (signal.aborted) break
       if (active.size >= 6) { await Promise.race([...active.values()].map(entry => entry.done)); continue }
       try {
-        const claim = await post("claim", { busy: [...active.keys()], activeRunIds: activeRunIds() }) as Claim | { run: null }
+        const claim = await post("claim", { busy: [...active.keys()], activeRunIds: activeRunIds() }) as (Claim | { run: null }) & { stoppedRunIds?: string[] }
+        stopRuns(claim)
         lastPoll = new Date().toISOString()
         if (claim.run) {
           lastClaim = lastPoll
           const user = claim.run.userId
           if (active.has(user)) await finish(claim)
           else {
-            const done = finish(claim).finally(() => active.delete(user))
-            active.set(user, { runId: claim.run.id, done })
+            const stop = new AbortController()
+            const done = finish(claim, stop).finally(() => active.delete(user))
+            active.set(user, { runId: claim.run.id, done, stop })
           }
           status("claimed")
           continue

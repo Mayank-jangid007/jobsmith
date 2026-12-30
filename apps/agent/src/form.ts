@@ -342,6 +342,19 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   )
   const clean = (value: string | null | undefined) =>
     value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
+  // Placeholder / prompt text ("Select...", "Choose an option") is never
+  // the question. Robinhood's combobox container text was exactly
+  // "Select...", so the field was named that, no saved answer matched
+  // the real question, and the run died "Could not fill required
+  // field: Select..." with no exact question or options shown.
+  const weakName = /^(?:attach|upload|choose file|browse|select file|field|input|answer|response|enter.*|type.*|select(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|choose(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|please (?:select|choose).*)$/i
+  const stripWeak = (value: string | undefined) => {
+    if (!value) return undefined
+    const stripped = value
+      .replace(/\b(?:please\s+)?(?:select|choose)(?:\s+(?:an?\s+)?(?:option|one|value))?\s*[.…]*\s*$/i, "")
+      .trim()
+    return stripped && !weakName.test(stripped) ? stripped : undefined
+  }
   // Greenhouse react-select labels embed an emotion <style> tag; its CSS
   // text became the field label ("Phone — .remix-css-...{...}"), so no
   // saved/profile answer ever matched and the run paused on Phone.
@@ -401,7 +414,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       custom && (type === "radio" || type === "checkbox") ? clean(textOf(control)) : undefined,
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
-      .map(clean).filter(Boolean) as string[]
+      .map(clean).filter(Boolean)
+      // A weak prompt name never wins over the real question nearby;
+      // radio/checkbox option labels are kept as-is (they are options).
+      .filter(name => type === "radio" || type === "checkbox" || !weakName.test(name ?? "")) as string[]
     // Universal semantic scan (Mayank, 30 Dec 2026: every form has a
     // different design; the agent must understand all fields and all
     // submit buttons). A field's identity comes from every signal the
@@ -420,10 +436,17 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       for (let depth = 0; depth < 6 && node; depth++) {
         node = node.parentElement
         const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > p")
-        const value = clean(textOf(found))
-        if (value && value.length <= 120) return value
-        const prev = clean(textOf(node?.previousElementSibling))
-        if (prev && prev.length <= 120 && !prev.includes("\n")) return prev
+        const value = stripWeak(clean(textOf(found)))
+        if (value && value.length <= 160) return value
+        // Question text often sits in a plain div right before the
+        // select container, with no label element at all (Robinhood).
+        let prevEl = node?.previousElementSibling
+        for (let hops = 0; hops < 3 && prevEl; hops++) {
+          if (prevEl.querySelector("input, textarea, select")) break
+          const prev = stripWeak(clean(textOf(prevEl)))
+          if (prev && prev.length >= 3 && prev.length <= 200) return prev
+          prevEl = prevEl.previousElementSibling
+        }
       }
       return undefined
     })()
@@ -435,8 +458,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
         node = node.parentElement
         if (node.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]").length > 1) break
-        const value = clean(textOf(node))
-        if (value && value.length >= 3 && value.length <= 160) return value
+        // Container text "Select..." alone is the placeholder, not the
+        // question: keep climbing until real question text appears.
+        const value = stripWeak(clean(textOf(node)))
+        if (value && value.length >= 3 && value.length <= 200) return value
       }
       return undefined
     })()
@@ -467,7 +492,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // (id=resume) or cover letter, and planning keys off that name.
     // Taking "Attach" literally skipped the resume upload entirely and
     // submit then failed "Resume/CV is required".
-    const weak = /^(?:attach|upload|choose file|browse|select file|field|input|answer|response|enter.*|type.*|select.*|choose.*|please.*)$/i
+    const weak = weakName
     // A placeholder is an example value ("you@example.com"), not the
     // question: when it is the only name and semantics identified the
     // field, the semantic name wins.

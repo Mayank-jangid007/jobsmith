@@ -1806,3 +1806,25 @@ production build pass. Live refresh count recorded after deploy.
   answers auto-fill (Robinhood wording covered by test).
 - Verification: typecheck pass; full suite 219 tests, 158 pass,
   0 fail, 61 skip (no Chromium here); production build pass.
+
+## Task 86 — Select... exact question/options + Stop agent (30 Dec 2026)
+- Prompt: Mayank - retry par "Failed - Could not fill required field:
+  Select..." exact question/options nahi bata raha; agent running ho
+  to Stop button agent band kare, neeche Remove from tracker bhi.
+  Model: Muse (subagent), reasoning high.
+- Root cause: combobox container text exactly "Select..." tha, wahi
+  field name ban gaya; saved answer real question se match nahi hua,
+  fill fail par bare Failed. Running run par koi Stop button hi nahi
+  tha (remove sirf paused/failed par tha).
+- Changed: weak placeholder names ("Select...") label nahi bante,
+  plain-div question text pehle khojta hai; choice-field fill fail
+  par board ke exact options padhkar saved answer ka unique semantic
+  match auto-fill, warna exact question + exact options tracker me
+  same-page puche (dropdown/radio jaisa board par hai); weak-label
+  field par saved/Gemini guess trust nahi. Tracker running card par
+  "Stop agent" + neeche "Remove from tracker"; stop claim clear
+  karta hai, lease heartbeat worker ko stoppedRunIds deta hai aur
+  supervisor browser child kill karta hai; late outcome discard.
+- Verification: typecheck pass; full suite 220 tests, 158 pass,
+  0 fail, 62 skip (no Chromium here, naya Task 86 fixture skip set
+  me); production build pass.

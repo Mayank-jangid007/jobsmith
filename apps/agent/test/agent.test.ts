@@ -832,6 +832,59 @@ test("closed Yes/No combobox does not inherit phone-country options", async t =>
   assert.deepEqual(submissions, [])
 })
 
+test("Select... placeholder combobox asks exact question with exact options (Task 86)", async t => {
+  if (!await hasBrowser(t)) return
+  // Robinhood retry, 30 Dec 2026: question in a plain div, react-select
+  // placeholder "Select..." became the field name, and the run died
+  // "Failed - Could not fill required field: Select..." with no exact
+  // question or options in the tracker.
+  const { deps, submissions } = customFixture(t, `<!doctype html><form method="post">${standard}
+    <div class="question"><div>Are you legally authorized to work in the US?</div>
+      <div class="select"><div class="select__control"><div class="select__value-container">
+        <span class="select__placeholder">Select...</span>
+        <span class="select__single-value" id="auth-value"></span>
+        <div class="select__input-container">
+          <input id="auth" role="combobox" aria-haspopup="listbox" aria-controls="auth-lb"
+            aria-required="true" placeholder="Select...">
+        </div></div></div></div>
+      <div role="listbox" id="auth-lb"></div></div>
+    <button type="submit">Submit application</button></form>
+    <script>
+      const input = document.getElementById("auth"), list = document.getElementById("auth-lb")
+      const items = ["Yes, I am authorized", "No, I need sponsorship"]
+      const render = () => {
+        list.innerHTML = ""
+        for (const item of items.filter(i => i.toLowerCase().includes(input.value.toLowerCase()))) {
+          const option = document.createElement("div")
+          option.setAttribute("role", "option"); option.textContent = item
+          option.addEventListener("click", () => {
+            document.getElementById("auth-value").textContent = item
+            input.value = ""; list.innerHTML = ""
+          })
+          list.append(option)
+        }
+      }
+      input.addEventListener("click", render)
+      input.addEventListener("keydown", () => setTimeout(render, 30))
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(document.getElementById("auth-value").textContent)
+        document.body.textContent = document.getElementById("auth-value").textContent
+          ? "Application received!" : "Authorization required"
+      })
+    </script>`)
+  const asked: { text: string; options?: readonly string[] }[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions)
+    return questions.map(q => ({ question: q.text, answer: "No, I need sponsorship" }))
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [{ text: "Are you legally authorized to work in the US?",
+    options: ["Yes, I am authorized", "No, I need sponsorship"] }])
+  assert.deepEqual(submissions, ["No, I need sponsorship"])
+})
+
 test("transient page load failure retries instead of failing the run", async t => {
   if (!await hasBrowser(t)) return
   const { deps, tracker } = setup(t)

@@ -21,10 +21,19 @@ export async function POST(request: Request) {
   // on (claim polls + 30s heartbeat, including while draining on SIGTERM).
   // Only runs this worker actually claimed can be renewed.
   const activeRunIds = cleanActiveRunIds(body.activeRunIds)
+  let stoppedRunIds: string[] = []
   if (activeRunIds.length) {
     const now = new Date()
     await db.update(runs).set({ claimedAt: now, updatedAt: now })
       .where(and(inArray(runs.id, activeRunIds), eq(runs.claimedBy, workerId), inArray(runs.status, ["claimed", "submitting"])))
+    // Runs the user stopped (or removed) no longer match this worker:
+    // tell the supervisor so it kills that browser child immediately
+    // instead of letting it run to completion (Mayank, 30 Dec 2026).
+    const stillMine = await db.select({ id: runs.id }).from(runs)
+      .where(and(inArray(runs.id, activeRunIds), eq(runs.claimedBy, workerId),
+        inArray(runs.status, ["claimed", "submitting"])))
+    const mine = new Set(stillMine.map(row => row.id))
+    stoppedRunIds = activeRunIds.filter(id => !mine.has(id))
   }
   // Lost responses and hard host stops must never cause automatic resubmission.
   // A run is disconnected only when its lease AND its last activity are both
@@ -41,9 +50,9 @@ export async function POST(request: Request) {
   // No email for stale/unconfirmed runs: only the first question pause and
   // submitted email the user (two-email rule, 30 Dec 2026).
   void stale
-  if (body.heartbeatOnly) return NextResponse.json({ run: null })
+  if (body.heartbeatOnly) return NextResponse.json({ run: null, stoppedRunIds })
   const busy = await db.select({ userId: runs.userId }).from(runs).where(inArray(runs.status, ["claimed", "submitting"]))
-  if (busy.length >= 6) return NextResponse.json({ run: null })
+  if (busy.length >= 6) return NextResponse.json({ run: null, stoppedRunIds })
   const history = db.select({ userId: runs.userId, last: sql<Date | null>`max(${runs.claimedAt})`.mapWith(runs.claimedAt).as("last") })
     .from(runs).groupBy(runs.userId).as("history")
   const queued: { id: string; userId: string; last: Date | null }[] = await db.select({ id: runs.id, userId: runs.userId, last: history.last }).from(runs)
@@ -62,7 +71,7 @@ export async function POST(request: Request) {
     if (!claimed) return NextResponse.json({ run: null })
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)
     const answers = await db.select().from(savedAnswers).where(eq(savedAnswers.userId, run.userId))
-    return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null, savedAnswers: answers })
+    return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null, savedAnswers: answers, stoppedRunIds })
   }
-  return NextResponse.json({ run: null })
+  return NextResponse.json({ run: null, stoppedRunIds })
 }

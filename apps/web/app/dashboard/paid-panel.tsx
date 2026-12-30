@@ -235,6 +235,19 @@ export function PaidPanel() {
     finally { await load(true); setBusy(false) }
   }
 
+  async function stopRun(run: Run) {
+    setBusy(true)
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "stop" }) })
+      const data = await response.json()
+      setMessage(response.ok && data?.stopped === true
+        ? "Agent stopped — it will not submit anything more from this run."
+        : data?.error || "Could not stop. Check the tracker.")
+    } catch { setMessage("Stop status unknown. Check the tracker.") }
+    finally { await load(true); setBusy(false) }
+  }
+
   async function retryRun(run: Run) {
     setBusy(true)
     try {
@@ -470,13 +483,20 @@ export function PaidPanel() {
                     onClick={() => instructionRetry(run)}>Retry agent with instruction</button>
                 </div>
               )}
-              {["paused","unconfirmed","failed"].includes(run.status) && (
-                <div className="mt-3 flex justify-end">
-                  {["failed","paused"].includes(run.status) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
-                  <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
-                    {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Stop & remove from tracker"}
-                  </button>
-                  {confirmRemove === run.id && <button className="ml-3 text-sm underline" onClick={() => setConfirmRemove(null)}>Cancel</button>}
+              {/* Running agent: Stop band karta hai, uske neeche Remove
+                  from tracker (Mayank, 30 Dec 2026). */}
+              {["queued","claimed","submitting","paused","unconfirmed","failed"].includes(run.status) && (
+                <div className="mt-3 flex flex-col items-end gap-2">
+                  {["queued","claimed","submitting"].includes(run.status) && (
+                    <button className="secondary px-4 py-2 disabled:opacity-60" disabled={busy} onClick={() => stopRun(run)}>Stop agent</button>
+                  )}
+                  <div className="flex items-center">
+                    {["failed","paused"].includes(run.status) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
+                    <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
+                      {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Remove from tracker"}
+                    </button>
+                    {confirmRemove === run.id && <button className="ml-3 text-sm underline" onClick={() => setConfirmRemove(null)}>Cancel</button>}
+                  </div>
                 </div>
               )}
             </article>

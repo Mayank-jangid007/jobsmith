@@ -56,11 +56,26 @@ async function resumeApplication(request: Request) {
   await ensureWaitingColumns(db)
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
+  if (body.action === "stop") {
+    // User Stop on a running agent (Mayank, 30 Dec 2026): clear the
+    // claim so the worker's next lease heartbeat learns the run is
+    // stopped and kills its browser child; any late outcome/event
+    // from that worker no longer matches claimedBy and is discarded.
+    const stopped = await db.execute(sql`
+      UPDATE application_run SET status='paused', "stopReason"='stopped',
+        "pendingQuestion"='Stopped by you — the agent was stopped and nothing more will be submitted from this run.',
+        "claimedBy"=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL,
+        proof=NULL, "updatedAt"=now()
+      WHERE id=${runId} AND "userId"=${user.id}
+        AND status IN ('queued','claimed','submitting') RETURNING id`)
+    if (!stopped.rows.length) return NextResponse.json({ error: "This agent is not running." }, { status: 409 })
+    return NextResponse.json({ ok: true, stopped: true })
+  }
   if (body.action === "remove") {
     const removed = await db.execute(sql`
       DELETE FROM application_run WHERE id = ${runId} AND "userId" = ${user.id}
-        AND status IN ('paused', 'unconfirmed', 'failed') RETURNING id`)
-    if (!removed.rows.length) return NextResponse.json({ error: "Only paused, unconfirmed or failed applications can be removed." }, { status: 409 })
+        AND status IN ('queued','claimed','submitting','paused','unconfirmed','failed') RETURNING id`)
+    if (!removed.rows.length) return NextResponse.json({ error: "Submitted applications cannot be removed." }, { status: 409 })
     return NextResponse.json({ ok: true, removed: true })
   }
   if (body.action === "instruction-retry") {
