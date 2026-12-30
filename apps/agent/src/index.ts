@@ -4,7 +4,7 @@ import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core
 import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { inspect, receipt } from "./form.ts"
+import { inspect, receipt, securityCodePrompt } from "./form.ts"
 
 export interface Application {
   jobId: string
@@ -574,23 +574,49 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       url: prepared.url.href, form: prepared.form, values: prepared.values,
     })
     if (result.kind === "paused") return { state: "paused", pending: result.pending }
-    const handle = await page.waitForFunction(receipt, prepared.url.origin, { timeout: 10_000 })
-      .catch(async () => {
-        const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
-          .filter(line => /error|required|invalid|captcha|please|missing|failed/i.test(line))
-          .join(" | ").slice(0, 600)).catch(() => "")
-        deps.onEvent?.("diagnostic", "No receipt page text", text.replace(/\s+/g, " ").slice(0, 400))
-        return null
-      })
-    if (!handle) return uncertain
-    const confirmation = await handle.jsonValue()
-    if (confirmation) {
-      const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
-      if (shot) deps.onEvent?.("screenshot", "Screenshot proof", confirmation,
-        "data:image/jpeg;base64," + shot.toString("base64"))
-      return { state: "submitted", confirmation }
+    // Wait for proof, an emailed security-code prompt, or an explicit
+    // failure. 30s, not 10s: the submit navigation itself goes through
+    // the route guard's fetch (15s timeout), so a slow board confirmation
+    // (Greenhouse /confirmation) could still be loading when a 10s wait
+    // gave up and reported unconfirmed (NICE, 30 Dec 2026).
+    let confirmation: string | undefined
+    let codePrompt = false
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+      confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
+      if (confirmation) break
+      codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
+      if (codePrompt) break
+      const failed = await page.evaluate(() =>
+        /application not submitted|submission failed|failed to submit/i
+          .test(document.body?.innerText ?? "")).catch(() => false)
+      if (failed) break
+      await page.waitForTimeout(500)
     }
-    return uncertain
+    if (!confirmation && codePrompt) {
+      // Not submitted yet: the board wants the emailed code entered on
+      // the form. The agent never reads mail or codes, so pause for the
+      // user with the exact truth instead of a generic unconfirmed.
+      deps.onEvent?.("diagnostic", "Security code prompt",
+        "Board sent a security code to the application email after submit")
+      return { state: "paused", pending: { kind: "otp", text:
+        "Board sent a security code to your email after submit. The application is not submitted until that code is entered on the official form - check your inbox (incl. spam) and submit there, or resume the agent to retry (a new code will be sent)." } } as const
+    }
+    if (!confirmation) {
+      const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
+        .filter(line => /error|required|invalid|captcha|please|missing|failed|security code|verification/i.test(line))
+        .join(" | ").slice(0, 600)).catch(() => "")
+      let path = ""
+      try { path = new URL(page.url()).pathname } catch {}
+      deps.onEvent?.("diagnostic", "No receipt page text",
+        (path + " " + text).replace(/\s+/g, " ").slice(0, 400))
+      return uncertain
+    }
+    // Let a confirmation SPA finish rendering before the proof shot.
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
+    const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
+    if (shot) deps.onEvent?.("screenshot", "Screenshot proof", confirmation,
+      "data:image/jpeg;base64," + shot.toString("base64"))
+    return { state: "submitted", confirmation }
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)
     const clean = raw.split("\n")[0]!.replace(/https?:\/\/\S+/g, "[url]").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").slice(0, 220)

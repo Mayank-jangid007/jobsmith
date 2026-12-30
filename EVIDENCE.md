@@ -985,3 +985,33 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   re-queue remains the live proof. Not live-verified yet.
 - Tests: root tsc pass; answers + web paid + agent suites 53/53 pass
   in sandbox Chromium, new batch regression tests included.
+
+## Task 48 — Greenhouse receipt detection (30 Dec 2026)
+- Prompt: fix receipt detection for the Greenhouse confirmation page,
+  test locally, push. Live trigger: NICE Software Engineer, CX run
+  clicked submit 10:16:53 IST and ended 10:17:03 "Submission attempted
+  without a verified receipt" - exactly the old 10s receipt wait.
+- Gaps found in code: receipt regex was whole-line anchored, so real
+  Greenhouse /<company>/jobs/<id>/confirmation body variants were
+  rejected ("Thank you for your application!", "Thank you for
+  applying to NiCE!", "Your application has successfully been
+  received. We appreciate...", "We've received your application-...",
+  emoji heading, "You have successfully submitted an application
+  for..."); exact-origin check rejected confirmation redirects to
+  another host in the same board family; 10s wait could expire while
+  the submit navigation was still inside the route guard's 15s fetch.
+  Also, Greenhouse can answer submit with an emailed security code
+  prompt - application not submitted until the code is entered on the
+  form - which previously also collapsed into generic unconfirmed.
+- Fix: receipt phrases match inside a line (negation still never
+  matches, generic thank-you still not proof), same-board-family
+  hosts accepted, /confirmation|thank-you|success path after the
+  click counts as proof (pre-submit receipt still fails the run),
+  wait raised to 30s polling, security-code prompt returns an otp
+  pause with exact user instructions, no-receipt diagnostic now
+  carries the final path plus error/code lines.
+- Tests: new regression tests for 7 Greenhouse confirmation variants,
+  cross-host same-family /confirmation redirect, and post-submit
+  security-code otp pause; ambiguous "Application not submitted" and
+  pre-existing confirmation tests still pass. Live NICE re-queue after
+  deploy is still the real proof; not live-verified yet.

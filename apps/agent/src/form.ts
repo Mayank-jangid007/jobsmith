@@ -381,9 +381,73 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   return { kind: "clicked" }
 }
 
-// Require a complete, visible receipt line. Generic thank-you text is ambiguous.
+// Receipt detection, serialized by Playwright: self-contained, no closure.
+//
+// Live failure (NICE, Greenhouse, 30 Dec 2026): submit was clicked, the run
+// ended "Submission attempted without a verified receipt" after exactly the
+// old 10s wait. Three gaps made a real confirmation easy to miss:
+// 1. Whole-line anchoring. Greenhouse confirmation pages
+//    (/<company>/jobs/<id>/confirmation, heading "Thank you for applying")
+//    carry company-written body text, so the proof sentence shares a line
+//    with more text or uses a variant the anchored regex rejected:
+//    "Thank you for your application!", "Thank you for applying to NiCE!",
+//    "Your application has successfully been received. We appreciate...",
+//    "We've received your application—thank you...", "✅ Thank You for
+//    Applying!", "You have successfully submitted an application for...".
+// 2. Exact-origin check. A board may redirect within its own family
+//    (job-boards.eu.greenhouse.io -> another greenhouse.io host); the old
+//    check then rejected every line on the confirmation page.
+// 3. The /confirmation URL itself is board proof once we have clicked
+//    submit (pre-submit, a receipt here fails the run, so a form URL that
+//    already points at a confirmation page can never become proof).
+// Generic thank-you text alone is still not proof, and explicit negation
+// ("Application not submitted.") never matches.
 export function receipt(origin: string): string | undefined {
-  if (location.origin !== origin) return
-  return document.body?.innerText.split(/\n/).map(line => line.trim()).find(line =>
-    /^(?:(?:your )?application (?:has been )?(?:successfully )?(?:submitted|received|sent|complete)(?: successfully)?|we (?:have )?received your application|(?:thank you|thanks) for applying|you(?:'ve| have) (?:successfully )?applied|successfully applied|application (?:is )?complete|we will (?:be )?in touch|application (?:was )?sent|submitted successfully|your application is (?:in|complete)|application confirmation(?: number| id)?[:#]?\s*\S+)[.!]?$/i.test(line))
+  const family = (host: string) =>
+    host.toLowerCase().match(/(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/)?.[1]
+  let originHost = ""
+  try { originHost = new URL(origin).hostname } catch { return }
+  const fam = family(originHost)
+  if (location.hostname !== originHost && (!fam || family(location.hostname) !== fam)) return
+  const lines = (document.body?.innerText ?? "").split(/\n/)
+    .map(line => line.trim().replace(/^[^\p{L}\p{N}]+/u, "")).filter(Boolean)
+  const negated = /not (?:yet )?(?:submitted|received|sent)|submission (?:failed|was not)|failed to submit|application (?:was )?not\b/i
+  const strong = new RegExp([
+    "thank(?:s| you) for (?:applying|your application)\\b",
+    "(?:your )?application (?:has been |have been |was |is )?(?:successfully )?(?:submitted|received|sent|complete|completed)\\b",
+    "(?:your )?application has successfully been (?:submitted|received)\\b",
+    "(?:your )?application successfully (?:submitted|received)\\b",
+    "(?:we|we've|we’ve|we have) received your application\\b",
+    "received your application\\b",
+    "you(?:'ve|’ve| have) successfully submitted (?:an|your) application\\b",
+    "you(?:'ve|’ve| have) (?:successfully )?applied\\b",
+    "successfully applied\\b",
+    "submitted successfully\\b",
+    "your application is (?:in|complete)\\b",
+    "application confirmation(?: number| id)?[:#]?\\s*\\S+",
+  ].join("|"), "i")
+  const weak = /^(?:we will (?:be )?in touch|application (?:is )?complete)[.!]?$/i
+  const line = lines.find(l => !negated.test(l) && (strong.test(l) || weak.test(l)))
+  if (line) return line.slice(0, 200)
+  if (/\/(?:confirmation|thank-you|thanks|success)\/?$/i.test(location.pathname))
+    return (lines.find(l => /thank|application|submitted|received/i.test(l)) ??
+      "Application submitted (confirmation page)").slice(0, 200)
+}
+
+// Greenhouse spam protection can answer a submit click with an emailed
+// security code instead of a confirmation: "A verification code was sent
+// to <email>. To submit your application, enter the 8-character code...".
+// The application is NOT submitted until that code is entered on the form
+// and submitted again, and each new submit sends a new code (older codes
+// stop working). That is an OTP pause for the user, never a receipt and
+// never a generic unconfirmed. Serialized by Playwright: self-contained.
+export function securityCodePrompt(origin: string): boolean {
+  const family = (host: string) =>
+    host.toLowerCase().match(/(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/)?.[1]
+  let originHost = ""
+  try { originHost = new URL(origin).hostname } catch { return false }
+  const fam = family(originHost)
+  if (location.hostname !== originHost && (!fam || family(location.hostname) !== fam)) return false
+  const text = document.body?.innerText ?? ""
+  return /(?:security|verification) code was sent|sent (?:you )?(?:a )?(?:security|verification) code|enter the (?:\d+-character )?(?:security|verification) code/i.test(text)
 }

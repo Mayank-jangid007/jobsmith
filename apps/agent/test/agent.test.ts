@@ -223,6 +223,64 @@ test("ambiguous response locks out a second submission", async t => {
   assert.equal(visits(), 1)
 })
 
+test("Greenhouse confirmation variants are receipts, not unconfirmed", async t => {
+  if (!await hasBrowser(t)) return
+  // Real Greenhouse /confirmation pages: heading plus company-written
+  // body. The old whole-line anchored regex rejected every one of these,
+  // so a submitted application reported "without a verified receipt".
+  for (const message of [
+    "Thank you for applying\nThank you for your application!",
+    "Thank you for applying to NiCE!",
+    "✅ Thank You for Applying!",
+    "Your application has successfully been received. We appreciate your time.",
+    "We've received your application—thank you for your interest in joining us.",
+    "You have successfully submitted an application for one of our open roles.",
+    "Thank you for your interest! Your application has been successfully submitted and will be reviewed.",
+  ]) {
+    const { deps, submissions } = fixture(t, "", message)
+    const proof = await apply(request, deps)
+    assert.equal(proof.state, "submitted", message)
+    assert.equal(submissions.length, 1, message)
+  }
+})
+
+test("confirmation redirect to another host in the same board family is a receipt", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, tracker } = setup(t)
+  deps.getBrowser = async () => browser
+  deps.serveOffline = async route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.hostname === "jobs.eu.lever.co")
+      return route.fulfill({ contentType: "text/html",
+        body: "<main><h1>Thank you for applying</h1><p>Our team will review your details.</p></main>" })
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form>${standard}
+      <button type="submit">Submit application</button></form>
+      <script>document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        location.href = "https://jobs.eu.lever.co/fixture/123/confirmation"
+      })</script>` })
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.match(proof.confirmation, /Thank you for applying/)
+  assert.deepEqual(tracker.history(key), [proof])
+})
+
+test("post-submit emailed security code pauses as OTP, not unconfirmed", async t => {
+  if (!await hasBrowser(t)) return
+  // Greenhouse spam protection: application is not submitted until the
+  // emailed code is entered on the form and submitted again.
+  const { deps, submissions } = fixture(t, "",
+    "A verification code was sent to sam@example.test. To submit your application, enter the 8-character code to confirm you're a human.")
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.pending.kind, "otp")
+  assert.match(proof.pending.text, /not submitted until that code is entered/)
+  assert.equal(submissions.length, 1)
+})
+
 test("pre-existing confirmation cannot become proof", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = fixture(t, "<p>Application received!</p>")

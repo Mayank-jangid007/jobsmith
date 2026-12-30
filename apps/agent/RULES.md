@@ -158,12 +158,31 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 
 - Submit is clicked once, after read-back validation, in the same DOM
   inspection that re-checks captcha/login/OTP and field values.
-- "Submitted" requires a visible confirmation line on the board origin
-  within 10s (application submitted/received, thank-you-for-applying,
-  confirmation id, ...). Generic thank-you text is not proof.
+- "Submitted" requires a visible confirmation line within 30s of the
+  click (the submit navigation goes through the route guard's 15s
+  fetch, so 10s could expire while a slow confirmation page loads).
+  Receipt phrases match inside a line, not only as a whole line:
+  Greenhouse `/<company>/jobs/<id>/confirmation` pages carry
+  company-written body text ("Thank you for your application!",
+  "Your application has successfully been received. We appreciate...",
+  "We've received your application—thank you...", emoji-prefixed
+  headings, "Thank you for applying to <Company>!"). Landing on a
+  `/confirmation` (or thank-you/success) path in the same board family
+  after the click is also proof; redirects within the board family
+  (e.g. another greenhouse.io host) keep the receipt valid, other
+  hosts never do. Generic thank-you text alone is not proof, and
+  explicit negation ("Application not submitted.") never matches.
 - A receipt already visible before submit fails the run; it is never
   counted as this run's proof.
-- Clicked but no verified receipt = `unconfirmed`. Unconfirmed and
+- A post-submit emailed security/verification code prompt (Greenhouse
+  spam protection) is an `otp` pause, not a receipt and not generic
+  `unconfirmed`: the application is not submitted until the code is
+  entered on the board form, each new submit sends a new code, and
+  the agent never reads mail or codes. The pause text says exactly
+  that so the user can submit manually with the code or resume.
+- Clicked but no verified receipt = `unconfirmed`, with a diagnostic
+  thread event carrying the final path and error/code lines seen.
+  Unconfirmed and
   submitted entries are never auto-retried (duplicate-application risk);
   they need manual review. Paused and pre-submit failures may retry.
 - A screenshot proof is captured only after a verified confirmation.
