@@ -1191,3 +1191,25 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Tests: root + web typecheck pass; web tests 67/67 pass in task49 copy,
   naya captcha-notice/email regression samet. Not live-verified until
   deploy; ek captcha-paused run par naya box dikhna live proof hoga.
+
+## Task 56 - Login/signup wall + edge-case catalogue (30 Dec 2026)
+- User: form pehle login/signup mangle to agent puche dono me se kya
+  karna hai, phir id/password wala; sare edge cases dhayan rakho jo
+  ab tak apply me aaye, agent ko sikhado jha bhi likhte ho.
+- Fix: agent login wall classify karta hai (login / signup / dono)
+  password autocomplete, confirm-password aur sign-in/create-account
+  text se; pause text wall ka naam + "submit nahi hui" + password
+  agent kabhi nahi mangega. Tracker loginNotice box + ek pause email
+  (login kind, official link ke saath) puchega login ya signup, aur
+  saaf bolega id/password sirf official site par, tracker/chat me
+  kabhi nahi (AGENTS rule 8 - portal password kabhi ask/store nahi).
+  Login/captcha pause par Done-resume + Retry band (session transfer
+  nahi hota, resume loop tha); server pausedResume ab sirf otp/resume.
+  RULES.md section 5 update + Task 56 edge-case catalogue: ab tak ke
+  sare real cases (captcha, OTP/security code, batch questions, unit
+  suffix loop, polluted answers, combobox, digit-start ids, resume
+  labels, SPA/no-form, closed posting, pre-submit check, confirmation
+  variants + Gemini, worker lease, tracker sections, two-email rule).
+- Tests: root + web typecheck pass; agent + web paid 63/63 pass in
+  sandbox Chromium (task49 copy), naye login/signup/both wall, notice,
+  email aur no-resume regression samet. Not live-verified until deploy.

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaNotice, groupRuns, mergeRuns, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaNotice, groupRuns, loginNotice, mergeRuns, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -249,8 +249,10 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {run.status === "paused" && run.stopReason === "captcha" && (() => {
-                const notice = captchaNotice(run.company, run.title)
+              {run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login") && (() => {
+                const notice = run.stopReason === "captcha"
+                  ? captchaNotice(run.company, run.title)
+                  : loginNotice(run.company, run.title)
                 return (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3" role="alert">
                   <p className="text-sm font-semibold text-amber-200">{notice.heading}</p>
@@ -262,7 +264,7 @@ export function PaidPanel() {
                 </div>
                 )
               })()}
-              {active && state.queueReady && run.status === "paused" && ["login","otp","resume"].includes(run.stopReason ?? "") && (
+              {active && state.queueReady && run.status === "paused" && ["otp","resume"].includes(run.stopReason ?? "") && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
                   <p className="text-sm text-amber-200">Agent yahan ruk gaya hai: {run.pendingQuestion || run.stopReason}. Official form khol kar ye step complete karo, phir yahan batao, agent dobara try karega.</p>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -305,7 +307,7 @@ export function PaidPanel() {
               )}
               {["paused","unconfirmed","failed"].includes(run.status) && (
                 <div className="mt-3 flex justify-end">
-                  {["failed","paused"].includes(run.status) && run.stopReason !== "captcha" && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
+                  {["failed","paused"].includes(run.status) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
                   <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
                     {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Stop & remove from tracker"}
                   </button>

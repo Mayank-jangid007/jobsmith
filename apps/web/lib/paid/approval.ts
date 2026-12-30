@@ -64,6 +64,26 @@ export function captchaNotice(company: string, title: string) {
   }
 }
 
+// Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
+// account before the application form. Ask the user which of the two
+// they want - login if they already have an account, signup if not -
+// but the id/password is entered only on the official form. The agent
+// never asks for or stores a password, and a login in the user's
+// browser does not transfer to the agent session, so "Done - resume
+// agent" would only loop back to the same wall.
+export function loginNotice(company: string, title: string) {
+  return {
+    heading: "Login/signup aa gaya — dono me se kya karna hai?",
+    body: `Agent ${title} (${company}) ka form bhar raha tha, lekin company ki site pehle account mang rahi hai, ` +
+      "isliye ye application submit nahi hui. " +
+      "Account pehle se hai to login karo, nahi hai to signup karke naya account banao — dono me se jo chahiye wo official form par khud choose karo. " +
+      "Id/password sirf official site par dalo; agent, tracker ya chat me password kabhi mat dalo, agent password store nahi karta. " +
+      "Login/signup ke baad wahi se apply complete karo, kyunki tumhara login agent ke session me transfer nahi hota. " +
+      "Apply karne ke baad is entry ko tracker se hata do (Stop & remove), taaki agent dobara na chalaye.",
+    linkLabel: "Login/signup karke apply karo — official form kholo",
+  }
+}
+
 // Tracker order: what the agent is running right now stays on top, runs
 // waiting on the user come next, and submitted applications move out of
 // the main list into their own Submitted section. Order inside a group

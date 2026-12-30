@@ -78,6 +78,14 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   never form questions.
 - Login pauses only on a visible password control. A "Sign in" nav
   link, footer text or hidden honeypot on an open form does not pause.
+  The pause names the wall - login, signup, or both options - and asks
+  the user which one they want. The agent NEVER asks for, receives or
+  stores an id/password (AGENTS.md rule 8): credentials go only on the
+  official form. A login/signup in the user's browser does not transfer
+  to the agent session, so login/captcha pauses are not resumable and
+  show no Done-resume/Retry loop; the tracker and the one pause email
+  tell the user to login/signup and apply themselves with the official
+  link, then remove the entry.
 - OTP pauses only on a visible one-time-code control or an explicit
   "enter the code" prompt.
 - Unknown required question pauses with the exact question text and
@@ -389,3 +397,72 @@ expected tracker outcome.
 - Railway: overlapSeconds 0, drainingSeconds 360 (child cap 300s +
   completion retries), restart ON_FAILURE x10, so a redeploy lets the
   old worker finish its in-flight run instead of SIGKILLing it.
+
+## Task 56 — login/signup wall + edge-case catalogue (30 Dec 2026)
+
+User: "koi koi form me pehle wo login ya signup mangle to wo puche
+dono me se kya krna hai, fhir id password wala puche; ye sare edge
+cases dhayan rakho, ab tak jitni bhi apply ki hai wo sare cases
+dhayan me rakhe, ye agent ko sikhado means jha bhi likhte ho."
+Implemented: agent classifies the wall (login / signup / both) from
+password autocomplete (current- vs new-password), confirm-password
+fields and sign-in/create-account text; tracker box (loginNotice) and
+the single pause email ask login-or-signup and send the user to the
+official form. Id/password is entered only there - never in tracker,
+chat or saved answers. Login/captcha pauses lost Done-resume and
+Retry (session does not transfer; resume only loops).
+
+Edge cases seen in real runs so far - the agent must keep handling
+every one of these, and every new live failure joins this list with a
+regression test:
+- CAPTCHA visible in agent session but not user's browser (BlueOptima,
+  AiPrise, Hevo): pause, apply-yourself link, no resume loop. Invisible
+  captcha never pauses; hidden g-recaptcha-response is not a question.
+- Login/signup wall before the form (this task): name the wall, ask
+  which, credentials only on official form, no resume loop.
+- OTP / emailed security code after submit (Greenhouse): otp pause,
+  application NOT submitted until code entered on the form; agent
+  never reads mail or codes.
+- Unknown required questions: collect ALL, ask once in tracker, one
+  Save-all & re-queue; never one restart per question. Saved answers
+  reused, never re-asked; unit suffixes (in days/months/years) must
+  not break saved-answer matching (Playpower start-days, NICE months).
+- Provided data first: profile/resume/saved answers answer everything
+  they can (notice 0/Immediate, experience years<->months, CTC range
+  vs numeric LPA field, skills, links, employer, education); ask only
+  genuinely missing/personal (relatives, other offers). Never invent.
+- Polluted saved answers (old dropdown bug saved dial codes for Yes/No)
+  are ignored on non-country fields; newest saved answer wins;
+  reworded questions match canonically (employer=company).
+- Comboboxes (react-select): real-key typing, clear before search,
+  exact-option click only, never first option; selected value may show
+  only dial code (+91); dummy requiredInput is not a field; read-back
+  climbs ancestors. Closed combobox options come from its own listbox.
+- Field ids starting with a digit or containing :/. (Ashby UUIDs):
+  always [id="..."] attribute selector, never raw #id.
+- Resume upload: labels vary (Attach, Resume/CV); second resume field
+  reuses saved resume; optional cover-letter file skipped; resume-first
+  then verify refill (parsing can clear name/email); object-storage
+  upload POSTs allowed by network guard.
+- SPA boards with no <form> (Ashby), cross-origin assets/API, hydration
+  delay: wait for real controls; network guard allows board-family
+  traffic, blocks other writes.
+- Closed/removed posting (Lever 404, Playpower removed): no form found
+  is a clean pause/fail, never a submit. SmartRecruiters posting page
+  needs the I'm-interested click to reach the oneclick form.
+- Pre-submit check: every filled field read back from live form with
+  source; required mismatch pauses as a question for that exact field
+  (dead-button bug: bare review pause must show no answer box).
+- Confirmation wording differs per board/company: deterministic
+  phrases, /confirmation path, then Gemini reads page TEXT (verbatim
+  evidence quote required, negations rejected); 30s receipt wait;
+  submit check + screenshot in tracker even when unconfirmed.
+- Worker/deploy: lease heartbeat so long live runs are never marked
+  disconnected; Railway drain on redeploy; late outcome recovery;
+  stale run never auto-resubmits (duplicate risk).
+- Tracker: Running now on top, Needs attention, Submitted separate;
+  checks/diagnostics actually reach tracker (allowlist); max two
+  emails per application (first question/captcha/login pause +
+  submitted); failed/unconfirmed never email.
+- Gemini: only when rules fail, grounded in provided data, never
+  password/OTP/captcha, never invents; key must reach worker child.

@@ -307,6 +307,41 @@ test("captcha pause tells the user to apply themselves, with the link", async ()
   assert.doesNotMatch(bad.html, /javascript:/)
 })
 
+test("login/signup wall asks which one, password only on official form", async () => {
+  const { loginNotice } = await import("../lib/paid/approval.ts")
+  const { agentEmail, emailKindForOutcome } = await import("../lib/paid/email-rule.ts")
+  const { pausedResume } = await import("../lib/paid/logic.ts")
+  const notice = loginNotice("Acme", "Frontend Developer")
+  assert.match(notice.heading, /dono me se kya karna hai/)
+  assert.match(notice.body, /submit nahi hui/)
+  assert.match(notice.body, /login karo/)
+  assert.match(notice.body, /signup/)
+  assert.match(notice.body, /password kabhi mat dalo/)
+  assert.match(notice.body, /transfer nahi hota/)
+  assert.match(notice.linkLabel, /official form/)
+  // First login pause emails once, with the link; never "agent will resume".
+  assert.equal(emailKindForOutcome("paused", "login", false), "login")
+  assert.equal(emailKindForOutcome("paused", "login", true), null)
+  const mail = agentEmail(
+    { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "login",
+      applyUrl: "https://jobs.example.com/acme/1/application" },
+    "Mayank",
+  )
+  assert.match(mail.subject, /login\/signup/)
+  assert.match(mail.html, /not submitted/)
+  assert.match(mail.html, /never in Jobsmith/)
+  assert.match(mail.html, /https:\/\/jobs\.example\.com\/acme\/1\/application/)
+  assert.doesNotMatch(mail.html, /agent will resume/)
+  // Login/captcha pauses are not resumable (session does not transfer);
+  // otp/resume still are.
+  const paused = (kind: string) => ({ status: "paused", stopReason: kind,
+    proof: { state: "paused", pending: { kind, text: "wall" } } })
+  assert.equal(pausedResume(paused("login")), false)
+  assert.equal(pausedResume(paused("captcha")), false)
+  assert.equal(pausedResume(paused("otp")), true)
+  assert.equal(pausedResume(paused("resume")), true)
+})
+
 test("worker lease: a live long run is never disconnected, a silent one is", async () => {
   const { cleanActiveRunIds, leaseIsStale, LEASE_STALE_MS } = await import("../lib/paid/lease.ts")
   const now = Date.now()

@@ -92,7 +92,33 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return pause({ kind: "otp", text: "Complete one-time verification directly on the company board." })
   }
   if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
-    return pause({ kind: "login", text: "Sign in directly on the company board." })
+    // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
+    // account before the application form. Say exactly which wall it is
+    // - login, signup, or both options - so the tracker can ask the
+    // user which one they want. The agent never asks for, receives or
+    // stores the id/password: credentials go only on the official form,
+    // and a login in the user's browser does not transfer to the agent
+    // session, so resuming would only loop back to this wall.
+    const passwordFields = Array.from(document.querySelectorAll(
+      'input[type="password"], input[autocomplete*="password"]'))
+    const wallText = Array.from(document.querySelectorAll("button, a, h1, h2, h3, label"))
+      .map(el => el.textContent ?? "").join(" ")
+    const signup = passwordFields.some(el =>
+        /new-password/i.test(el.getAttribute("autocomplete") ?? "") ||
+        /confirm|repeat|re-?enter/i.test(
+          (el.getAttribute("name") ?? "") + " " + (el.id ?? "") + " " +
+          (el.getAttribute("aria-label") ?? "") + " " + (el.getAttribute("placeholder") ?? ""))) ||
+      /create (?:an |your )?account|sign ?up|register|new user|don'?t have an account|no account/i.test(wallText)
+    const login = passwordFields.some(el =>
+        /current-password/i.test(el.getAttribute("autocomplete") ?? "")) ||
+      /sign ?in|log ?in|already have an account|forgot (?:your )?password|welcome back/i.test(wallText)
+    const wall = signup && login ? "login ya signup — dono option hain"
+      : signup ? "signup (naya account banana padega)"
+      : "login (account pehle se chahiye)"
+    return pause({ kind: "login", text:
+      `Board pehle ${wall} mang raha hai, application form uske baad khulega. ` +
+      "Application submit nahi hui. Tracker me batao dono me se kya karna hai — " +
+      "id/password official form par khud dalna hai, agent password kabhi nahi mangega." })
   }
 
   // Boards redirect (trailing slash, Lever posting -> /apply); compare the

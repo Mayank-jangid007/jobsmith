@@ -246,12 +246,16 @@ export function captchaResume(run: { status: string; stopReason: string | null; 
     proof?.state === "paused" && proof.pending.kind === "captcha"
 }
 
-// Pauses the user clears on the board itself (captcha/login/otp/resume):
-// tracker shows a resume button instead of leaving the run stuck.
+// Pauses the user clears on the board itself and the agent can then
+// retry (otp/resume): tracker shows a resume button instead of leaving
+// the run stuck. Captcha and login/signup are NOT resumable - what the
+// user solves/logs into in their own browser does not transfer to the
+// agent session, so resuming only loops back to the same wall; those
+// pauses tell the user to apply themselves with the official link.
 export function pausedResume(run: { status: string; stopReason: string | null; proof: unknown }) {
   const proof = validateWorkerOutcome(run.proof)
   return run.status === "paused" &&
-    ["captcha", "login", "otp", "resume"].includes(run.stopReason ?? "") &&
+    ["otp", "resume"].includes(run.stopReason ?? "") &&
     proof?.state === "paused" && proof.pending.kind === run.stopReason
 }
 
