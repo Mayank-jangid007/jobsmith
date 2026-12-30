@@ -112,13 +112,13 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     const login = passwordFields.some(el =>
         /current-password/i.test(el.getAttribute("autocomplete") ?? "")) ||
       /sign ?in|log ?in|already have an account|forgot (?:your )?password|welcome back/i.test(wallText)
-    const wall = signup && login ? "login ya signup — dono option hain"
-      : signup ? "signup (naya account banana padega)"
-      : "login (account pehle se chahiye)"
+    const wall = signup && login ? "login or signup — both options are available"
+      : signup ? "signup (a new account is required)"
+      : "login (an existing account is required)"
     return pause({ kind: "login", text:
-      `Board pehle ${wall} mang raha hai, application form uske baad khulega. ` +
-      "Application submit nahi hui. Tracker me batao dono me se kya karna hai — " +
-      "id/password official form par khud dalna hai, agent password kabhi nahi mangega." })
+      `The board asks for ${wall} first; the application form opens after that. ` +
+      "The application was not submitted. Choose login or signup on the official form — " +
+      "enter your id/password only on the official form; the agent will never ask for your password." })
   }
 
   // Boards redirect (trailing slash, Lever posting -> /apply); compare the

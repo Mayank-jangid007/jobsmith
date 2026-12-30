@@ -1361,3 +1361,11 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Fix: WAIT_MS is now a local const, not exported. Production build
   verified locally (next build, TypeScript finished, /api/agent/wait
   route present).
+
+## Task 63 - Website language English only (30 Dec 2026)
+- Mayank ordered all Hindi/Hinglish UI text removed. Swept repo
+  user-facing strings: instruction box, captcha/login boxes, tracker
+  messages, agent waiting/answered/missing-data/not-submitted
+  messages, cover-letter question, login-wall text, API error.
+  Landing, dashboard and emails were already English. Tests updated
+  to the English wording. Rule recorded in apps/agent/RULES.md.

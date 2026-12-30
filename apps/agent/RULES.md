@@ -553,3 +553,7 @@ regression test:
   not-submitted entry par instruction box: user instruction deta hai
   (cover letter text samet), save hoti hai, agent usi ke saath retry
   karta hai - CV/cover letter agent khud upload karta hai.
+- Website language (Task 63, Mayank 30 Dec 2026): English only.
+  Every user-facing string on the website, tracker, dashboard,
+  landing page, agent activity/status messages and emails is English.
+  No Hindi/Hinglish UI text anywhere; new strings follow this rule.

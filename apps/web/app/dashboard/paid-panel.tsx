@@ -191,7 +191,7 @@ export function PaidPanel() {
       const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
         body: JSON.stringify({ runId: run.id, action: "instruction-retry", instruction: instructions[run.id] ?? "" }) })
       const data = await response.json()
-      setMessage(response.ok && data?.retried ? "Instruction save ho gayi — agent usi ke saath dobara try karega." : data?.error || "Could not retry.")
+      setMessage(response.ok && data?.retried ? "Instruction saved — the agent will retry with it." : data?.error || "Could not retry.")
     } catch { setMessage("Retry status unknown. Check the tracker.") }
     finally { await load(true); setBusy(false) }
   }
@@ -212,7 +212,7 @@ export function PaidPanel() {
       else {
         setAnswers(current => ({ ...current, [run.id]: "" }))
         setMessage(data?.live
-          ? "Answers saved — agent wahi form par ruka hai, sirf ye field bharke submit karega."
+          ? "Answers saved — the agent is waiting on the same form and will fill only this field, then submit."
           : "Answers saved and application re-queued.")
       }
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
@@ -296,7 +296,7 @@ export function PaidPanel() {
               })()}
               {active && state.queueReady && run.status === "paused" && ["otp","resume"].includes(run.stopReason ?? "") && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
-                  <p className="text-sm text-amber-200">Agent yahan ruk gaya hai: {run.pendingQuestion || run.stopReason}. Official form khol kar ye step complete karo, phir yahan batao, agent dobara try karega.</p>
+                  <p className="text-sm text-amber-200">The agent stopped here: {run.pendingQuestion || run.stopReason}. Open the official form and complete this step, then tell us here and the agent will retry.</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
                     <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>
@@ -315,8 +315,8 @@ export function PaidPanel() {
                 return (
                 <div className="mt-3 flex flex-col gap-3">
                   {live
-                    ? <p className="text-sm text-amber-200">Agent form bhar ke isi page par ruka hai — jawab do, sirf ye field bharega aur wahi se submit karega. Form shuru se nahi chalega, resume dobara upload nahi hoga.</p>
-                    : questions.length > 1 && <p className="text-sm text-amber-200">Agent ko {questions.length} sawal mile — sabke jawab ek saath do.</p>}
+                    ? <p className="text-sm text-amber-200">The agent has filled the form and is waiting on this page — answer, and it will fill only this field and submit from here. The form will not restart and the resume will not be uploaded again.</p>
+                    : questions.length > 1 && <p className="text-sm text-amber-200">The agent found {questions.length} questions — answer them all together.</p>}
                   {questions.map(q => (
                     <label key={q.text} className="flex flex-col gap-1 text-sm">
                       <span>{q.text}</span>
@@ -339,20 +339,20 @@ export function PaidPanel() {
                 )
               })()}
               {run.status === "paused" && run.stopReason === "review" && !run.proof?.pending?.questions?.length && (
-                <p className="mt-3 text-sm text-amber-200">Agent form par ruka hai — upar wali wajah dekho. Jawab dene wala sawal nahi hai; Retry agent dabao, agent dobara try karega aur sawal hoga to yahin poochhega.</p>
+                <p className="mt-3 text-sm text-amber-200">The agent stopped on the form — see the reason above. There is no question to answer; press Retry agent and it will try again, asking here if a question comes up.</p>
               )}
               {(["unconfirmed","failed"].includes(run.status) ||
                 (run.status === "paused" && /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
                 <div className="mt-3 flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-sm">
-                    <span>Agent ko instruction do (jaise: cover letter upload karo: …text…), phir retry karo</span>
+                    <span>Give the agent an instruction (for example: upload cover letter: …text…), then retry</span>
                     <textarea className="field mt-0" aria-label="Instruction for agent" rows={3}
-                      placeholder="Cover letter upload karo: Dear team, …"
+                      placeholder="Upload cover letter: Dear team, …"
                       value={instructions[run.id] ?? ""}
                       onChange={event => setInstructions(current => ({ ...current, [run.id]: event.target.value }))} />
                   </label>
                   <button className="secondary self-start" disabled={busy || !instructions[run.id]?.trim()}
-                    onClick={() => instructionRetry(run)}>Instruction ke saath retry agent</button>
+                    onClick={() => instructionRetry(run)}>Retry agent with instruction</button>
                 </div>
               )}
               {["paused","unconfirmed","failed"].includes(run.status) && (

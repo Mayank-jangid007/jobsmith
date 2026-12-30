@@ -55,12 +55,12 @@ export function mergeRuns<T extends { id: string }>(current: T[], added: QueuedR
 // plainly to apply themselves and give them the official-form link.
 export function captchaNotice(company: string, title: string) {
   return {
-    heading: "CAPTCHA aa gaya — ye application tumhe khud apply karni hogi",
-    body: `Agent ${title} (${company}) ka form bhar raha tha, lekin company ki site ne CAPTCHA dikha diya. ` +
-      "Agent CAPTCHA solve nahi kar sakta, isliye ye application submit nahi hui. " +
-      "Neeche wale link par jaake khud apply karo — wahi official form hai. " +
-      "Apply karne ke baad is entry ko tracker se hata do (Stop & remove), taaki agent dobara na chalaye.",
-    linkLabel: "Apply yourself — official form kholo",
+    heading: "CAPTCHA appeared — you need to apply yourself",
+    body: `The agent was filling the form for ${title} (${company}), but the company site showed a CAPTCHA. ` +
+      "The agent cannot solve a CAPTCHA, so this application was not submitted. " +
+      "Apply yourself using the link below — that is the official form. " +
+      "After applying, remove this entry from the tracker (Stop & remove) so the agent does not run it again.",
+    linkLabel: "Apply yourself — open the official form",
   }
 }
 
@@ -91,14 +91,14 @@ export function captchaBlocked(run: {
 // agent" would only loop back to the same wall.
 export function loginNotice(company: string, title: string) {
   return {
-    heading: "Login/signup aa gaya — dono me se kya karna hai?",
-    body: `Agent ${title} (${company}) ka form bhar raha tha, lekin company ki site pehle account mang rahi hai, ` +
-      "isliye ye application submit nahi hui. " +
-      "Account pehle se hai to login karo, nahi hai to signup karke naya account banao — dono me se jo chahiye wo official form par khud choose karo. " +
-      "Id/password sirf official site par dalo; agent, tracker ya chat me password kabhi mat dalo, agent password store nahi karta. " +
-      "Login/signup ke baad wahi se apply complete karo, kyunki tumhara login agent ke session me transfer nahi hota. " +
-      "Apply karne ke baad is entry ko tracker se hata do (Stop & remove), taaki agent dobara na chalaye.",
-    linkLabel: "Login/signup karke apply karo — official form kholo",
+    heading: "Login/signup appeared — which one do you want to do?",
+    body: `The agent was filling the form for ${title} (${company}), but the company site asks for an account first, ` +
+      "so this application was not submitted. " +
+      "Log in if you already have an account, or sign up to create one — choose whichever you need on the official form. " +
+      "Enter your id/password only on the official site; never enter your password in the agent, tracker or chat — the agent does not store passwords. " +
+      "After login/signup, complete the application there, because your login does not transfer to the agent session. " +
+      "After applying, remove this entry from the tracker (Stop & remove) so the agent does not run it again.",
+    linkLabel: "Log in/sign up and apply — open the official form",
   }
 }
 

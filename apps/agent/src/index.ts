@@ -310,7 +310,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
               buffer: Buffer.from(savedCover) })
             values.push("Cover_Letter.txt"); sources.push("your saved cover letter"); continue
           }
-          unknowns.push({ text: field.text + " — cover letter ka text likho, ya skip likho" })
+          unknowns.push({ text: field.text + " — write your cover letter text, or write skip" })
           unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
         }
         if (!field.required) { values.push(""); sources.push("left blank (optional)"); continue }
@@ -342,7 +342,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // the run to ask the user (tracker question + email notification).
         if (!field.required && !/cover letter/i.test(field.text)) { values.push(""); sources.push("left blank (optional)"); continue }
         unknowns.push(/cover letter/i.test(field.text)
-          ? { text: field.text + " — cover letter ka text likho, ya skip likho" } : question)
+          ? { text: field.text + " — write your cover letter text, or write skip" } : question)
         unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
       }
       values.push(answer.value)
@@ -387,9 +387,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const unique = [...new Set(options)].slice(0, 30)
       if (unique.length) qs[k] = { text: qs[k]!.text, options: unique }
     }
-    deps.onEvent?.("waiting", "Waiting for your answer — form isi page par khula hai",
+    deps.onEvent?.("waiting", "Waiting for your answer — the form is open on this page",
       qs.map(q => q.text).join(" · ") +
-      "\nAgent ne baki form bhar diya hai aur isi page par ruka hai. Jawab milte hi sirf ye field bharega, form shuru se nahi chalega aur resume dobara upload nahi hoga.")
+      "\nThe agent has filled the rest of the form and is waiting on this page. Once you answer, it will fill only this field; the form will not restart and the resume will not be uploaded again.")
     let pairs: { question: string; answer: string }[] | null = null
     try { pairs = await deps.askUser(qs) } catch { pairs = null }
     if (!pairs) return null
@@ -409,7 +409,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       } else values[fieldIdx] = answer
       sources[fieldIdx] = "your answer (same page)"
     }
-    deps.onEvent?.("answered", "Answer mila — sirf wahi field bhar raha hai",
+    deps.onEvent?.("answered", "Answer received — filling only that field",
       qs.map(q => q.text).join(" · "))
     const failure = await fillIndices(new Set(indices))
     return failure ?? ("answered" as const)
@@ -767,7 +767,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await control.setInputFiles(fileUpload).catch(() => {})
       if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {})
       await page.waitForTimeout(2_000)
-      deps.onEvent?.("diagnostic", "Refilled field", field.text + " (file, board UI me filename nahi dikha)")
+      deps.onEvent?.("diagnostic", "Refilled field", field.text + " (file, filename not shown in the board UI)")
       continue
     }
     if (!["text","email","tel","url","number","textarea","search"].includes(field.type)) continue
@@ -852,7 +852,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // and asked together on the same page. Never submit with a
         // required anything missing - CV ho ya koi bhi field.
         if (field.required) {
-          lines.push("✗ " + field.text + " — required, provided nahi hai")
+          lines.push("✗ " + field.text + " — required, not provided")
           bad.push({ text: field.text, type: field.type, i, ...(field.options && { options: field.options }) })
         } else lines.push("○ " + field.text + " — left blank (optional)")
         return
@@ -864,7 +864,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (field.type === "file") {
         if (shown && (norm(shown) === norm(planned) || norm(shown).includes(norm(planned).split(" ")[0]!))) {
           verified++
-          lines.push("✓ " + field.text + " = " + short(shown) + " (" + sources[i] + ") — board UI me dikh raha hai")
+          lines.push("✓ " + field.text + " = " + short(shown) + " (" + sources[i] + ") — shown in the board UI")
         } else {
           lines.push("✗ " + field.text + " — planned \"" + short(planned) +
             "\", board UI shows \"" + short(shown || "(blank)") + "\"")
@@ -886,9 +886,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       lines.join("\n"))
     if (bad.length) {
       deps.onEvent?.("check",
-        "Missing data — ye sab provided/verified nahi hai, submit nahi hoga",
+        "Missing data — the following is not provided/verified, so it will not be submitted",
         bad.map(f => "✗ " + f.text).join("\n") +
-        "\nSab ek saath tracker me batao, agent isi page par sirf ye bharega.")
+        "\nProvide everything together in the tracker; the agent will fill only these fields on this page.")
       // A mismatched required field (e.g. profile "₹6-10 LPA" in a numeric
       // salary box) must pause as a QUESTION for that exact field, so the
       // tracker answer saves against the field and the retry uses it. The
@@ -904,8 +904,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         continue
       }
       if (badFiles.length) return { state: "paused", pending: { kind: "resume", text:
-        "Board UI me file upload register nahi hua: " + badFiles.map(f => f.text).join("; ") +
-        ". Nothing was submitted. Official form par file check karke resume agent dabao." } } as const
+        "The file upload did not register in the board UI: " + badFiles.map(f => f.text).join("; ") +
+        ". Nothing was submitted. Check the file on the official form, then resume the agent." } } as const
       if (askable.length === bad.length) {
         // Same-page wait for the exact mismatched field(s); only those
         // refill, then the check re-runs on the same page.
@@ -1250,15 +1250,15 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       // submit (validation/missing field). Say exactly that with the
       // board reason - never generic "submission attempted without a
       // verified receipt" when the page proves not-submitted.
-      deps.onEvent?.("check", "Submit check — NOT submitted, board page par wajah dikhi",
+      deps.onEvent?.("check", "Submit check — NOT submitted, the board page showed the reason",
         "Final page: " + finalPath + "\nBoard said: \"" + aiRead.evidence + "\"" +
-        "\nAI ne page text padh ke classify kiya: not submitted. Tracker me instruction deke retry karo, agent wahi fix karke dobara apply karega.")
+        "\nAI read the page text and classified it as not submitted. Add an instruction in the tracker and retry; the agent will fix it and apply again.")
       await shotEvent("Page after submit (not submitted)", finalPath)
       return { state: "paused", pending: { kind: "question",
         text: "Not submitted — board said: " + aiRead.evidence +
-          " Tracker me instruction likho (jaise cover letter text), agent retry karega.",
+          " Add an instruction in the tracker (for example, cover letter text) and the agent will retry.",
         questions: [{ text: "Not submitted — board said: " + aiRead.evidence +
-          " Instruction likho, agent retry karega" }] } } as const
+          " Add an instruction and the agent will retry" }] } } as const
     }
     if (!confirmation) {
       const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)

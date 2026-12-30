@@ -49,11 +49,11 @@ async function resumeApplication(request: Request) {
   }
   if (body.action === "instruction-retry") {
     // Unconfirmed/failed entry: user gives an instruction (e.g. "cover
-    // letter upload karo: <text>"), it is saved and the agent retries
+    // letter: <text>"), it is saved and the agent retries
     // with it. Saved as an instruction answer the agent reads when
     // planning cover-letter/unknown fields.
     const instruction = String(body.instruction ?? "").trim().slice(0, 4000)
-    if (!instruction) return NextResponse.json({ error: "Instruction likho pehle." }, { status: 400 })
+    if (!instruction) return NextResponse.json({ error: "Write an instruction first." }, { status: 400 })
     const [run] = await db.select().from(applicationRuns)
       .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
     if (!run || !["unconfirmed", "failed", "paused"].includes(run.status))

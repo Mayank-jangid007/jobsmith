@@ -215,9 +215,9 @@ for (const [description, kind, extra] of [
 }
 
 for (const [description, extra, wall] of [
-  ["login only", '<h1>Sign in</h1><label>Password<input type="password" autocomplete="current-password"></label><button>Log in</button>', /login \(account pehle se chahiye\)/],
-  ["signup only", '<h1>Create account</h1><label>Password<input type="password" autocomplete="new-password"></label><label>Confirm password<input type="password"></label><button>Sign up</button>', /signup \(naya account/],
-  ["login or signup", '<h1>Sign in</h1><label>Password<input type="password"></label><a href="#">Create account</a>', /login ya signup — dono option hain/],
+  ["login only", '<h1>Sign in</h1><label>Password<input type="password" autocomplete="current-password"></label><button>Log in</button>', /login \(an existing account is required\)/],
+  ["signup only", '<h1>Create account</h1><label>Password<input type="password" autocomplete="new-password"></label><label>Confirm password<input type="password"></label><button>Sign up</button>', /signup \(a new account is required\)/],
+  ["login or signup", '<h1>Sign in</h1><label>Password<input type="password"></label><a href="#">Create account</a>', /login or signup — both options are available/],
 ] as const) {
   test("login/signup wall pauses naming the wall: " + description, async t => {
     if (!await hasBrowser(t)) return
@@ -226,8 +226,8 @@ for (const [description, extra, wall] of [
     assert.equal(proof.state, "paused")
     assert.equal(proof.pending.kind, "login")
     assert.match(proof.pending.text, wall)
-    assert.match(proof.pending.text, /submit nahi hui/)
-    assert.match(proof.pending.text, /agent password kabhi nahi mangega/)
+    assert.match(proof.pending.text, /was not submitted/)
+    assert.match(proof.pending.text, /agent will never ask for your password/)
     assert.deepEqual(submissions, [])
   })
 }

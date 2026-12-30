@@ -62,9 +62,9 @@ export async function POST(request: Request) {
   if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
   await appendActivity(db, runId, {
     at: new Date().toISOString(), step: "waiting",
-    label: "Waiting for your answer — form isi page par khula hai",
+    label: "Waiting for your answer — the form is open on this page",
     detail: questions.map(q => q.text).join(" · ") +
-      "\nJawab milte hi agent sirf ye field bharega aur wahi se submit karega. Form shuru se nahi chalega, resume dobara upload nahi hoga.",
+      "\nOnce you answer, the agent will fill only this field and submit from here. The form will not restart and the resume will not be uploaded again.",
   }, workerId).catch(() => {})
   // Same two-email rule: first question wait emails once, later waits
   // in the same application do not.
