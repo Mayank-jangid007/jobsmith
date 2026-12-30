@@ -145,7 +145,24 @@ export interface Dependencies {
   // outcome (answer saves, re-queue restarts the form).
   askUser?: (questions: { text: string; options?: readonly string[] }[]) =>
     Promise<{ question: string; answer: string }[] | null>
+  // Captcha takeover (Mayank, 30 Dec 2026): when a CAPTCHA appears the
+  // agent keeps the SAME filled form page open and streams its viewport
+  // to the tracker; the user clicks the captcha there (clicks/scrolls
+  // only - never arbitrary script, never a password/OTP), then presses
+  // "Submit now" and the agent submits from that page and reads the
+  // confirmation. Called repeatedly: first=true registers the takeover
+  // on the live run; each call returns one user action or null (keep
+  // waiting). Null channel / timeout / cancel falls back to the old
+  // paused captcha outcome with the apply-yourself link.
+  takeoverAction?: (first: boolean) => Promise<TakeoverAction | null>
+  takeoverTimeoutMs?: number
 }
+
+export type TakeoverAction =
+  | { type: "click"; x: number; y: number }
+  | { type: "scroll"; dy: number }
+  | { type: "submit" }
+  | { type: "cancel" }
 
 
 // Per-job cover letter (Mayank, 30 Dec 2026): every job gets its own
@@ -531,14 +548,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Transient review pauses (no form yet, page still loading) keep waiting;
   // a ready form or a real pause (captcha/login/question) stops the poll.
   const transient = /No application form was found|did not load as expected|empty application form|Identify the application submit button/
-  let initial = await page.evaluate(inspect, { url: url.href })
+  let initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
   for (let waited = 0; initial.kind === "paused" && initial.pending.kind === "review" &&
        transient.test(initial.pending.text) && waited < 30_000; waited += 1_000) {
     // Embedded iframe form will never appear in the main document;
     // stop polling and open the embed instead of waiting 30s.
     if (await page.evaluate(() => !!document.querySelector("iframe[src]")).catch(() => false)) break
     await page.waitForTimeout(1_000)
-    initial = await page.evaluate(inspect, { url: url.href })
+    initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
   }
   if (initial.kind === "paused" && /No application form|did not load/.test(initial.pending.text)) {
     // Embedded board iframe (Greenhouse embed on a company page): the
@@ -560,9 +577,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         "Opening the official board form embedded in this page.")
       await page.goto(embed, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {})
       url = new URL(page.url())
-      initial = await page.evaluate(inspect, { url: url.href })
+      initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
       for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 20_000; w += 1_000) {
-        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href })
+        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
       }
     }
   }
@@ -577,9 +594,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (clicked) {
       await page.waitForTimeout(3_000)
       url = new URL(page.url())
-      initial = await page.evaluate(inspect, { url: url.href })
+      initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
       for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 20_000; w += 1_000) {
-        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href })
+        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: !!deps.takeoverAction })
       }
     }
   }
@@ -1237,7 +1254,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // form value does not match the planned answer stops the run BEFORE
   // submit instead of submitting wrong/blank data.
   for (let checkAttempt = 0; ; checkAttempt++) {
-  const verify = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+  const verify = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: !!deps.takeoverAction })
     .catch(() => null)
   if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
   if (verify?.kind === "ready") {
@@ -1570,10 +1587,67 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       }
       return parts.join("\n")
     }
+
+    // Captcha takeover: keep this filled page open, stream the viewport
+    // to the tracker, apply only the user's clicks/scrolls there, and
+    // hand back "submit" when they press Submit now. A confirmation the
+    // user reaches by clicking submit in the stream is detected here.
+    // Timeout/cancel/no channel = null, caller falls back to the paused
+    // captcha outcome. The agent never solves the captcha itself.
+    const captchaTakeover = async (reason: string):
+      Promise<"submit" | { confirmation: string } | null> => {
+      if (!deps.takeoverAction) return null
+      deps.onEvent?.("waiting", "CAPTCHA — solve it on the filled form",
+        reason + "\nYour details are already filled on this page. Click the CAPTCHA in the live view below, then press Submit now. The form will not restart.")
+      const deadline = Date.now() + (deps.takeoverTimeoutMs ?? 10 * 60_000)
+      let first = true
+      while (Date.now() < deadline) {
+        const shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+          .catch(() => null)
+        if (shot && shot.length <= 620_000)
+          deps.onEvent?.("takeover", "Live filled form — click the CAPTCHA here",
+            "Tap/click directly on this view. Scroll buttons move the page.",
+            "data:image/jpeg;base64," + shot.toString("base64"))
+        const done = await page.evaluate(receipt, url.origin).catch(() => undefined)
+        if (done) return { confirmation: done }
+        const action = await deps.takeoverAction(first).catch(() => null)
+        first = false
+        if (!action) continue
+        if (action.type === "cancel") return null
+        if (action.type === "submit") return "submit"
+        if (action.type === "scroll") {
+          await page.mouse.wheel(0, Math.max(-1200, Math.min(1200, action.dy))).catch(() => {})
+        } else if (action.type === "click") {
+          const size = page.viewportSize() ?? { width: 1280, height: 720 }
+          const x = Math.max(0, Math.min(1, action.x)) * size.width
+          const y = Math.max(0, Math.min(1, action.y)) * size.height
+          await page.mouse.click(x, y).catch(() => {})
+        }
+        await page.waitForTimeout(700)
+      }
+      deps.onEvent?.("diagnostic", "CAPTCHA takeover timed out",
+        "No submit within the takeover window; the filled page was closed and nothing was submitted.")
+      return null
+    }
     const prepared = await prepare(page, url, request, deps)
     if (prepared.state !== "ready") return await finish(prepared)
     if (await page.evaluate(receipt, prepared.url.origin)) {
       return await finish({ state: "failed", reason: "Receipt visible before submission." })
+    }
+    // Visible captcha already on the filled form: hand this exact page
+    // to the user before any submit click, details already filled.
+    const preCaptcha = await page.evaluate(expandedCaptchaChallenge).catch(() => null) ??
+      await page.evaluate(inspect, { url: prepared.url.href, form: prepared.form, values: prepared.values, click: false })
+        .then(r => r.kind === "paused" && r.pending.kind === "captcha" ? r.pending.text : null)
+        .catch(() => null)
+    if (preCaptcha) {
+      const took = await captchaTakeover("The board is showing a CAPTCHA on the filled form.")
+      if (took && took !== "submit") {
+        await proofShot(page, deps, "Screenshot proof", took.confirmation)
+        return await finish({ state: "submitted", confirmation: took.confirmation })
+      }
+      if (!took) return await finish({ state: "paused", pending: { kind: "captcha", text:
+        "Complete the CAPTCHA on the company board. Your details were filled, but the takeover window ended before submit, so nothing was submitted. Apply yourself on the official form." } } as const)
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
@@ -1616,6 +1690,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       capturingSubmit = true
       const result = await page.evaluate(inspect, {
         url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
+        allowCaptcha: !!deps.takeoverAction,
       })
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       if (result.kind === "readyToSubmit") {
@@ -1744,6 +1819,21 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           if (confirmation) break
         }
         await page.waitForTimeout(500)
+      }
+      if (captchaError && !confirmation && attempt < 4) {
+        // Board blocked submit with captcha (expanded grid / error):
+        // keep the filled page open for the user to solve it there,
+        // then resubmit from the same page. Nothing was submitted, so
+        // resubmitting after their solve cannot duplicate.
+        const took = await captchaTakeover("Board blocked the submit with CAPTCHA: \"" + captchaError + "\"")
+        if (took && took !== "submit") { confirmation = took.confirmation; captchaError = null; break }
+        if (took === "submit") {
+          captchaError = null
+          submitNetwork.length = 0
+          deps.onEvent?.("diagnostic", "CAPTCHA solved by you — resubmitting",
+            "Submitting again from the same filled page.")
+          continue
+        }
       }
       if (confirmation || codePrompt || captchaError || !fieldErrors.length) break
       // Plan refills for exactly the flagged fields.

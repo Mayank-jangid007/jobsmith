@@ -57,7 +57,7 @@ type Inspection =
   | { kind: "readyToSubmit"; submitText: string }
 
 // Serialized by Playwright. Keep the final DOM check and click in one browser task.
-export function inspect(expected: { url: string; form?: Form; values?: string[]; click?: boolean }): Inspection {
+export function inspect(expected: { url: string; form?: Form; values?: string[]; click?: boolean; allowCaptcha?: boolean }): Inspection {
   const pause = (pending: Pending): Inspection => ({ kind: "paused", pending })
   const review = (text: string) => pause({ kind: "review", text })
   // Only pause for a VISIBLE captcha challenge. Boards (Lever Hevo live,
@@ -139,7 +139,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     }
     return false
   })()
-  if (challengeText || captchaElements.some(visibleChallenge)) {
+  // allowCaptcha: the takeover flow fills every detail first and only
+  // then hands the SAME filled page to the user for the captcha, so a
+  // visible challenge must not stop planning/filling (30 Dec 2026).
+  if (!expected.allowCaptcha && (challengeText || captchaElements.some(visibleChallenge))) {
     return pause({ kind: "captcha", text: "Complete the CAPTCHA on the company board." })
   }
   // Login/OTP pause only on a visible credential control or an explicit

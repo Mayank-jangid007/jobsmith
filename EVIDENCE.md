@@ -1639,3 +1639,17 @@ production build pass. Live refresh count recorded after deploy.
 - Result: apps/web landing only (page.tsx, landing.tsx, scoped CSS).
   Free ₹0 + Paid ₹299 kept, real job/company/count data, no fake stats.
   Typecheck pass, 210 tests (154 pass, 56 skip, 0 fail), build pass.
+## 2026-12-30 — Task 75 captcha takeover on the filled form
+- Prompt: captcha aaye to apply-yourself me details bhari hui rahe, user
+  bas captcha karke submit kare.
+- Result: agent fills first (visible captcha no longer stops planning),
+  holds the same page open 10 min, streams viewport to tracker
+  (takeoverShot column, latest frame only); owner-only validated
+  click/scroll/submit/cancel actions via queue PATCH; agent applies
+  clicks, Submit now resubmits from the same page (pre-submit and
+  post-submit captcha both), confirmation + screenshot proof as usual.
+  Timeout/cancel = exact paused captcha, apply-yourself fallback.
+- Verification: typecheck pass; full suite 217 tests (155 pass, 62
+  browser tests skipped - no Chromium on this machine, download
+  failed; new takeover agent fixtures included in the skipped set),
+  web takeover validation test pass. Live proof needs a captcha job run.

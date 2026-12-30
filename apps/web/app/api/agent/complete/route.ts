@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   if (!runId || !workerId || !outcome) return NextResponse.json({ error: "Valid runId, workerId and outcome with proof are required" }, { status: 400 })
   const status = outcome.state === "submitted" ? "submitted" : outcome.state
   const [updated] = await db.update(applicationRuns).set({
-    status, claimedBy: null, waitingQuestion: null, waitingAnswers: null, waitingUntil: null,
+    status, claimedBy: null, waitingQuestion: null, waitingAnswers: null, waitingUntil: null, takeoverShot: null, takeoverActions: null, takeoverUntil: null,
     proof: outcome as unknown as Record<string, unknown>,
     stopReason: outcome.state === "paused" ? outcome.pending.kind : outcome.state === "submitted" ? null : outcome.reason,
     pendingQuestion: outcome.state === "paused" ? outcome.pending.text : null,

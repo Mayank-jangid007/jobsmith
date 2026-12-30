@@ -19,22 +19,23 @@ export function config(env: NodeJS.ProcessEnv) {
 export const limits = ["MemoryMax=1G", "MemorySwapMax=0", "RuntimeMaxSec=900", "TimeoutStopSec=5", "OOMPolicy=kill"]
 export type AskHandler = (questions: { text: string; options?: string[] }[]) =>
   Promise<{ question: string; answer: string }[] | null>
+export type TakeoverHandler = (first: boolean) => Promise<unknown>
 let systemdAvailable: boolean | null = null
 function hasSystemdRun() {
   if (systemdAvailable === null)
     systemdAvailable = spawnSync("systemd-run", ["--version"], { stdio: "ignore" }).error === undefined
   return systemdAvailable
 }
-export function isolated(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
+export function isolated(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler, onTakeover?: TakeoverHandler): Promise<Outcome> {
   // Railway/containers have no systemd-run (ENOENT) even if --container
   // flag is lost in dashboard start command: fall back to direct spawn.
-  return runChild(claim, hasSystemdRun(), onEvent, onAsk)
+  return runChild(claim, hasSystemdRun(), onEvent, onAsk, onTakeover)
 }
 
 // Railway has no systemd user bus. Run the same short-lived entry point
 // directly, passing only browser runtime settings and the single claim.
-export function containerRun(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
-  return runChild(claim, false, onEvent, onAsk)
+export function containerRun(claim: Claim, onEvent?: (event: object) => void, onAsk?: AskHandler, onTakeover?: TakeoverHandler): Promise<Outcome> {
+  return runChild(claim, false, onEvent, onAsk, onTakeover)
 }
 
 // Child stderr is a line protocol (EVENT:/ASK:/STAGE:), but a pipe chunk
@@ -63,7 +64,7 @@ export function lineBuffer(onLine: (line: string) => void) {
   }
 }
 
-function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
+function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler, onTakeover?: TakeoverHandler): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
     // The child gets browser runtime settings plus the Gemini mapping
@@ -91,7 +92,7 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
     })), 15_000)
     child.stdout.on("data", chunk => { output += chunk })
     const stderrLines = lineBuffer(line => {
-      if (!line.startsWith("EVENT:") && !line.startsWith("ASK:"))
+      if (!line.startsWith("EVENT:") && !line.startsWith("ASK:") && !line.startsWith("TAKEOVER:"))
         stderrTail = (stderrTail + line + "\n").slice(-4000)
       if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
       if (line.startsWith("EVENT:") && onEvent) {
@@ -114,13 +115,29 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
           }
         })()
       }
+      if (line.startsWith("TAKEOVER:")) {
+        // Captcha takeover: agent holds the filled page open. Register
+        // it on the live run (first), then deliver one validated user
+        // action per poll (click/scroll/submit/cancel only).
+        void (async () => {
+          let id = ""
+          try {
+            const req = JSON.parse(line.slice(9)) as { id: string; first: boolean }
+            id = req.id
+            const action = onTakeover ? await onTakeover(!!req.first) : null
+            child.stdin.write(JSON.stringify({ takeoverId: id, action }) + "\n")
+          } catch {
+            if (id) child.stdin.write(JSON.stringify({ takeoverId: id, action: null }) + "\n")
+          }
+        })()
+      }
     })
     child.stderr?.on("data", chunk => stderrLines.push(String(chunk)))
     child.on("error", error => {
       clearInterval(beat)
       if (systemd && (error as NodeJS.ErrnoException).code === "ENOENT") {
         systemdAvailable = false
-        runChild(claim, false, onEvent, onAsk).then(resolve, reject)
+        runChild(claim, false, onEvent, onAsk, onTakeover).then(resolve, reject)
       } else reject(error)
     })
     child.stdin.on("error", () => {}) // early termination is handled on close
@@ -186,9 +203,18 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
         }
         return null
       }
+      const onTakeover: TakeoverHandler = async first => {
+        if (first) await post("wait", { runId: claim.run.id, action: "captcha-start" })
+        const result = await post("wait", { runId: claim.run.id, action: "captcha-poll" })
+          .catch(() => null) as { action?: unknown; timeout?: boolean } | null
+        if (result?.action) return result.action
+        if (result?.timeout) return { type: "cancel" }
+        await sleep(2_000)
+        return null
+      }
       outcome = await execute(claim, event => {
         events = events.then(() => post("event", { runId: claim.run.id, ...event })).catch(() => {})
-      }, onAsk)
+      }, onAsk, onTakeover)
       await events
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 300) : "unknown error"

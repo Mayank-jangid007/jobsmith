@@ -1624,3 +1624,59 @@ test("closed job page pauses exactly, no retry loop (Task 73 audit)", async t =>
   assert.match(proof.pending.text, /closed or the position is filled/)
   assert.deepEqual(submissions, [])
 })
+
+test("captcha takeover: filled form stays open, user click solves, agent submits (Task 75)", async t => {
+  if (!await hasBrowser(t)) return
+  // Mayank 30 Dec 2026: captcha aaye to details bhari hui rahe, user bas
+  // captcha karke submit kare. Visible captcha on the form: agent fills
+  // everything first, streams the live page, user clicks the captcha
+  // there, presses Submit now, agent submits from the same page.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form method="post">${standard}
+      <div class="h-captcha" id="cap" style="position:absolute;left:100px;top:100px;width:300px;height:70px;background:#eee">
+        <iframe title="hCaptcha challenge" src="https://newassets.hcaptcha.com/captcha/v1/challenge" style="width:300px;height:70px;border:0"></iframe>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      let solved = false
+      document.querySelector("#cap").addEventListener("click", () => { solved = true })
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        if (!solved) { document.body.insertAdjacentHTML("beforeend", "<p>Complete the captcha</p>"); return }
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value, document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const actions: unknown[] = [
+    { type: "scroll", dy: -1200 },
+    { type: "click", x: 250 / 1280, y: 135 / 720 },
+    { type: "submit" },
+  ]
+  const events: string[] = []
+  deps.onEvent = (step, label, detail, screenshot) =>
+    events.push(step + " " + label + (screenshot ? " [shot]" : ""))
+  deps.takeoverAction = async () => (actions.shift() ?? null) as never
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions,
+    [JSON.stringify(["Sam Example", "sam@example.test", "resume.pdf"])])
+  assert.ok(events.some(e => e.startsWith("takeover ") && e.includes("[shot]")), events.join("\n"))
+})
+
+test("captcha takeover timeout: exact paused captcha, nothing submitted (Task 75)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t,
+    '<div class="h-captcha"><iframe title="hCaptcha challenge" ' +
+    'src="https://newassets.hcaptcha.com/captcha/v1/challenge" style="width:300px;height:70px;border:0"></iframe></div>')
+  deps.takeoverTimeoutMs = 400
+  deps.takeoverAction = async () => {
+    await new Promise(r => setTimeout(r, 100))
+    return null
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.state === "paused" && proof.pending.kind, "captcha")
+  assert.equal(submissions.length, 0)
+})

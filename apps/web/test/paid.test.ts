@@ -424,3 +424,22 @@ test("headcount window drops a stale cursor so new jobs arrive", () => {
   // No saved state reads the last three days, not a 30-day backlog.
   assert.equal(headcountWindow(undefined, now).since, "2026-12-27T03:30:00.000Z")
 })
+
+test("captcha takeover actions validated and bounded (Task 75)", async () => {
+  const { validateTakeoverAction, isLiveTakeover } = await import("../lib/paid/logic.ts")
+  assert.deepEqual(validateTakeoverAction({ type: "click", x: 0.5, y: 0.25 }), { type: "click", x: 0.5, y: 0.25 })
+  assert.equal(validateTakeoverAction({ type: "click", x: 2, y: 0.5 }), null)
+  assert.equal(validateTakeoverAction({ type: "click", x: "0.5", y: 0.5 }), null)
+  assert.deepEqual(validateTakeoverAction({ type: "scroll", dy: 99999 }), { type: "scroll", dy: 1200 })
+  assert.deepEqual(validateTakeoverAction({ type: "submit" }), { type: "submit" })
+  assert.deepEqual(validateTakeoverAction({ type: "cancel" }), { type: "cancel" })
+  // No text entry / script through the takeover channel, ever.
+  assert.equal(validateTakeoverAction({ type: "type", text: "password" }), null)
+  assert.equal(validateTakeoverAction({ type: "eval", code: "1" }), null)
+  assert.equal(validateTakeoverAction(null), null)
+  const live = { status: "submitting", claimedBy: "w1", takeoverUntil: new Date(Date.now() + 60_000) }
+  assert.equal(isLiveTakeover(live), true)
+  assert.equal(isLiveTakeover({ ...live, takeoverUntil: new Date(Date.now() - 1000) }), false)
+  assert.equal(isLiveTakeover({ ...live, status: "paused" }), false)
+  assert.equal(isLiveTakeover({ ...live, claimedBy: null }), false)
+})

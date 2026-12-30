@@ -305,12 +305,16 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - Paused/unconfirmed/failed entries can be stopped and removed from
   the tracker (two-step inline confirm, no browser popup) and failed
   or paused entries can retry the agent.
-- Captcha pause (30 Dec 2026): the tracker and the pause email tell the
-  user plainly that the application was NOT submitted and they must
-  apply themselves, with the official-form link shown. No "Done —
-  resume agent" / Retry for captcha: a captcha solved in the user's
-  browser does not transfer to the agent session, resuming only loops.
-  After applying themselves the user removes the entry.
+- Captcha takeover (Task 75, 30 Dec 2026): when a visible captcha is
+  on the form or blocks the submit, the agent first fills every detail,
+  then keeps that SAME filled page open for up to 10 minutes and
+  streams its viewport to the tracker. The signed-in owner clicks the
+  captcha on the live view (validated click/scroll/submit/cancel only -
+  no text entry, no script, never a password/OTP), presses Submit now,
+  and the agent submits from that page and reads the confirmation +
+  screenshot. Timeout/cancel/no live channel falls back to the paused
+  captcha outcome: NOT submitted, apply yourself on the official form.
+  The agent never solves a captcha itself.
 - Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
   captcha can reject the submit itself (Ashby: "There was a problem
   verifying this submission with CAPTCHA..."). That is a definite

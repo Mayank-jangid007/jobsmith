@@ -11,6 +11,7 @@ interface Run {
   waitingQuestion?: { text: string; options?: string[] }[] | null
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
+  takeoverShot?: string | null; takeoverUntil?: string | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -76,12 +77,14 @@ export function PaidPanel() {
     if (loaded && window.location.hash === "#tracker") tracker.current?.scrollIntoView()
   }, [loaded])
   const pending = state?.runs.some(run => ["queued", "claimed", "submitting"].includes(run.status))
+  const takeoverLive = state?.runs.some(run => ["claimed", "submitting"].includes(run.status) &&
+    !!run.takeoverUntil && new Date(run.takeoverUntil).getTime() > Date.now())
   useEffect(() => {
     if (!pending || busy) return
-    const timer = setInterval(() => { if (!document.hidden) void load(true) }, 4000)
+    const timer = setInterval(() => { if (!document.hidden) void load(true) }, takeoverLive ? 2000 : 4000)
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => { clearInterval(timer); clearInterval(tick) }
-  }, [pending, busy])
+  }, [pending, busy, takeoverLive])
 
   async function demoCheckout() {
     setBusy(true)
@@ -145,6 +148,17 @@ export function PaidPanel() {
     setQueueing(false)
     setBusy(false)
     if (result.kind !== "queued") void load(true)
+  }
+
+  async function captchaAction(run: Run, takeover: Record<string, unknown>) {
+    try {
+      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: run.id, action: "captcha-action", takeover }) })
+      const data = await response.json()
+      if (!response.ok) setMessage(data?.error || "Could not send that click. Check the tracker.")
+      else if (takeover.type === "submit") setMessage("Submitting from the filled form — watch the tracker for confirmation.")
+    } catch { setMessage("Click status unknown. Check the tracker before clicking again.") }
+    finally { void load(true) }
   }
 
   async function captchaDone(run: Run) {
@@ -279,6 +293,32 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
+              {["claimed","submitting"].includes(run.status) && !!run.takeoverUntil &&
+                new Date(run.takeoverUntil).getTime() > now && (
+                <div className="mt-3 rounded-xl border border-amber-400/60 p-3" role="alert">
+                  <p className="text-sm font-semibold text-amber-200">CAPTCHA — your details are already filled. Solve it here, then submit.</p>
+                  <p className="mt-1 text-sm text-amber-100/90">This is the agent&apos;s live filled form. Click the CAPTCHA directly on the view below (it refreshes every few seconds), use scroll if needed, then press Submit now. Do not type any password here.</p>
+                  {run.takeoverShot
+                    ? <button type="button" className="mt-2 block w-full cursor-pointer p-0" aria-label="Live filled form — click the CAPTCHA"
+                        onClick={event => {
+                          const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+                          void captchaAction(run, { type: "click",
+                            x: (event.clientX - rect.left) / rect.width,
+                            y: (event.clientY - rect.top) / rect.height })
+                        }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={run.takeoverShot} alt="Live view of your filled application form with CAPTCHA" className="w-full rounded-lg border border-neutral-700" />
+                      </button>
+                    : <p className="mt-2 text-sm text-neutral-300">Loading the live filled form…</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: -600 })}>Scroll up</button>
+                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: 600 })}>Scroll down</button>
+                    <button className="primary px-4 py-2" onClick={() => captchaAction(run, { type: "submit" })}>Submit now</button>
+                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "cancel" })}>Cancel</button>
+                  </div>
+                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted and you can apply yourself on the official form.</p>
+                </div>
+              )}
               {((run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login")) || captchaBlocked(run)) && (() => {
                 const notice = run.stopReason !== "login"
                   ? captchaNotice(run.company, run.title)
