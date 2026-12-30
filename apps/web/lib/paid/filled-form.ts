@@ -1,6 +1,6 @@
 // Filled official form inside Jobsmith (Mayank, 30 Dec 2026): the
 // middle path between the live-photo takeover (removed, Task 78) and
-// the bookmarklet/script paste (Task 77, normal users will not do it).
+// the bookmarklet paste (Task 77, normal users will not do it).
 // On CAPTCHA the agent stops; the tracker then opens the OFFICIAL
 // board form inside Jobsmith: our server fetches the official page
 // (allowlisted board hosts only), injects the same autofill that the
@@ -16,7 +16,7 @@
 // origin cannot fetch /api/paid/resume; the data in the page is the
 // owner's own profile/resume being submitted to that board anyway.
 // Honest limit: some boards/CAPTCHAs may refuse to run proxied
-// (domain checks) - the tracker keeps the bookmarklet/script and the
+// (domain checks) - the tracker keeps the bookmarklet and the
 // plain official link as fallback and never claims submitted.
 import { boardForUrl } from "./prefill.ts"
 

@@ -311,7 +311,7 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   page is held open, no live stream, no user clicks into the agent
   session. The tracker shows the captcha screenshot big in the notice
   box, says agent stopped / nothing submitted, and offers Open filled
-  form (official form + Jobsmith autofill bookmarklet/script fills the
+  form (official form + Jobsmith autofill bookmarklet fills the
   fields there; resume download + upload, captcha solve and submit are
   the user's). No Remove this job button in the captcha box
   (Task 81, Mayank's order; fallback stays). The agent never solves a

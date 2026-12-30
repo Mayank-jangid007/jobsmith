@@ -1755,3 +1755,15 @@ production build pass. Live refresh count recorded after deploy.
   Stop & remove from tracker below the card unchanged.
 - Verification: typecheck pass; full suite 219 tests, 158 pass,
   0 fail, 61 skip (no Chromium here).
+
+## Task 82 — remove Copy autofill script from fallback (30 Dec 2026)
+- Prompt: Mayank - Copy autofill script hatao, khali Open official
+  form wala rakho (bookmarklet ke saath). Model: Muse (subagent),
+  reasoning high.
+- Changed: fallback no longer renders Copy autofill script button or
+  its console-paste explanation; Open official form + Jobsmith
+  autofill bookmarklet steps stay. Script also removed from the
+  prefilled payload sent to the tracker (internal autofill generation
+  for the filled-form iframe unchanged).
+- Verification: typecheck pass; full suite 219 tests, 158 pass,
+  0 fail, 61 skip (no Chromium here).

@@ -457,8 +457,9 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   assert.equal(leverUrl.searchParams.get("email"), null)
   assert.equal(leverUrl.searchParams.get("lever-source"), "Jobsmith")
   assert.ok(lever.bookmarklet.startsWith("javascript:"))
-  assert.equal(decodeURIComponent(lever.bookmarklet.slice("javascript:".length)), lever.script)
-  assert.ok(!lever.script.includes("secret instruction"))
+  assert.equal("script" in lever, false)
+  const leverScript = decodeURIComponent(lever.bookmarklet.slice("javascript:".length))
+  assert.ok(!leverScript.includes("secret instruction"))
   assert.equal(prefilledApplyUrl("https://evil.example/apply", profile), null)
   assert.equal(prefilledApplyUrl("http://jobs.lever.co/a/b/apply", profile), null)
   assert.equal(prefilledApplyUrl("https://jobs.lever.co.evil.example/a/apply", profile), null)
@@ -514,7 +515,7 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   for (const el of els) if (!el.question) el.question = el.label
   const fakeWindow: El = { HTMLInputElement: class {}, HTMLTextAreaElement: class {} }
   const run = new Function("document", "window", "Event",
-    `return ${lever.script}`)
+    `return ${leverScript}`)
   const summary = run(fakeDocument, fakeWindow, class { type: string; constructor(type: string) { this.type = type } })
   assert.equal(byName("name").value, "Sam Example")
   assert.equal(byName("email").value, "sam@example.test")

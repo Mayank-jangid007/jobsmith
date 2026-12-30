@@ -16,10 +16,10 @@ export interface PrefillProfile {
 }
 export interface PrefilledLink {
   // Plain official apply URL. It opens EMPTY — fields are filled by
-  // running `bookmarklet`/`script` on that page, not by the link.
+  // running the `bookmarklet` on that page, not by the link.
   url: string; board: string; fields: string[]
   resumeFileName: string | null
-  bookmarklet: string; script: string
+  bookmarklet: string
 }
 
 const BOARDS: { host: RegExp; board: string }[] = [
@@ -244,7 +244,7 @@ export function prefilledApplyUrl(applyUrl: string, profile: PrefillProfile,
   if (!autofill) return null
   return { url: url.href, board: board.board, fields: autofill.fields,
     resumeFileName: profile.resumeFileName?.trim() || null,
-    bookmarklet: autofill.bookmarklet, script: autofill.script }
+    bookmarklet: autofill.bookmarklet }
 }
 
 // Owner-only resume download so the user can upload the exact file the

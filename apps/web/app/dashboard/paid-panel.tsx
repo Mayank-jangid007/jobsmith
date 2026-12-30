@@ -12,7 +12,7 @@ interface Run {
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
   prefilled?: { url: string; board: string; fields: string[];
-    resumeFileName: string | null; bookmarklet: string; script: string } | null
+    resumeFileName: string | null; bookmarklet: string } | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -51,17 +51,12 @@ function elapsed(createdAt: string|undefined, now: number){
 // The official board form opens here in a sandboxed iframe with
 // fields filled and the saved resume attached; the user checks,
 // solves the CAPTCHA and submits on the board's own form. The
-// bookmarklet/script + plain official link stay as fallback for
+// bookmarklet + plain official link stay as fallback for
 // boards that refuse to run inside Jobsmith.
 function FilledFormLink({ run }: { run: Run }) {
-  const [copied, setCopied] = useState(false)
   const [open, setOpen] = useState(false)
   if (!run.prefilled) return null
   const prefilled = run.prefilled
-  async function copyScript() {
-    try { await navigator.clipboard.writeText(prefilled.script); setCopied(true) }
-    catch { setCopied(false) }
-  }
   return (
     <div className="mt-2 rounded-lg border border-neutral-800 p-3">
       <p className="text-sm font-semibold">Open the filled form here</p>
@@ -104,15 +99,7 @@ function FilledFormLink({ run }: { run: Run }) {
         <div className="mt-2 flex flex-wrap gap-2">
           <a className="secondary px-4 py-2" href={prefilled.url}
             target="_blank" rel="noopener noreferrer">Open official form</a>
-          <button type="button" className="secondary px-4 py-2" onClick={copyScript}>
-            {copied ? "Autofill script copied ✓" : "Copy autofill script"}</button>
         </div>
-        <p className="mt-1 text-xs text-neutral-400">
-          No bookmarks bar? <strong>Copy autofill script</strong> copies the same
-          field-filling code. Open the official form, press Cmd+Option+J, type
-          allow pasting if Chrome asks, paste and press Enter — the fields fill
-          the same way. It never submits and never touches the CAPTCHA.
-        </p>
       </details>
     </div>
   )

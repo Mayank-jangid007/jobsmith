@@ -23,7 +23,7 @@ async function loadQueue(request: Request) {
   await ensureWaitingColumns(db)
   const rows = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   // Filled-form autofill per run: owner's own profile + saved answers
-  // as a bookmarklet/script for the official form (boards ignore URL
+  // as a bookmarklet for the official form (boards ignore URL
   // parameters - Lever opened empty live). Resume cannot travel in a
   // link - tracker says so and offers the download.
   const [profile] = await db.select({ name: profiles.name, email: profiles.email,
