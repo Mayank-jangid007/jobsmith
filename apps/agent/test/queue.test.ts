@@ -116,7 +116,7 @@ test("huge screenshot EVENT line split across pipe chunks is reassembled, not dr
   assert.deepEqual(tail, ["EVENT:{\"step\":\"paused\"}"])
 })
 
-test("takeover frames coalesce to the newest; proof never waits behind stale frames", async () => {
+test("events post in order; screenshot proof is never overtaken", async () => {
   const { eventPoster } = await import("../src/queue-worker.ts")
   const sent: string[] = []
   let release!: () => void
@@ -127,11 +127,10 @@ test("takeover frames coalesce to the newest; proof never waits behind stale fra
     sent.push(step + ((event as { n?: number }).n ?? ""))
   })
   poster.push({ step: "agent-started" })
-  poster.push({ step: "takeover", n: 1 })
-  poster.push({ step: "takeover", n: 2 })
-  poster.push({ step: "takeover", n: 3 })
+  poster.push({ step: "check", n: 1 })
+  poster.push({ step: "check", n: 2 })
   poster.push({ step: "screenshot" })
   release()
   await poster.drain()
-  assert.deepEqual(sent, ["agent-started", "takeover3", "screenshot"])
+  assert.deepEqual(sent, ["agent-started", "check1", "check2", "screenshot"])
 })

@@ -15,16 +15,6 @@ export async function POST(request: Request) {
   const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
   const event = cleanActivityEvent(body)
   if (!runId || !workerId || !event) return NextResponse.json({ error: "Valid runId, workerId and step are required" }, { status: 400 })
-  // Live takeover viewport: latest frame only in its own column, never
-  // the activity thread (a frame every few seconds would flood it).
-  if (event.step === "takeover") {
-    await ensureWaitingColumns(db)
-    if (event.screenshot) await db.update(applicationRuns)
-      .set({ takeoverShot: event.screenshot, updatedAt: new Date() })
-      .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId),
-        inArray(applicationRuns.status, ["claimed", "submitting"]))).catch(() => {})
-    return NextResponse.json({ ok: true })
-  }
   await appendActivity(db, runId, event, workerId)
   // "Submitting" must be a real run status, not only an activity line:
   // the tracker step bar reads status, so step 3 never showed while the

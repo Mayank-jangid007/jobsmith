@@ -139,9 +139,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     }
     return false
   })()
-  // allowCaptcha: the takeover flow fills every detail first and only
-  // then hands the SAME filled page to the user for the captcha, so a
-  // visible challenge must not stop planning/filling (30 Dec 2026).
+  // allowCaptcha stays false in production (30 Dec 2026): a visible
+  // challenge stops the agent at once; the tracker shows the captcha
+  // screenshot plus the filled-form link for the user to finish.
   if (!expected.allowCaptcha && (challengeText || captchaElements.some(visibleChallenge))) {
     return pause({ kind: "captcha", text: "Complete the CAPTCHA on the company board." })
   }
@@ -977,13 +977,8 @@ export function expandedCaptchaChallenge(): string | null {
   return null
 }
 
-// Captcha takeover framing, serialized. The first live Hevo view put
-// the challenge below/outside the streamed viewport and the user's
-// Scroll buttons appeared dead (wheel events land on the fixed captcha
-// iframe, not the page). Measure the largest rendered captcha surface;
-// when asked, scroll it to the exact centre of the viewport so the
-// whole grid/checkbox is in the screenshot the user clicks. The agent
-// only frames it - the user ticks/solves it.
+// Captcha framing for the stop screenshot, serialized: centre the
+// largest rendered captcha surface so the proof screenshot shows it.
 export function captchaChallengeView(center: boolean): {
   found: boolean; signature: string; scrollY: number
   left: number; top: number; width: number; height: number
@@ -1035,14 +1030,3 @@ export function captchaChallengeView(center: boolean): {
       r.right <= viewportWidth && r.bottom <= viewportHeight }
 }
 
-// Reliable takeover scroll, serialized: scroll the document itself.
-// page.mouse.wheel() alone did nothing live when the pointer sat over
-// the fixed captcha iframe. Returns the new scroll position so the
-// tracker frame proves the page actually moved.
-export function scrollTakeoverPage(dy: number): number {
-  const before = window.scrollY
-  window.scrollBy(0, dy)
-  if (window.scrollY === before && document.scrollingElement)
-    document.scrollingElement.scrollTop += dy
-  return Math.round(window.scrollY)
-}

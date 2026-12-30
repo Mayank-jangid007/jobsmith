@@ -131,12 +131,6 @@ export const applicationRuns = pgTable("application_run", {
   waitingQuestion: jsonb("waitingQuestion").$type<{ text: string; options?: string[] }[] | null>(),
   waitingAnswers: jsonb("waitingAnswers").$type<{ question: string; answer: string }[] | null>(),
   waitingUntil: timestamp("waitingUntil", { mode: "date" }),
-  // Captcha takeover: agent holds the filled page open; takeoverShot is
-  // the latest live viewport, takeoverActions the validated user
-  // click/scroll/submit queue not yet consumed by the agent.
-  takeoverShot: text("takeoverShot"),
-  takeoverActions: jsonb("takeoverActions").$type<unknown[] | null>(),
-  takeoverUntil: timestamp("takeoverUntil", { mode: "date" }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 }, table => [

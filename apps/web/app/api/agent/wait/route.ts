@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { and, eq, inArray } from "drizzle-orm"
-import { secretMatches, validateTakeoverAction, validateWorkerOutcome } from "../../../../lib/paid/logic"
+import { secretMatches, validateWorkerOutcome } from "../../../../lib/paid/logic"
 import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { appendActivity, ensureWaitingColumns } from "../../../../lib/paid/activity"
@@ -25,56 +25,6 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
   if (!runId || !workerId) return NextResponse.json({ error: "Valid runId and workerId are required" }, { status: 400 })
-
-  // Captcha takeover: agent holds the filled page open. captcha-start
-  // registers the live window on the claimed run (10 min, same bound as
-  // question wait); captcha-poll delivers one validated user action.
-  if (body.action === "captcha-start") {
-    const [updated] = await db.update(applicationRuns).set({
-      takeoverUntil: new Date(Date.now() + WAIT_MS), takeoverActions: [],
-      stopReason: "captcha", pendingQuestion: "Solve the CAPTCHA on the filled form in the tracker, then press Submit now.",
-      updatedAt: new Date(),
-    }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId),
-      inArray(applicationRuns.status, ["claimed", "submitting"]))).returning()
-    if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
-    await appendActivity(db, runId, {
-      at: new Date().toISOString(), step: "waiting",
-      label: "CAPTCHA — solve it on the filled form",
-      detail: "Your details are already filled. Click the CAPTCHA in the live view in the tracker, then press Submit now. The form will not restart.",
-    }, workerId).catch(() => {})
-    const emailKind = emailKindForOutcome("paused", "captcha", Boolean(updated.pauseNotifiedAt))
-    if (emailKind) {
-      const sent = await notifyAgentEmail({
-        userId: updated.userId, company: updated.company, title: updated.title,
-        kind: emailKind, applyUrl: updated.applyUrl,
-        detail: "A CAPTCHA appeared on the filled form. Open the tracker, solve it on the live filled form, then press Submit now.",
-      })
-      if (sent) await db.update(applicationRuns).set({ pauseNotifiedAt: new Date() })
-        .where(eq(applicationRuns.id, runId)).catch(() => {})
-    }
-    return NextResponse.json({ ok: true, takeoverUntil: updated.takeoverUntil })
-  }
-  if (body.action === "captcha-poll") {
-    const [run] = await db.select().from(applicationRuns)
-      .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId))).limit(1)
-    if (!run) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
-    const queued = Array.isArray(run.takeoverActions) ? run.takeoverActions : []
-    if (queued.length) {
-      const [next, ...rest] = queued
-      await db.update(applicationRuns).set({ takeoverActions: rest, updatedAt: new Date() })
-        .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId)))
-      const action = validateTakeoverAction(next)
-      if (action?.type === "submit" || action?.type === "cancel")
-        await db.update(applicationRuns).set({
-          takeoverUntil: null, takeoverActions: null, takeoverShot: null,
-          stopReason: null, pendingQuestion: null, updatedAt: new Date(),
-        }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId))).catch(() => {})
-      return NextResponse.json({ action })
-    }
-    if (!run.takeoverUntil || run.takeoverUntil.getTime() <= Date.now())
-      return NextResponse.json({ timeout: true })
-    return NextResponse.json({ waiting: true })
-  }
 
   if (body.action === "poll") {
     const [run] = await db.select().from(applicationRuns)

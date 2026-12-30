@@ -305,36 +305,22 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - Paused/unconfirmed/failed entries can be stopped and removed from
   the tracker (two-step inline confirm, no browser popup) and failed
   or paused entries can retry the agent.
-- Captcha takeover (Task 75, 30 Dec 2026): when a visible captcha is
-  on the form or blocks the submit, the agent first fills every detail,
-  then keeps that SAME filled page open for up to 10 minutes and
-  streams its viewport to the tracker. The signed-in owner clicks the
-  captcha on the live view (validated click/scroll/submit/cancel only -
-  no text entry, no script, never a password/OTP), presses Submit now,
-  and the agent submits from that page and reads the confirmation +
-  screenshot. Timeout/cancel/no live channel falls back to the paused
-  captcha outcome: NOT submitted, apply yourself on the official form.
-  The agent never solves a captcha itself.
-- Captcha takeover framing (Task 76, Hevo live 30 Dec 2026): the user
-  could not see the captcha in the live view and Scroll up/down did
-  nothing. The stream viewport is 1280x900 (an expanded grid is ~720px
-  tall) and the agent centres the largest rendered captcha surface in
-  it before every frame - on first appearance, when a click opens a
-  new grid, or whenever it is not fully visible - unless the user just
-  scrolled on purpose (20s grace). Scroll actions scroll the document
-  itself, never mouse.wheel over the fixed captcha iframe. Clicks map
-  against the image box exactly. Only the newest stream frame is ever
-  queued (stale frames are dropped, proof events never wait behind
-  them), the tracker polls the live view every second, scrolls the
-  takeover panel into view when it opens, and Submit now stays in a
-  sticky bar above the view. Every fill-time inspect allows a visible
-  captcha when takeover is available, so details fill first.
+- Captcha stop (Task 78, 30 Dec 2026, replaces the Task 75/76 live
+  takeover - Mayank removed the live photo view): the moment a visible
+  captcha is on the form or blocks the submit, the agent stops. No
+  page is held open, no live stream, no user clicks into the agent
+  session. The tracker shows the captcha screenshot big in the notice
+  box, says agent stopped / nothing submitted, and offers Open filled
+  form (official form + Jobsmith autofill bookmarklet/script fills the
+  fields there; resume download + upload, captcha solve and submit are
+  the user's) with Remove this job below it. The agent never solves a
+  captcha itself.
 - Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
   captcha can reject the submit itself (Ashby: "There was a problem
   verifying this submission with CAPTCHA..."). That is a definite
   not-submitted: the agent pauses as `captcha` with the board's exact
   error, submit-check proof and screenshot, so the tracker shows the
-  "Apply yourself" button - never generic unconfirmed with no button.
+  Open filled form box - never generic unconfirmed with no button.
   The "protected by reCAPTCHA" footer alone never matches. Old
   unconfirmed entries whose activity thread carries that error also
   show the apply-yourself box (`captchaBlocked` in approval.ts).

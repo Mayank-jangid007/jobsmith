@@ -55,12 +55,14 @@ export function mergeRuns<T extends { id: string }>(current: T[], added: QueuedR
 // plainly to apply themselves and give them the official-form link.
 export function captchaNotice(company: string, title: string) {
   return {
-    heading: "CAPTCHA appeared — you need to apply yourself",
+    heading: "CAPTCHA appeared — agent stopped, nothing submitted",
     body: `The agent was filling the form for ${title} (${company}), but the company site showed a CAPTCHA. ` +
-      "The agent cannot solve a CAPTCHA, so this application was not submitted. " +
-      "Apply yourself using the link below — that is the official form. " +
-      "After applying, remove this entry from the tracker (Stop & remove) so the agent does not run it again.",
-    linkLabel: "Apply yourself — open the official form",
+      "The agent cannot solve a CAPTCHA, so it stopped and this application was not submitted. " +
+      "The CAPTCHA screenshot is in the activity above. Press Open filled form below, " +
+      "run the Jobsmith autofill bookmark on the official form so your details fill in, " +
+      "upload your resume, solve the CAPTCHA and submit yourself. " +
+      "After applying, remove this job below so the agent does not run it again.",
+    linkLabel: "Open filled form",
   }
 }
 
@@ -146,11 +148,3 @@ export function latestScreenshot(run: {
 // normalized against the IMAGE box itself (not its button wrapper,
 // whose inline-image baseline gap shifted clicks down a few px -
 // enough to miss a photo tile edge). Clamped to the viewport.
-export function takeoverClickPoint(clientX: number, clientY: number,
-  rect: { left: number; top: number; width: number; height: number }) {
-  if (!rect.width || !rect.height) return null
-  return {
-    x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
-    y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
-  }
-}

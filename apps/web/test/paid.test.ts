@@ -298,14 +298,14 @@ test("agent emails: only first question pause and submitted, two per application
   assert.match(mail.html, /Thank you for applying/)
 })
 
-test("captcha pause tells the user to apply themselves, with the link", async () => {
+test("captcha pause: agent stopped, Open filled form, remove job (Task 78)", async () => {
   const { captchaNotice } = await import("../lib/paid/approval.ts")
   const { agentEmail } = await import("../lib/paid/email-rule.ts")
   const notice = captchaNotice("Acme", "Frontend Developer")
-  assert.match(notice.heading, /apply yourself/)
+  assert.match(notice.heading, /agent stopped, nothing submitted/)
   assert.match(notice.body, /was not submitted/)
-  assert.match(notice.body, /Apply yourself using the link below/)
-  assert.match(notice.linkLabel, /Apply yourself/)
+  assert.match(notice.body, /Open filled form/)
+  assert.equal(notice.linkLabel, "Open filled form")
   const mail = agentEmail(
     { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "captcha",
       detail: "Complete the CAPTCHA on the company board.",
@@ -425,30 +425,14 @@ test("headcount window drops a stale cursor so new jobs arrive", () => {
   assert.equal(headcountWindow(undefined, now).since, "2026-12-27T03:30:00.000Z")
 })
 
-test("captcha takeover actions validated and bounded (Task 75)", async () => {
-  const { validateTakeoverAction, isLiveTakeover } = await import("../lib/paid/logic.ts")
-  assert.deepEqual(validateTakeoverAction({ type: "click", x: 0.5, y: 0.25 }), { type: "click", x: 0.5, y: 0.25 })
-  assert.equal(validateTakeoverAction({ type: "click", x: 2, y: 0.5 }), null)
-  assert.equal(validateTakeoverAction({ type: "click", x: "0.5", y: 0.5 }), null)
-  assert.deepEqual(validateTakeoverAction({ type: "scroll", dy: 99999 }), { type: "scroll", dy: 1200 })
-  assert.deepEqual(validateTakeoverAction({ type: "submit" }), { type: "submit" })
-  assert.deepEqual(validateTakeoverAction({ type: "cancel" }), { type: "cancel" })
-  // No text entry / script through the takeover channel, ever.
-  assert.equal(validateTakeoverAction({ type: "type", text: "password" }), null)
-  assert.equal(validateTakeoverAction({ type: "eval", code: "1" }), null)
-  assert.equal(validateTakeoverAction(null), null)
-  const live = { status: "submitting", claimedBy: "w1", takeoverUntil: new Date(Date.now() + 60_000) }
-  assert.equal(isLiveTakeover(live), true)
-  assert.equal(isLiveTakeover({ ...live, takeoverUntil: new Date(Date.now() - 1000) }), false)
-  assert.equal(isLiveTakeover({ ...live, status: "paused" }), false)
-  assert.equal(isLiveTakeover({ ...live, claimedBy: null }), false)
-  const { takeoverClickPoint } = await import("../lib/paid/approval.ts")
-  const rect = { left: 100, top: 200, width: 640, height: 450 }
-  assert.deepEqual(takeoverClickPoint(100, 200, rect), { x: 0, y: 0 })
-  assert.deepEqual(takeoverClickPoint(420, 425, rect), { x: 0.5, y: 0.5 })
-  assert.deepEqual(takeoverClickPoint(740, 650, rect), { x: 1, y: 1 })
-  assert.deepEqual(takeoverClickPoint(0, 9999, rect), { x: 0, y: 1 })
-  assert.equal(takeoverClickPoint(10, 10, { left: 0, top: 0, width: 0, height: 10 }), null)
+test("captcha notice: agent stopped, screenshot, Open filled form, remove job (Task 78)", async () => {
+  const { captchaNotice } = await import("../lib/paid/approval.ts")
+  const notice = captchaNotice("Hevo Data", "SDE I")
+  assert.match(notice.heading, /agent stopped, nothing submitted/)
+  assert.match(notice.body, /CAPTCHA screenshot/)
+  assert.match(notice.body, /Open filled form/)
+  assert.match(notice.body, /remove this job below/)
+  assert.equal(notice.linkLabel, "Open filled form")
 })
 
 test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async () => {

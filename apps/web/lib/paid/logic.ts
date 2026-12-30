@@ -307,33 +307,3 @@ export function nextUserJob<T extends { userId: string; last: Date | null }>(row
     .sort((a, b) => (a.last?.getTime() ?? 0) - (b.last?.getTime() ?? 0))[0]
 }
 
-// Captcha takeover actions (Mayank, 30 Dec 2026): the user solves the
-// captcha by clicking the live filled-form view in the tracker. Only
-// bounded click/scroll/submit/cancel ever reach the agent page - no
-// arbitrary script, no text entry (password/OTP can never be typed
-// through this channel), coordinates normalized to the viewport.
-export type TakeoverAction =
-  | { type: "click"; x: number; y: number }
-  | { type: "scroll"; dy: number }
-  | { type: "center" }
-  | { type: "submit" }
-  | { type: "cancel" }
-export function validateTakeoverAction(value: unknown): TakeoverAction | null {
-  const a = value as Record<string, unknown> | null
-  if (!a || typeof a !== "object") return null
-  if (a.type === "submit" || a.type === "cancel" || a.type === "center")
-    return { type: a.type }
-  if (a.type === "scroll" && typeof a.dy === "number" && Number.isFinite(a.dy))
-    return { type: "scroll", dy: Math.max(-1200, Math.min(1200, Math.round(a.dy))) }
-  if (a.type === "click" && typeof a.x === "number" && typeof a.y === "number" &&
-      Number.isFinite(a.x) && Number.isFinite(a.y) &&
-      a.x >= 0 && a.x <= 1 && a.y >= 0 && a.y <= 1)
-    return { type: "click", x: a.x, y: a.y }
-  return null
-}
-export function isLiveTakeover(run: {
-  status: string; claimedBy?: string | null; takeoverUntil?: Date | string | null
-}, now = Date.now()) {
-  return ["claimed", "submitting"].includes(run.status) && !!run.claimedBy &&
-    !!run.takeoverUntil && new Date(run.takeoverUntil).getTime() > now
-}

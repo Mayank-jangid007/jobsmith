@@ -57,7 +57,7 @@ export async function POST(request: Request) {
   if (run) {
     const entitlement = await entitlementFor(run.userId)
     if (!entitlement.active) return NextResponse.json({ run: null })
-    const [claimed] = await db.update(applicationRuns).set({ status: "claimed", claimedBy: workerId, claimedAt: new Date(), updatedAt: new Date(), waitingQuestion: null, waitingAnswers: null, waitingUntil: null, takeoverShot: null, takeoverActions: null, takeoverUntil: null })
+    const [claimed] = await db.update(applicationRuns).set({ status: "claimed", claimedBy: workerId, claimedAt: new Date(), updatedAt: new Date(), waitingQuestion: null, waitingAnswers: null, waitingUntil: null })
       .where(and(eq(runs.id, run.id), eq(runs.status, "queued"))).returning()
     if (!claimed) return NextResponse.json({ run: null })
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)

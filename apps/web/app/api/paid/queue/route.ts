@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
-import { isLiveTakeover, isLiveWaiting, isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume, validateTakeoverAction } from "../../../../lib/paid/logic"
+import { isLiveWaiting, isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
@@ -22,9 +22,10 @@ async function loadQueue(request: Request) {
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
   const rows = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
-  // Prefilled official link per run (captcha alternative to the live
-  // takeover): owner's own profile + saved answers in board URL
-  // parameters. Resume file cannot travel in a URL - tracker says so.
+  // Filled-form autofill per run: owner's own profile + saved answers
+  // as a bookmarklet/script for the official form (boards ignore URL
+  // parameters - Lever opened empty live). Resume cannot travel in a
+  // link - tracker says so and offers the download.
   const [profile] = await db.select({ name: profiles.name, email: profiles.email,
     phone: profiles.phone, location: profiles.location, links: profiles.links,
     resumeFileName: profiles.resumeFileName })
@@ -55,23 +56,6 @@ async function resumeApplication(request: Request) {
   await ensureWaitingColumns(db)
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
-  if (body.action === "captcha-action") {
-    // User solving the captcha on the agent's live filled page. Only
-    // the signed-in owner of a live takeover run, only validated
-    // click/scroll/submit/cancel, queue bounded.
-    const action = validateTakeoverAction(body.takeover)
-    if (!action) return NextResponse.json({ error: "Invalid takeover action." }, { status: 400 })
-    const [run] = await db.select().from(applicationRuns)
-      .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
-    if (!run || !isLiveTakeover(run))
-      return NextResponse.json({ error: "This filled form is no longer open. Apply yourself on the official form." }, { status: 409 })
-    const queued = Array.isArray(run.takeoverActions) ? run.takeoverActions : []
-    if (queued.length >= 20) return NextResponse.json({ error: "Too many clicks queued; wait a moment." }, { status: 429 })
-    await db.update(applicationRuns)
-      .set({ takeoverActions: [...queued, action], updatedAt: new Date() })
-      .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id)))
-    return NextResponse.json({ ok: true })
-  }
   if (body.action === "remove") {
     const removed = await db.execute(sql`
       DELETE FROM application_run WHERE id = ${runId} AND "userId" = ${user.id}

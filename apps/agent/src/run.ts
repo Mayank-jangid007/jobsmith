@@ -23,7 +23,7 @@ interface Claimed {
 export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
 
 export async function execute(claimed: Claim, offline?: Required<Pick<Dependencies, "serveOffline" | "getBrowser">>,
-  askUser?: Dependencies["askUser"], takeoverAction?: Dependencies["takeoverAction"]) {
+  askUser?: Dependencies["askUser"]) {
   const run = claimed.run
   const profile = claimed.profile ?? {}
   const name = profile.name?.trim() ?? ""
@@ -65,7 +65,7 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
     },
     saved: claimed.savedAnswers ?? [],
   }, {
-    tracker, ...offline, askUser, takeoverAction,
+    tracker, ...offline, askUser,
     onEvent: (step, label, detail, screenshot) =>
       console.error("EVENT:" + JSON.stringify({ step, label, detail, screenshot })),
     entitlement: async () => claimed.entitlement ?? null,
@@ -92,7 +92,6 @@ if (import.meta.main) {
     const lines: string[] = []
     const waiters: ((line: string) => void)[] = []
     const pendingAsks = new Map<string, (pairs: { question: string; answer: string }[] | null) => void>()
-    const pendingTakeovers = new Map<string, (action: unknown) => void>()
     process.stdin.on("data", chunk => {
       buffer += chunk
       let at: number
@@ -112,15 +111,10 @@ if (import.meta.main) {
       for (;;) {
         const line = await nextLine()
         try {
-          const msg = JSON.parse(line) as { askId?: string; answers?: { question: string; answer: string }[] | null
-            takeoverId?: string; action?: unknown }
+          const msg = JSON.parse(line) as { askId?: string; answers?: { question: string; answer: string }[] | null }
           if (msg.askId && pendingAsks.has(msg.askId)) {
             pendingAsks.get(msg.askId)!(msg.answers ?? null)
             pendingAsks.delete(msg.askId)
-          }
-          if (msg.takeoverId && pendingTakeovers.has(msg.takeoverId)) {
-            pendingTakeovers.get(msg.takeoverId)!(msg.action ?? null)
-            pendingTakeovers.delete(msg.takeoverId)
           }
         } catch { /* malformed answer line */ }
       }
@@ -132,15 +126,8 @@ if (import.meta.main) {
         pendingAsks.set(id, resolve)
         console.error("ASK:" + JSON.stringify({ id, questions }))
       })
-    let takeoverSeq = 0
-    const takeoverAction = (first: boolean) =>
-      new Promise<never>(resolve => {
-        const id = "takeover" + (++takeoverSeq)
-        pendingTakeovers.set(id, resolve as (action: unknown) => void)
-        console.error("TAKEOVER:" + JSON.stringify({ id, first }))
-      })
     console.error("STAGE:applying")
-    process.stdout.write(JSON.stringify(await execute(JSON.parse(payload), undefined, askUser, takeoverAction)))
+    process.stdout.write(JSON.stringify(await execute(JSON.parse(payload), undefined, askUser)))
     console.error("STAGE:done")
   } catch (error) {
     console.error("STAGE:failed " + (error instanceof Error ? error.message.slice(0, 300) : "unknown"))

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, takeoverClickPoint, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -11,7 +11,6 @@ interface Run {
   waitingQuestion?: { text: string; options?: string[] }[] | null
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
-  takeoverShot?: string | null; takeoverUntil?: string | null
   prefilled?: { url: string; board: string; fields: string[];
     resumeFileName: string | null; bookmarklet: string; script: string } | null
   applyUrl: string
@@ -47,7 +46,7 @@ function elapsed(createdAt: string|undefined, now: number){
   return `${Math.floor(m/60)}h ${m%60}m ago`
 }
 
-// Alternative to the live view. The official form link opens EMPTY
+// Open filled form. The official form link opens EMPTY
 // (Lever and other boards ignore field values in the URL - verified
 // live 30 Dec 2026), so fields are filled by a one-click autofill
 // bookmark the user runs on the official form itself. Resume file
@@ -77,7 +76,7 @@ function FilledFormLink({ run }: { run: Run }) {
       </ol>
       <div className="mt-2 flex flex-wrap gap-2">
         <a className="secondary px-4 py-2" href={prefilled.url}
-          target="_blank" rel="noopener noreferrer">Open official form</a>
+          target="_blank" rel="noopener noreferrer">Open filled form</a>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
         <button type="button" className="secondary px-4 py-2" onClick={copyScript}>
           {copied ? "Autofill script copied ✓" : "Copy autofill script"}</button>
@@ -103,7 +102,6 @@ export function PaidPanel() {
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const [now, setNow] = useState(Date.now())
   const tracker = useRef<HTMLDivElement>(null)
-  const takeoverSeen = useRef<Set<string>>(new Set())
 
   const latest = useRef(0)
   async function load(trackerOnly = false) {
@@ -123,27 +121,12 @@ export function PaidPanel() {
     if (loaded && window.location.hash === "#tracker") tracker.current?.scrollIntoView()
   }, [loaded])
   const pending = state?.runs.some(run => ["queued", "claimed", "submitting"].includes(run.status))
-  const takeoverLive = state?.runs.some(run => ["claimed", "submitting"].includes(run.status) &&
-    !!run.takeoverUntil && new Date(run.takeoverUntil).getTime() > Date.now())
-  useEffect(() => {
-    // Bring the live captcha view to the user the moment it opens;
-    // it sat below the activity thread and looked like nothing came.
-    for (const run of state?.runs ?? []) {
-      if (!["claimed", "submitting"].includes(run.status) || !run.takeoverUntil ||
-          new Date(run.takeoverUntil).getTime() <= Date.now()) continue
-      const key = run.id + run.takeoverUntil
-      if (takeoverSeen.current.has(key)) continue
-      takeoverSeen.current.add(key)
-      document.getElementById("captcha-takeover-" + run.id)
-        ?.scrollIntoView({ block: "start", behavior: "smooth" })
-    }
-  }, [state])
   useEffect(() => {
     if (!pending || busy) return
-    const timer = setInterval(() => { if (!document.hidden) void load(true) }, takeoverLive ? 1000 : 4000)
+    const timer = setInterval(() => { if (!document.hidden) void load(true) }, 4000)
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => { clearInterval(timer); clearInterval(tick) }
-  }, [pending, busy, takeoverLive])
+  }, [pending, busy])
 
   async function demoCheckout() {
     setBusy(true)
@@ -207,17 +190,6 @@ export function PaidPanel() {
     setQueueing(false)
     setBusy(false)
     if (result.kind !== "queued") void load(true)
-  }
-
-  async function captchaAction(run: Run, takeover: Record<string, unknown>) {
-    try {
-      const response = await fetch("/api/paid/queue", { method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runId: run.id, action: "captcha-action", takeover }) })
-      const data = await response.json()
-      if (!response.ok) setMessage(data?.error || "Could not send that click. Check the tracker.")
-      else if (takeover.type === "submit") setMessage("Submitting from the filled form — watch the tracker for confirmation.")
-    } catch { setMessage("Click status unknown. Check the tracker before clicking again.") }
-    finally { void load(true) }
   }
 
   async function captchaDone(run: Run) {
@@ -352,34 +324,6 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {["claimed","submitting"].includes(run.status) && !!run.takeoverUntil &&
-                new Date(run.takeoverUntil).getTime() > now && (
-                <div id={"captcha-takeover-" + run.id} className="mt-3 rounded-xl border border-amber-400/60 p-3" role="alert">
-                  <p className="text-sm font-semibold text-amber-200">CAPTCHA — your details are already filled. Solve it here, then submit.</p>
-                  <p className="mt-1 text-sm text-amber-100/90">Tick the checkbox or click the photo tiles directly on the live view below — the CAPTCHA is centred in it. Then press Submit now. Do not type any password here.</p>
-                  <div className="sticky top-2 z-10 mt-2 flex flex-wrap gap-2 rounded-lg bg-neutral-950/95 p-2">
-                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: -600 })}>Scroll up</button>
-                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "scroll", dy: 600 })}>Scroll down</button>
-                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "center" })}>Centre CAPTCHA</button>
-                    <button className="primary px-4 py-2" onClick={() => captchaAction(run, { type: "submit" })}>Submit now</button>
-                    <button className="secondary px-4 py-2" onClick={() => captchaAction(run, { type: "cancel" })}>Cancel</button>
-                  </div>
-                  {run.takeoverShot
-                    ? <button type="button" className="mt-2 block w-full cursor-pointer p-0 leading-none" aria-label="Live filled form — click the CAPTCHA"
-                        onClick={event => {
-                          const img = event.currentTarget.querySelector("img")
-                          const point = img && takeoverClickPoint(event.clientX, event.clientY,
-                            img.getBoundingClientRect())
-                          if (point) void captchaAction(run, { type: "click", ...point })
-                        }}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={run.takeoverShot} alt="Live view of your filled application form with CAPTCHA" draggable={false} className="block w-full select-none rounded-lg border border-neutral-700" />
-                      </button>
-                    : <p className="mt-2 text-sm text-neutral-300">Loading the live filled form…</p>}
-                  <p className="mt-2 text-xs text-neutral-400">This filled page stays open for about 10 minutes. If it expires, nothing is submitted. Or fill the official form yourself:</p>
-                  <FilledFormLink run={run} />
-                </div>
-              )}
               {((run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login")) || captchaBlocked(run)) && (() => {
                 const notice = run.stopReason !== "login"
                   ? captchaNotice(run.company, run.title)
@@ -388,11 +332,26 @@ export function PaidPanel() {
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3" role="alert">
                   <p className="text-sm font-semibold text-amber-200">{notice.heading}</p>
                   <p className="mt-1 text-sm text-amber-100/90">{notice.body}</p>
+                  {run.stopReason !== "login" && latestScreenshot(run) && (
+                    <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={latestScreenshot(run)} alt="CAPTCHA screenshot where the agent stopped" className="mt-2 w-full rounded-lg border border-neutral-700" />
+                      <span className="mt-1 block text-xs text-neutral-400">CAPTCHA screenshot — tap to open full size</span>
+                    </a>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">{notice.linkLabel}</a>
                     <span className="break-all text-xs text-neutral-400">{run.applyUrl}</span>
                   </div>
                   <FilledFormLink run={run} />
+                  {["paused","unconfirmed","failed"].includes(run.status) && (
+                    <div className="mt-3 flex justify-end">
+                      <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
+                        {confirmRemove === run.id ? "Confirm remove — delete this job" : "Remove this job"}
+                      </button>
+                      {confirmRemove === run.id && <button className="ml-3 text-sm underline" onClick={() => setConfirmRemove(null)}>Cancel</button>}
+                    </div>
+                  )}
                 </div>
                 )
               })()}
@@ -400,7 +359,7 @@ export function PaidPanel() {
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
                   <p className="text-sm text-amber-200">The agent stopped here: {run.pendingQuestion || run.stopReason}. Open the official form and complete this step, then tell us here and the agent will retry.</p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
+                    <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open filled form</a>
                     <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>
                   </div>
                 </div>

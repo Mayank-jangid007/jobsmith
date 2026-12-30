@@ -1701,3 +1701,23 @@ production build pass. Live refresh count recorded after deploy.
   Typecheck pass, full suite 219 tests (157 pass, 62 skip, 0 fail),
   production build pass. Live Lever click by Mayank is the remaining
   proof - not claimed until he runs it.
+## 2026-12-30 — Task 78 remove live captcha takeover, stop + screenshot + Open filled form
+- Prompt: Mayank - live photo wala feature remove; captcha aate hi
+  agent band, captcha screenshot show, bole Open filled form, niche
+  remove job button. Open filled form = Task 77 autofill bookmarklet.
+- Removed: agent captchaTakeover stream/click/scroll/submit channel
+  (index/run/queue-worker), tracker live view + Scroll/Centre/Submit
+  now/Cancel, captcha-start/poll + captcha-action APIs, takeover
+  validators/click mapping, takeover DB columns from schema (orphaned
+  columns in prod DB are harmless), frame coalescing.
+- Now: visible captcha pre-submit or post-submit rejection stops the
+  agent at once (allowCaptcha false everywhere), captcha centred for
+  the proof screenshot, paused captcha outcome with exact "Open the
+  filled form" wording. Tracker notice box: heading agent stopped /
+  nothing submitted, captcha screenshot big (tap full size), Open
+  filled form button + autofill bookmarklet/script + resume download,
+  Remove this job below (two-step confirm).
+- Verification: typecheck pass; full suite 218 tests, 157 pass,
+  61 skip (no Chromium on this machine, browser fixtures skipped -
+  new captcha-stop fixture is in that set), 0 fail; production build
+  pass. Live proof = next captcha job after Railway+Vercel deploy.
