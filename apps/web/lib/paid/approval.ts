@@ -58,10 +58,9 @@ export function captchaNotice(company: string, title: string) {
     heading: "CAPTCHA appeared — agent stopped, nothing submitted",
     body: `The agent was filling the form for ${title} (${company}), but the company site showed a CAPTCHA. ` +
       "The agent cannot solve a CAPTCHA, so it stopped and this application was not submitted. " +
-      "The CAPTCHA screenshot is in the activity above. Press Open official form below — " +
-      "it opens empty, that is normal — then click the Jobsmith autofill bookmark " +
-      "on that form so your details fill in, " +
-      "upload your resume, solve the CAPTCHA and submit yourself. " +
+      "The CAPTCHA screenshot is in the activity above. Press Open filled form below — " +
+      "the official form opens here in Jobsmith with your details filled and your " +
+      "resume attached. Check every field, solve the CAPTCHA and submit yourself. " +
       "After applying, remove this job below so the agent does not run it again.",
     linkLabel: "Open official form",
   }

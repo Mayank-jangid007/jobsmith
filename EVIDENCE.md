@@ -1732,3 +1732,17 @@ production build pass. Live refresh count recorded after deploy.
   tests. No behaviour change.
 - Verification: typecheck pass; full suite 218 tests, 157 pass,
   61 skip (no Chromium here), 0 fail.
+
+## Task 80 — filled official form inside Jobsmith (30 Dec 2026)
+- Prompt: Mayank - middle path, no extension/script paste; on CAPTCHA
+  agent stops, filled official form opens inside Jobsmith, user solves
+  CAPTCHA and submits. Model: Muse (subagent), reasoning high.
+- Built: owner-only /api/paid/filled-form fetches the allowlisted
+  official board page, injects autofill + saved resume (DataTransfer),
+  serves it for a sandboxed iframe (no allow-same-origin) with CSP
+  pinning form-action to the board; tracker "Open filled form" primary,
+  bookmarklet/script/official link kept as fallback. Remove job stays.
+- Verification: typecheck pass; full suite 219 tests, 158 pass, 0 fail,
+  61 skip (no Chromium here); production build pass, route listed.
+- Honest limit: live board/CAPTCHA domain checks inside the proxied
+  iframe are unverified until Mayank opens Hevo; fallback stays.

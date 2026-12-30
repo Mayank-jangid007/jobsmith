@@ -32,6 +32,10 @@ const BOARDS: { host: RegExp; board: string }[] = [
   { host: /(^|\.)headcountlabs\.com$/i, board: "Headcount" },
 ]
 
+export function boardForUrl(url: URL): string | null {
+  return BOARDS.find(b => b.host.test(url.hostname))?.board ?? null
+}
+
 function savedValue(saved: { question: string; value: string }[],
   pattern: RegExp): string {
   return saved.find(item => pattern.test(item.question))?.value.trim() ?? ""
@@ -158,9 +162,16 @@ if(document.body&&document.createElement){
 return summary;
 `
 
-export function autofillScript(profile: PrefillProfile,
-  saved: { question: string; value: string }[] = []):
-  { script: string; bookmarklet: string; fields: string[] } | null {
+export interface AutofillData {
+  rules: AutofillRule[]
+  saved: { question: string; value: string }[]
+  fields: string[]
+}
+
+// Data only (no code): the Chrome extension bundles its own fill logic
+// and syncs this from the signed-in tracker, so no remote code runs.
+export function autofillData(profile: PrefillProfile,
+  saved: { question: string; value: string }[] = []): AutofillData | null {
   const links = (profile.links ?? []).map(link =>
     /^https?:\/\//i.test(link) ? link : "https://" + link)
   const name = (profile.name ?? "").trim()
@@ -207,10 +218,18 @@ export function autofillScript(profile: PrefillProfile,
     .slice(0, 60)
     .map(item => ({ question: item.question.trim().slice(0, 200),
       value: item.value.trim().slice(0, 500) }))
-  const data = JSON.stringify({ rules, saved: savedAnswers })
+  return { rules, saved: savedAnswers, fields: rules.map(rule => rule.label) }
+}
+
+export function autofillScript(profile: PrefillProfile,
+  saved: { question: string; value: string }[] = []):
+  { script: string; bookmarklet: string; fields: string[] } | null {
+  const autofill = autofillData(profile, saved)
+  if (!autofill) return null
+  const data = JSON.stringify({ rules: autofill.rules, saved: autofill.saved })
     .replace(/</g, "\\u003c")
   const script = `(function(){${AUTOFILL_BODY.replace("__DATA__", data)}})()`
-  return { script, fields: rules.map(rule => rule.label),
+  return { script, fields: autofill.fields,
     bookmarklet: "javascript:" + encodeURIComponent(script) }
 }
 

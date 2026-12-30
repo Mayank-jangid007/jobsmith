@@ -304,7 +304,7 @@ test("captcha pause: agent stopped, Open official form, remove job (Task 78)", a
   const notice = captchaNotice("Acme", "Frontend Developer")
   assert.match(notice.heading, /agent stopped, nothing submitted/)
   assert.match(notice.body, /was not submitted/)
-  assert.match(notice.body, /Open official form/)
+  assert.match(notice.body, /Open filled form/)
   assert.equal(notice.linkLabel, "Open official form")
   const mail = agentEmail(
     { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "captcha",
@@ -430,7 +430,7 @@ test("captcha notice: agent stopped, screenshot, Open official form, remove job 
   const notice = captchaNotice("Hevo Data", "SDE I")
   assert.match(notice.heading, /agent stopped, nothing submitted/)
   assert.match(notice.body, /CAPTCHA screenshot/)
-  assert.match(notice.body, /Open official form/)
+  assert.match(notice.body, /Open filled form/)
   assert.match(notice.body, /remove this job below/)
   assert.equal(notice.linkLabel, "Open official form")
 })
@@ -541,4 +541,36 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   assert.equal(file.fileName, "Sam _Resume_.pdf")
   assert.equal(file.bytes.toString(), "pdf-bytes")
   assert.equal(resumeDownload({ resumeData: null }), null)
+})
+
+test("filled form inside Jobsmith: official host only, form posts to board, resume injected (Task 80)", async () => {
+  const { officialFormUrl, rewriteOfficialHtml, filledFormCsp } =
+    await import("../lib/paid/filled-form.ts")
+  const official = officialFormUrl("https://jobs.lever.co/hevodata/abc/apply")!
+  assert.equal(official.hostname, "jobs.lever.co")
+  assert.equal(officialFormUrl("https://evil.example/apply"), null)
+  assert.equal(officialFormUrl("https://jobs.lever.co.evil.example/apply"), null)
+  assert.equal(officialFormUrl("http://jobs.lever.co/a/apply"), null)
+  assert.equal(officialFormUrl("https://user:pass@jobs.lever.co/a/apply"), null)
+  const html = `<html><head><meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'"><script src="/js/app.js"></script></head>
+  <body><form id="application-form" method="POST" enctype="multipart/form-data">
+  <input name="name"><input type="file" name="resume"></form>
+  <form action="https://evil.example/steal"><input name="x"></form>
+  <form action="/hevodata/abc/apply"><input name="y"></form></body></html>`
+  const out = rewriteOfficialHtml(html, official, "window.__filled=1",
+    { fileName: "Sam_Resume.pdf", mediaType: "application/pdf",
+      base64: Buffer.from("%PDF-fake").toString("base64") })
+  assert.ok(!out.includes("frame-ancestors"))
+  assert.match(out, /<base href="https:\/\/jobs\.lever\.co\/">/)
+  // No-action and evil-action forms are pinned to the official URL;
+  // same-board relative action resolves on the board.
+  assert.equal((out.match(/action="https:\/\/jobs\.lever\.co\/hevodata\/abc\/apply"/g) ?? []).length, 3)
+  assert.ok(!out.includes("evil.example"))
+  assert.match(out, /__jobsmithFilledForm/)
+  assert.match(out, /Sam_Resume\.pdf/)
+  assert.match(out, /DataTransfer/)
+  const csp = filledFormCsp(official)
+  assert.match(csp, /form-action https:\/\/jobs\.lever\.co/)
+  assert.match(csp, /frame-ancestors 'self'/)
+  assert.ok(!/connect-src[^;]*'self'/.test(csp))
 })
