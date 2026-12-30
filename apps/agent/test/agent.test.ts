@@ -154,6 +154,17 @@ test("unknown optional fields are left blank and do not block submission", async
   assert.equal(submissions.length, 1)
 })
 
+test("react-select dummy requiredInput and Attach file label do not block", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t,
+    '<style>.remix-css-x-container{position:relative}</style>' +
+    '<input tabindex="-1" aria-hidden="true" class="remix-css-1a0ro4n-requiredInput">' +
+    '<label for="cover_letter">Attach</label><input id="cover_letter" type="file">')
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
 test("sign-in nav link and invisible captcha do not pause an open form", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = fixture(t,

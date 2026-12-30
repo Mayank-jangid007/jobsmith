@@ -154,6 +154,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     return { state: "failed", reason: "Application page unavailable or already contains a receipt." } as const
   }
 
+  // SSR forms render before React hydrates; filling/uploading then is
+  // silently discarded on hydration (resume state empty at submit).
+  if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {})
   const { profile, saved, job } = request
   const personal = saved.filter(item => item.userId === profile.userId)
   const values: string[] = []
@@ -196,13 +199,34 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     }
   }
 
-  for (const [i, field] of initial.form.fields.entries()) {
+  // Resume first: Greenhouse parses the upload and overwrites/clears
+  // name/email it cannot read, wiping values filled before it.
+  const fillOrder = initial.form.fields.map((field, i) => ({ field, i }))
+    .sort((a, b) => Number(b.field.type === "file") - Number(a.field.type === "file"))
+  for (const { field, i } of fillOrder) {
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
-    const control = page.locator("input, textarea, select").nth(field.index)
+    // The DOM shifts while filling (intl-tel-input removes its search
+    // box after a country pick, resume parsing inserts controls), so
+    // the index captured at first inspect can point at the PREVIOUS
+    // field by the time a later combobox fills - the agent cleared
+    // Expected Compensation and typed "no" into it instead of opening
+    // the other-offers menu. Re-inspect (already done above) and take
+    // the fresh index for the same field text+type.
+    const fresh = check.kind === "ready"
+      ? check.form.fields.find(f => f.text === field.text && f.type === field.type)
+      : undefined
+    const controlId = fresh?.id ?? field.id
+    const control = controlId
+      ? page.locator("#" + controlId.replace(/[^a-zA-Z0-9_-]/g, "\\$&"))
+      : page.locator("input, textarea, select").nth(fresh?.index ?? field.index)
     try {
-    if (field.type === "file") { await control.setInputFiles(upload!); deps.onEvent?.("resume-uploaded", "Resume uploaded", upload!.name) }
+    if (field.type === "file") { await control.setInputFiles(upload!);
+      // Board uploads the file to object storage asynchronously; filling
+      // on immediately can submit before the upload registers.
+      if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {})
+      await page.waitForTimeout(2_000); deps.onEvent?.("resume-uploaded", "Resume uploaded", field.text + " " + upload!.name + " -> #" + (await control.getAttribute("id").catch(() => "?"))) }
     else if (field.type === "radio" || field.type === "checkbox") {
       // Checkbox groups (skills, consent) can need several boxes; radio
       // exactly one. Custom-styled boards hide the real input, so a failed
@@ -298,6 +322,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           await control.press("Control+A").catch(() => {})
           await control.press("Backspace").catch(() => {})
           await control.pressSequentially(term, { delay: 30 }).catch(() => {})
+          // A click intercepted by a sticky header/menu can leave the
+          // react-select menu closed even though typing landed (typed
+          // "no", no options, expanded=null on Greenhouse Yes/No).
+          // ArrowDown is react-select's open-menu key; harmless if open.
+          await control.press("ArrowDown").catch(() => {})
           // Options render async after typing; poll briefly for visible ones.
           let visible: { index: number; text: string }[] = []
           for (let waited = 0; waited < 2_500 && !visible.length; waited += 250) {
@@ -354,7 +383,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // field name: what options were visible and what value stuck.
         deps.onEvent?.("diagnostic", "Combobox check",
           field.text + ": wanted \"" + wanted + "\", saw [" + lastSeen +
-          "], selected \"" + (await selectedText()) + "\"")
+          "], selected \"" + (await selectedText()) + "\", expanded=" +
+          (await control.getAttribute("aria-expanded").catch(() => "?")) +
+          ", typed=\"" + (await control.inputValue().catch(() => "?")) + "\"")
         return false
       }
       const value = values[i]!
@@ -380,7 +411,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (match) await control.selectOption({ label: match }); else throw new Error("option not found: " + field.text)
     })
     else await control.fill(values[i]!)
-    } catch {
+    } catch (error) {
+      deps.onEvent?.("diagnostic", "Fill error", field.text + ": " +
+        ((error instanceof Error ? error.message.split("\n")[0] : String(error)) ?? "").slice(0, 160))
       // The answer is already known (saved/profile). Pausing to ask the
       // same question again loops forever: user re-answers, fill fails
       // identically. Retry once by typing, then fail with the exact field
@@ -399,6 +432,44 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (!filled && field.required)
         return { state: "failed", reason: "Could not fill required field: " + field.text } as const
     }
+  }
+  // Verification refill: async resume parsing can clear name/email
+  // seconds after upload, after they were filled correctly. Re-check
+  // plain text fields against the planned values and refill any that
+  // were wiped, instead of pausing a form the agent itself filled.
+  for (const { field, i } of fillOrder) {
+    if (!values[i]) continue
+    if (field.type === "file") {
+      if (!upload) continue
+      const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+      if (check.kind !== "ready") break
+      const fresh = check.form.fields.find(f => f.text === field.text && f.type === "file")
+      if (!fresh) continue
+      const control = fresh.id ? page.locator("#" + fresh.id) : page.locator("input, textarea, select").nth(fresh.index)
+      const has = await control.evaluate(el => (el as HTMLInputElement).files?.length ?? 0).catch(() => 0)
+      if (!has) {
+        await control.setInputFiles(upload).catch(() => {})
+        deps.onEvent?.("diagnostic", "Refilled field", field.text + " (file)")
+      }
+      continue
+    }
+    if (!["text","email","tel","url","number","textarea","search"].includes(field.type)) continue
+    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form })
+    if (check.kind !== "ready") break
+    const fresh = check.form.fields.find(f => f.text === field.text && f.type === field.type)
+    if (!fresh) continue
+    const control = fresh.id ? page.locator("#" + fresh.id) : page.locator("input, textarea, select").nth(fresh.index)
+    const current = await control.inputValue().catch(() => "")
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    const digits = (v: string) => v.replace(/\D/g, "")
+    if (norm(current) === norm(values[i]!) ||
+        (digits(current).length >= 7 && digits(current) === digits(values[i]!))) continue
+    await control.fill(values[i]!).catch(async () => {
+      await control.click({ timeout: 3_000 }).catch(() => {})
+      await control.press("Control+A").catch(() => {})
+      await control.pressSequentially(values[i]!, { delay: 10 }).catch(() => {})
+    })
+    deps.onEvent?.("diagnostic", "Refilled field", field.text)
   }
   const filled = values.filter(Boolean).length
   deps.onEvent?.("questions-filled", "Questions filled", filled + " of " + values.length + " fields")
@@ -439,14 +510,18 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       // for an Ashby form), never to a different board or third party.
       const sameBoard = !!boardDomain(url.hostname) && boardDomain(url.hostname) === boardDomain(target.hostname)
       const captchaSvc = /(^|\.)(google\.com|gstatic\.com|hcaptcha\.com|cloudflare\.com)$/i.test(target.hostname)
-      if (!sameBoard && !captchaSvc && req.method() !== "GET") return route.abort()
+      // Resume uploads go to board-owned object storage (Greenhouse
+      // posts the file to its S3 bucket before submit). Aborting that
+      // POST left "Resume/CV is required" at submit despite the upload.
+      const uploadSvc = /(^|\.)(amazonaws\.com|storage\.googleapis\.com|blob\.core\.windows\.net)$/i.test(target.hostname)
+      if (!sameBoard && !captchaSvc && !uploadSvc && req.method() !== "GET") return route.abort()
       if (captchaSvc && req.method() !== "GET" && !attempted) {
         // invisible captcha token fetch is part of rendering; allow it
       }
       if (serveOffline) return serveOffline(route)
       // Playwright's continue() follows redirects without routing each hop.
       try {
-        const response = await route.fetch({ maxRedirects: 0, timeout: 15_000 })
+        const response = await route.fetch({ maxRedirects: 0, timeout: uploadSvc ? 60_000 : 15_000 })
         if (response.status() >= 300 && response.status() < 400) {
           const loc = response.headers()["location"] ?? ""
           const dest = loc ? new URL(loc, req.url()) : null
@@ -479,6 +554,14 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     })
     if (result.kind === "paused") return { state: "paused", pending: result.pending }
     const handle = await page.waitForFunction(receipt, prepared.url.origin, { timeout: 10_000 })
+      .catch(async () => {
+        const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
+          .filter(line => /error|required|invalid|captcha|please|missing|failed/i.test(line))
+          .join(" | ").slice(0, 600)).catch(() => "")
+        deps.onEvent?.("diagnostic", "No receipt page text", text.replace(/\s+/g, " ").slice(0, 400))
+        return null
+      })
+    if (!handle) return uncertain
     const confirmation = await handle.jsonValue()
     if (confirmation) {
       const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)

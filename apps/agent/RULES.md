@@ -272,3 +272,23 @@ expected tracker outcome.
 - Railway worker child process must receive GEMINI_API_KEY/GEMINI_MODEL
   (queue secret stays in the supervisor); without it the Gemini
   fallback silently never ran on the server.
+
+## Task 46 — small local agent vs real Greenhouse NICE form (30 Dec 2026)
+- Run the agent alone locally (sandbox Chromium + proxy) against one
+  real board form, dry-run blocking the final submit POST. It found
+  bugs no fixture had: react-select aria-hidden dummy requiredInput
+  treated as a field (the real "Phone — Country" failure), emotion
+  <style> text as a field label, "Attach" file label skipping the
+  resume upload, DOM index shifts filling the previous field, resume
+  parsing clearing name/email after fill, positional read-back
+  comparing wrong fields, S3 resume-upload POST aborted by the
+  network guard, and fills discarded pre-hydration.
+- Fixes: skip aria-hidden/requiredInput dummies; label text excludes
+  style/script subtrees (including a style element itself); Attach
+  file fields resolve to Resume/Cover Letter by id/ancestor; fill by
+  fresh inspect + element id, never stale index; resume first +
+  verification refill pass; read-back matches by field identity with
+  named mismatches; object-storage upload hosts allowed; wait for
+  network idle before filling and after upload.
+- Answers: "(days)" unit suffix, "Open to hybrid...", and "Relevant
+  Skill related to the Job?" resolve from provided profile/saved data.

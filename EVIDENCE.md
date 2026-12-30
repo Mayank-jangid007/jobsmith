@@ -938,3 +938,25 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   here, so deployed-commit confirmation needs the Railway dashboard
   worker-start log line.
 - Fixture now renders single-value as "+91" only, like the real board.
+
+## Task 46 — small local agent, real NICE Greenhouse form (30 Dec 2026)
+- Prompt: run a small agent locally, not the whole website, one job
+  (NICE Software Engineer, CX), find where it sticks, fix, push.
+- Method: execute() from apps/agent/src/run.ts with sandbox Chromium
+  (/opt/hatch/bin/hatch-chromium-sandbox) + proxy, Mayank profile,
+  saved answers, final submit POST blocked (dry run).
+- Found/fixed in sequence: Phone label was emotion CSS text; Notice
+  Period (days) unmatched; Open to hybrid unmatched; Relevant Skill
+  unmatched; aria-hidden react-select dummy requiredInput was the
+  actual "Could not fill Phone — Country" control; index shift typed
+  "no" into Expected Compensation; positional read-back mismatch;
+  resume parsing cleared name/email; "Attach" label skipped resume
+  upload; S3 upload POST aborted by network guard; pre-hydration
+  fills discarded.
+- Result: 19/20 fields filled, submitting reached; final receipt not
+  verified locally because the sandbox proxy fails the S3 resume
+  upload (ERR_PROXY_CONNECTION_FAILED) and submit was dry-run
+  blocked. Live Railway re-queue still required for proof.
+- Tests: root tsc pass; new regression test (dummy + Attach) pass in
+  sandbox Chromium. Full suite run before final edits: only the new
+  test failed (fixture dummy was natively required), then fixed.

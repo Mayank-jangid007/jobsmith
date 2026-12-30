@@ -43,7 +43,7 @@ export type AnswerProvider = (
 
 function key(text: string) {
   return text.trim().replace(/\s+/g, " ").replace(/\s*\*$/, "").replace(/\?$/, "")
-    .replace(/\s*\((?:required|optional)\)\s*$/i, "").replace(/:$/, "").toLowerCase()
+    .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "").replace(/:$/, "").toLowerCase()
 }
 
 function linkFor(profile: ApplicationProfile, host: string) {
@@ -242,7 +242,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/^(?:total )?(?:work )?experience(?: in months| \(in months\))$/.test(label) && profile.yearsExperience!==undefined) known = String(Math.round(profile.yearsExperience * 12))
     else if (/^(?:total )?(?:years of (?:work )?experience|experience in years|work experience(?: in years| \(in years\))?|how many years of (?:work )?experience do you have)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
     else if (/^primary skill$/.test(label) && profile.skills?.length) known = profile.skills[0]
-    else if (/^(?:skills?|technical skills?|key skills?|primary skills?|core skills?|skill set|skills (?:and|&) expertise|areas? of expertise|core competencies|technologies|tech stack|tools (?:and|&) technologies|languages (?:and|&) frameworks|programming languages|frameworks|what are your (?:technical )?skills|list your (?:technical )?skills|your skills)$/.test(label) && profile.skills?.length) {
+    else if (/^(?:skills?|technical skills?|key skills?|primary skills?|core skills?|skill set|skills (?:and|&) expertise|areas? of expertise|core competencies|technologies|tech stack|tools (?:and|&) technologies|languages (?:and|&) frameworks|programming languages|frameworks|what are your (?:technical )?skills|list your (?:technical )?skills|your skills|relevant skills?(?: related to the job)?|skills? related to the job)$/.test(label) && profile.skills?.length) {
       // Checkbox/dropdown skill groups: answer with the board options the
       // profile actually has, so fill can check each one.
       const offered = question.options?.filter(o =>
@@ -260,9 +260,9 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/^(?:target|preferred|desired) (?:role|roles|position|job title)$/.test(label)) known = profile.targetRoles?.join(", ")
     else if (/^(?:preferred|desired) (?:location|locations|city|cities)$/.test(label)) known = profile.preferredCities?.join(", ")
     else if (/^(?:work mode|preferred work mode|mode of work)$/.test(label)) known = profile.workMode
-    else if (/^(?:notice period)(?: in days)?$/.test(label) && /immediate/i.test(profile.availability ?? "")) known = /in days/.test(label) ? "0" : profile.availability
+    else if (/^(?:notice period)(?: in days| \(days\))?$/.test(label) && /immediate/i.test(profile.availability ?? "")) known = /days/.test(label) ? "0" : profile.availability
     else if (/relocat/.test(label) && (profile.preferredCities?.length || /any/i.test(profile.workMode ?? ""))) known = "Yes"
-    else if (/^(?:hybrid|remote|work from home|on[- ]?site)/.test(label) && profile.workMode) known = /any/i.test(profile.workMode) || label.includes(profile.workMode.toLowerCase()) ? "Yes" : undefined
+    else if (/^(?:open to |willing to work (?:in )?)?(?:hybrid|remote|work from home|on[- ]?site)/.test(label) && profile.workMode) known = /any/i.test(profile.workMode) || label.includes(profile.workMode.toLowerCase()) ? "Yes" : undefined
     else if (/^(?:do you have|have you (?:worked|used)|experience (?:with|in))\b/.test(label) && profile.skills?.length) {
       const hit = profile.skills.find(skill => label.includes(skill.toLowerCase()))
       if (hit) known = "Yes"

@@ -6,6 +6,7 @@ interface Field extends FormQuestion {
   type: string
   required: boolean
   name?: string
+  id?: string
 }
 
 export interface Form {
@@ -164,10 +165,26 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   )
   const clean = (value: string | null | undefined) =>
     value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
+  // Greenhouse react-select labels embed an emotion <style> tag; its CSS
+  // text became the field label ("Phone — .remix-css-...{...}"), so no
+  // saved/profile answer ever matched and the run paused on Phone.
+  // Label text must never include style/script/control subtrees.
+  const textOf = (el: Element | null | undefined) => {
+    if (!el || el.matches("style, script")) return undefined
+    const copy = el.cloneNode(true) as HTMLElement
+    copy.querySelectorAll("style, script, input, textarea, select, svg").forEach(child => child.remove())
+    return copy.textContent ?? undefined
+  }
   for (const [index, control] of controls.entries()) {
     let type = control.type
     if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue
     if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response|captcha/i.test((control.name||"")+" "+control.id)) continue
+    // React-select renders an aria-hidden dummy "requiredInput" beside
+    // every combobox so browser validation fires. It is not a field:
+    // treating it as one made "Phone — Country" fail to fill forever
+    // (the real combobox beside it was never the failing control).
+    if (control.getAttribute("aria-hidden") === "true" ||
+        /requiredInput/.test(control.className || "")) continue
     const rect0 = control.getBoundingClientRect(), style0 = getComputedStyle(control)
     // Custom radio/checkbox boards hide the real input behind a styled
     // label; skipping it left required consent boxes forever unchecked
@@ -177,16 +194,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     if (control.getAttribute("role")==="combobox" || control.getAttribute("aria-haspopup")==="listbox") type="combobox"
     // Controls in other forms (search, LinkedIn apply) are not ours.
     if (!synthetic && control.form !== form) continue
-    const labels = Array.from(control.labels ?? []).map(label => {
-      const copy = label.cloneNode(true) as HTMLElement
-      copy.querySelectorAll("input, textarea, select").forEach(child => child.remove())
-      return copy.textContent?.trim()
-    })
+    const labels = Array.from(control.labels ?? []).map(label => textOf(label)?.trim())
     const labelledBy = control.getAttribute("aria-labelledby")?.split(/\s+/)
-      .map(id => document.getElementById(id)?.textContent).join(" ")
+      .map(id => textOf(document.getElementById(id))).join(" ")
     // Lever renders labels as plain divs (.application-label), not <label>.
     const block = control.closest("li, .application-question, .field") ?? control.closest("div")
-    const blockLabel = block?.querySelector(".application-label, [class*='label' i]")?.textContent
+    const blockLabel = textOf(block?.querySelector(".application-label, [class*='label' i]"))
     const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label"),
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
@@ -203,9 +216,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       for (let depth = 0; depth < 6 && node; depth++) {
         node = node.parentElement
         const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend")
-        const value = clean(found?.textContent)
+        const value = clean(textOf(found))
         if (value && value.length <= 80) return value
-        const prev = clean(node?.previousElementSibling?.textContent)
+        const prev = clean(textOf(node?.previousElementSibling))
         if (prev && prev.length <= 80 && !prev.includes("\n")) return prev
       }
       return undefined
@@ -224,12 +237,18 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
       /location|city/.test(hint) ? "Location" :
       ancestorLabel ??
       (type === "text" && !fields.some(field => /^(?:full )?name$/i.test(field.text)) ? "Name" : undefined)
-    const label = names[0] ?? clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
+    // Greenhouse file labels read just "Attach": the field is the resume
+    // (id=resume) or cover letter, and planning keys off that name.
+    // Taking "Attach" literally skipped the resume upload entirely and
+    // submit then failed "Resume/CV is required".
+    const label = (type === "file" && /^(?:attach|upload|choose file|browse|select file)$/i.test(names[0] ?? "")
+      ? inferred : undefined) ?? names[0] ??
+      clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
       .replace(/[_-]+/g, " ")) ?? inferred
     if (!label) {
       return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
     }
-    const legend = clean(control.closest("fieldset")?.querySelector("legend")?.textContent) ??
+    const legend = clean(textOf(control.closest("fieldset")?.querySelector("legend"))) ??
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
     const required = control.required || control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
@@ -257,14 +276,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
         }
         continue
       }
-      const field: Field = { index, type, required, name: control.name,
+      const field: Field = { index, type, required, name: control.name, id: control.id || undefined,
         text: legend && legend !== option ? legend : label, options: [option] }
       groups.set(key, field)
       fields.push(field)
       values.push((control as HTMLInputElement).checked ? option : "")
       continue
     }
-    const field: Field = { index, type, required, text: legend && legend !== label ? legend + " — " + label : label }
+    const field: Field = { index, type, required, id: control.id || undefined, text: legend && legend !== label ? legend + " — " + label : label }
     if (type==="combobox") {
       // Options ONLY from this control's own listbox. Falling back to every
       // [role=option] in the document handed Yes/No questions the Phone
@@ -333,9 +352,30 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   // "India (+91)": a chosen token subset (dial code or name alone) of the
   // expected answer is the same selection, not a mismatch (Task 45).
   const normV=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()
-  const mismatch = values.some((value,i)=>{ const exp=expected.values![i]!; if(!exp||fields[i]?.type==="file") return false; if(value===exp||normV(value)===normV(exp)) return false; if((fields[i]?.type==="combobox"||fields[i]?.type==="checkbox")&&value){ const chosen=value.split(",").map(normV).filter(Boolean); const wanted=exp.split(",").map(normV).filter(Boolean); const subset=(a:string,b:string)=>{const at=a.split(" ").filter(Boolean),bt=b.split(" ").filter(Boolean);return at.length>0&&at.every(t=>bt.includes(t))}; if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")||subset(part,w)||subset(w,part)))) return false } return true })
-  if (mismatch || submit.matches(":disabled")) {
-    return review("Review the completed application and correct any invalid fields.")
+  // Compare by field identity, not position: controls appear/disappear
+  // while filling (intl-tel-input search box, react-select dummies), so
+  // positional comparison compared one field's value with another
+  // field's expected answer and paused a correctly filled form.
+  const mismatched = expected.form.fields.flatMap((oldField,i)=>{
+    const exp=expected.values![i]!; if(!exp||oldField.type==="file") return []
+    const at=fields.findIndex(f=>f.text===oldField.text&&f.type===oldField.type)
+    if(at<0) return [oldField.text+" (missing)"]
+    const value=values[at]!
+    if(value===exp||normV(value)===normV(exp)) return []
+    // Phone boards reformat "+918875705668" as "+91 88757 05668".
+    const digits=(v:string)=>v.replace(/\D/g,"")
+    if(digits(value).length>=7&&digits(value)===digits(exp)) return []
+    if((oldField.type==="combobox"||oldField.type==="checkbox")&&value){
+      const chosen=value.split(",").map(normV).filter(Boolean)
+      const wanted=exp.split(",").map(normV).filter(Boolean)
+      const subset=(a:string,b:string)=>{const at2=a.split(" ").filter(Boolean),bt=b.split(" ").filter(Boolean);return at2.length>0&&at2.every(t=>bt.includes(t))}
+      if(chosen.length&&chosen.every(part=>wanted.some(w=>w===part||w.startsWith(part+" ")||part.startsWith(w+" ")||subset(part,w)||subset(w,part)))) return []
+    }
+    return [oldField.text+" (got \""+value.slice(0,40)+"\")"]
+  })
+  if (mismatched.length || submit.matches(":disabled")) {
+    return review("Review the completed application and correct any invalid fields: " +
+      (mismatched.join("; ") || "submit disabled"))
   }
   submit.click()
   return { kind: "clicked" }
