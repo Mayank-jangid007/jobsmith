@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, cssId, geminiConfirmation, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiConfirmation, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -296,6 +296,25 @@ test("post-submit emailed security code pauses as OTP, not unconfirmed", async t
   assert.equal(proof.state, "paused")
   assert.equal(proof.pending.kind, "otp")
   assert.match(proof.pending.text, /not submitted until that code is entered/)
+  assert.equal(submissions.length, 1)
+})
+
+test("post-submit CAPTCHA rejection pauses as captcha, not unconfirmed", async t => {
+  // Ashby invisible captcha rejects the submit itself (Playpower/AiPrise,
+  // 30 Dec 2026): definite not-submitted, tracker must show the
+  // "Apply yourself" button, not generic unconfirmed with no button.
+  assert.match(captchaSubmitError(
+    "ERROR\nThere was a problem verifying this submission with CAPTCHA. Please try turning off your ad blocker or try again later.")!,
+    /problem verifying this submission with CAPTCHA/)
+  // The invisible-captcha footer on a normal form is not a block.
+  assert.equal(captchaSubmitError("This site is protected by reCAPTCHA and the Google Privacy Policy applies."), null)
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t, "",
+    "There was a problem verifying this submission with CAPTCHA. Please try turning off your ad blocker or try again later.")
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.pending.kind, "captcha")
+  assert.match(proof.pending.text, /not submitted/)
   assert.equal(submissions.length, 1)
 })
 

@@ -307,6 +307,20 @@ test("captcha pause tells the user to apply themselves, with the link", async ()
   assert.doesNotMatch(bad.html, /javascript:/)
 })
 
+test("old unconfirmed run with captcha error in thread shows apply-yourself", async () => {
+  const { captchaBlocked } = await import("../lib/paid/approval.ts")
+  // Playpower/AiPrise 30 Dec 2026: ended unconfirmed, board captcha
+  // error only inside the submit-check activity detail.
+  assert.equal(captchaBlocked({ status: "unconfirmed",
+    stopReason: "Submission attempted without a verified receipt.",
+    activity: [{ label: "Submit check \u2014 submit clicked, NO confirmation found on the page",
+      detail: "Page said: ERROR | There was a problem verifying this submission with CAPTCHA. Please try turning off your ad blocker or try again later." }] }), true)
+  // A plain unconfirmed run and a submitted run never show it.
+  assert.equal(captchaBlocked({ status: "unconfirmed", activity: [{ label: "Agent started" }] }), false)
+  assert.equal(captchaBlocked({ status: "submitted",
+    activity: [{ label: "x", detail: "problem verifying this submission with CAPTCHA" }] }), false)
+})
+
 test("login/signup wall asks which one, password only on official form", async () => {
   const { loginNotice } = await import("../lib/paid/approval.ts")
   const { agentEmail, emailKindForOutcome } = await import("../lib/paid/email-rule.ts")

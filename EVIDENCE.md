@@ -1213,3 +1213,25 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Tests: root + web typecheck pass; agent + web paid 63/63 pass in
   sandbox Chromium (task49 copy), naye login/signup/both wall, notice,
   email aur no-resume regression samet. Not live-verified until deploy.
+
+## Task 57 - Post-submit CAPTCHA rejection = captcha pause + apply button (30 Dec 2026)
+- User: AiPrise/Playpower tracker par "Submission attempted without a
+  verified receipt" aaya, apply wala button nahi aaya; jo issue agent
+  nahi kar sakta (captcha) wahan agent ruke aur website par apply ka
+  button aaye.
+- Wajah: Ashby invisible captcha pre-submit check pass karke submit ko
+  hi reject karta hai ("problem verifying this submission with
+  CAPTCHA"). Agent use generic unconfirmed bana raha tha, isliye
+  Task 55 ka captcha apply-yourself box kabhi dikha hi nahi.
+- Fix: agent submit ke baad page text me captcha-error wording
+  pehchanta hai (captchaSubmitError; reCAPTCHA footer match nahi
+  hota), poll wahi rukta hai, outcome paused/captcha + board ka exact
+  error + submit-check + screenshot. Tracker par Apply yourself
+  button + official link aayega, captcha email bhi jayega. Purani
+  unconfirmed entries jinke activity thread me ye error hai, un par
+  bhi captchaBlocked se wahi box dikhega.
+- Tests: root + web typecheck pass; agent + web paid 65/65 pass in
+  sandbox Chromium, naye post-submit captcha + captchaBlocked
+  regression samet. Not live-verified until deploy; tracker par purani
+  AiPrise entry par apply button dikhna aur nayi captcha run ka paused
+  captcha hona live proof hoga.

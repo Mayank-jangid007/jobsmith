@@ -256,6 +256,15 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   resume agent" / Retry for captcha: a captcha solved in the user's
   browser does not transfer to the agent session, resuming only loops.
   After applying themselves the user removes the entry.
+- Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
+  captcha can reject the submit itself (Ashby: "There was a problem
+  verifying this submission with CAPTCHA..."). That is a definite
+  not-submitted: the agent pauses as `captcha` with the board's exact
+  error, submit-check proof and screenshot, so the tracker shows the
+  "Apply yourself" button - never generic unconfirmed with no button.
+  The "protected by reCAPTCHA" footer alone never matches. Old
+  unconfirmed entries whose activity thread carries that error also
+  show the apply-yourself box (`captchaBlocked` in approval.ts).
 - Daily approval cap applies to real Paid users; demo/test accounts
   are exempt so a successful test is never blocked by the cap.
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaNotice, groupRuns, loginNotice, mergeRuns, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, loginNotice, mergeRuns, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -249,8 +249,8 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
-              {run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login") && (() => {
-                const notice = run.stopReason === "captcha"
+              {((run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login")) || captchaBlocked(run)) && (() => {
+                const notice = run.stopReason !== "login"
                   ? captchaNotice(run.company, run.title)
                   : loginNotice(run.company, run.title)
                 return (

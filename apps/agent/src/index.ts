@@ -95,6 +95,32 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
   } catch { return null }
 }
 
+// Post-submit CAPTCHA block: Ashby's invisible captcha can pass the
+// pre-submit check, then reject the submit itself with "There was a
+// problem verifying this submission with CAPTCHA. Please try turning
+// off your ad blocker or try again later." That is a definite
+// not-submitted the agent cannot fix, so it must pause as captcha
+// (tracker shows "Apply yourself" + official link), never end as
+// generic unconfirmed "Submission attempted without a verified
+// receipt" with no apply button (Playpower/AiPrise, 30 Dec 2026).
+// Only error wording matches - the "protected by reCAPTCHA" footer
+// on a normal form never does.
+const CAPTCHA_SUBMIT_ERROR = [
+  /problem verifying (?:this|your) submission with captcha/i,
+  /captcha (?:verification )?(?:failed|error|required|was not|not verified|check failed)/i,
+  /(?:failed|error|unable)[^.\n]{0,80}captcha/i,
+  /captcha[^.\n]{0,80}(?:try again|ad ?blocker)/i,
+  /complete the captcha|solve the captcha|verify (?:that )?you(?:'re| are) human/i,
+]
+export function captchaSubmitError(pageText: string): string | null {
+  for (const line of pageText.split(/\n/)) {
+    const clean = line.replace(/\s+/g, " ").trim()
+    if (clean && CAPTCHA_SUBMIT_ERROR.some(re => re.test(clean)))
+      return clean.slice(0, 300)
+  }
+  return null
+}
+
 // Gemini confirmation reader: every board words its confirmation page
 // differently ("Woohoo! We received your application!", "You're in!",
 // company-written Greenhouse text...), so fixed phrases alone keep
@@ -732,6 +758,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     // gave up and reported unconfirmed (NICE, 30 Dec 2026).
     let confirmation: string | undefined
     let codePrompt = false
+    let captchaError: string | null = null
     let aiRead: ConfirmationRead | null = null
     let aiProof = false
     // AI reads the page only when fixed receipt phrases found nothing:
@@ -760,6 +787,9 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       if (confirmation) break
       codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
       if (codePrompt) break
+      captchaError = captchaSubmitError(await page.evaluate(() =>
+        (document.body?.innerText ?? "").slice(0, 20000)).catch(() => ""))
+      if (captchaError) break
       const failed = await page.evaluate(() =>
         /application not submitted|submission failed|failed to submit/i
           .test(document.body?.innerText ?? "")).catch(() => false)
@@ -774,7 +804,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       }
       await page.waitForTimeout(500)
     }
-    if (!confirmation && !codePrompt) aiRead = await aiCheck()
+    if (!confirmation && !codePrompt && !captchaError) aiRead = await aiCheck()
     const shotEvent = async (label: string, detail: string) => {
       const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
       if (shot) deps.onEvent?.("screenshot", label, detail,
@@ -782,6 +812,18 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     }
     let finalPath = ""
     try { finalPath = new URL(page.url()).pathname } catch {}
+    if (!confirmation && captchaError) {
+      // Definite not-submitted: the board rejected the submit on its
+      // captcha. Pause as captcha so the tracker shows the
+      // "Apply yourself" button with the official-form link.
+      deps.onEvent?.("check", "Submit check \u2014 NOT submitted, board blocked the submit with CAPTCHA",
+        "Final page: " + finalPath + "\nBoard said: \"" + captchaError + "\"" +
+        "\nThe agent cannot solve a CAPTCHA, so apply yourself from the official-form link in the tracker.")
+      await shotEvent("Page after submit (CAPTCHA blocked)", finalPath)
+      return { state: "paused", pending: { kind: "captcha", text:
+        "Board blocked the submit with CAPTCHA: \"" + captchaError +
+        "\" The application was not submitted. Apply yourself on the official form." } } as const
+    }
     if (!confirmation && codePrompt) {
       // Not submitted yet: the board wants the emailed code entered on
       // the form. The agent never reads mail or codes, so pause for the

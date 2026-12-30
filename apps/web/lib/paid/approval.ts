@@ -64,6 +64,24 @@ export function captchaNotice(company: string, title: string) {
   }
 }
 
+// Runs that ended before the agent learned to classify a post-submit
+// CAPTCHA rejection sit in the tracker as generic unconfirmed
+// ("Submission attempted without a verified receipt") with the board's
+// captcha error only inside the activity thread - and no apply button
+// (Playpower/AiPrise, 30 Dec 2026). Detect that from the saved proof
+// so those entries also show "Apply yourself" + official link.
+const CAPTCHA_BLOCKED = /problem verifying (?:this|your) submission with captcha|captcha (?:verification )?(?:failed|error|required|was not|not verified|check failed)|(?:failed|error|unable)[^.\n]{0,80}captcha|captcha[^.\n]{0,80}(?:try again|ad ?blocker)/i
+export function captchaBlocked(run: {
+  status: string; stopReason?: string | null; pendingQuestion?: string | null
+  proof?: { reason?: string } | null
+  activity?: { label: string; detail?: string }[] | null
+}) {
+  if (!["unconfirmed", "failed"].includes(run.status)) return false
+  const texts = [run.stopReason ?? "", run.pendingQuestion ?? "", run.proof?.reason ?? "",
+    ...(run.activity ?? []).flatMap(e => [e.label, e.detail ?? ""])]
+  return texts.some(text => CAPTCHA_BLOCKED.test(text))
+}
+
 // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
 // account before the application form. Ask the user which of the two
 // they want - login if they already have an account, signup if not -
