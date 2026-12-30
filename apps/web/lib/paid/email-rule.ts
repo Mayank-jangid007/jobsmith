@@ -15,6 +15,8 @@ export interface AgentEmailNotice {
   kind: AgentEmailKind
   /** The questionnaire text, captcha note, or board confirmation. */
   detail?: string | null
+  /** Official form link; captcha mail sends the user there to apply. */
+  applyUrl?: string | null
 }
 
 /**
@@ -49,17 +51,21 @@ export function agentEmail(notice: AgentEmailNotice, name: string) {
     : `Jobsmith: application submitted — ${job}`
   const lead =
     notice.kind === "captcha"
-      ? `Your Jobsmith agent was applying to <strong>${escapeHtml(job)}</strong> and hit a CAPTCHA. It is paused and waiting for you.`
+      ? `Your Jobsmith agent was applying to <strong>${escapeHtml(job)}</strong>, but the company site showed a CAPTCHA. The agent cannot solve a CAPTCHA, so this application was <strong>not submitted</strong> — please apply yourself using the official form link below.`
       : notice.kind === "question"
         ? `Your Jobsmith agent was applying to <strong>${escapeHtml(job)}</strong> and the form asked a question it cannot answer for you. It is paused and waiting for your answer.`
         : `Your Jobsmith agent has submitted your application for <strong>${escapeHtml(job)}</strong>.`
   const detail = notice.detail?.trim()
     ? `<p style="background:#f4f4f5;border-radius:8px;padding:12px 16px">${escapeHtml(notice.detail.trim())}</p>`
     : ""
+  const applyUrl = notice.applyUrl && /^https:\/\//i.test(notice.applyUrl) ? notice.applyUrl : null
   const action =
     notice.kind === "submitted"
       ? `<p><a href="${TRACKER_URL}">Open your tracker</a> to see the submission proof.</p>`
-      : `<p><a href="${TRACKER_URL}">Open your tracker to continue</a> — answer there and the agent will resume this application. You will not get another email for further questions on this application, only when it is submitted.</p>`
+      : notice.kind === "captcha"
+        ? `${applyUrl ? `<p>Apply yourself here: <a href="${escapeHtml(applyUrl)}">${escapeHtml(applyUrl)}</a></p>` : ""}` +
+          `<p>After applying, remove this entry from <a href="${TRACKER_URL}">your tracker</a> (Stop &amp; remove) so the agent does not run it again.</p>`
+        : `<p><a href="${TRACKER_URL}">Open your tracker to continue</a> — answer there and the agent will resume this application. You will not get another email for further questions on this application, only when it is submitted.</p>`
   const html = `<p>Hi ${escapeHtml(name || "there")},</p><p>${lead}</p>${detail}${action}<p>— Jobsmith</p>`
   return { subject, html }
 }

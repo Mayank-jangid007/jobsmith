@@ -280,6 +280,33 @@ test("agent emails: only first question pause and submitted, two per application
   assert.match(mail.html, /Thank you for applying/)
 })
 
+test("captcha pause tells the user to apply themselves, with the link", async () => {
+  const { captchaNotice } = await import("../lib/paid/approval.ts")
+  const { agentEmail } = await import("../lib/paid/email-rule.ts")
+  const notice = captchaNotice("Acme", "Frontend Developer")
+  assert.match(notice.heading, /khud apply/)
+  assert.match(notice.body, /submit nahi hui/)
+  assert.match(notice.body, /link par jaake khud apply karo/)
+  assert.match(notice.linkLabel, /Apply yourself/)
+  const mail = agentEmail(
+    { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "captcha",
+      detail: "Complete the CAPTCHA on the company board.",
+      applyUrl: "https://jobs.example.com/acme/1/application" },
+    "Mayank",
+  )
+  assert.match(mail.html, /not submitted/)
+  assert.match(mail.html, /apply yourself/i)
+  assert.match(mail.html, /https:\/\/jobs\.example\.com\/acme\/1\/application/)
+  assert.doesNotMatch(mail.html, /agent will resume/)
+  // A non-https applyUrl never becomes a mail link.
+  const bad = agentEmail(
+    { userId: "u1", company: "Acme", title: "Frontend Developer", kind: "captcha",
+      applyUrl: "javascript:alert(1)" },
+    "Mayank",
+  )
+  assert.doesNotMatch(bad.html, /javascript:/)
+})
+
 test("worker lease: a live long run is never disconnected, a silent one is", async () => {
   const { cleanActiveRunIds, leaseIsStale, LEASE_STALE_MS } = await import("../lib/paid/lease.ts")
   const now = Date.now()

@@ -53,7 +53,7 @@ export async function POST(request: Request) {
   if (emailKind) {
     const sent = await notifyAgentEmail({
       userId: updated.userId, company: updated.company, title: updated.title,
-      kind: emailKind,
+      kind: emailKind, applyUrl: updated.applyUrl,
       detail: outcome.state === "paused"
         ? (outcome.pending.questions?.map(q => q.text).join("\n") ?? outcome.pending.text)
         : outcome.state === "submitted" ? outcome.confirmation : null,

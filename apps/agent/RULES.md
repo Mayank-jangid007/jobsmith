@@ -242,6 +242,12 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - Paused/unconfirmed/failed entries can be stopped and removed from
   the tracker (two-step inline confirm, no browser popup) and failed
   or paused entries can retry the agent.
+- Captcha pause (30 Dec 2026): the tracker and the pause email tell the
+  user plainly that the application was NOT submitted and they must
+  apply themselves, with the official-form link shown. No "Done —
+  resume agent" / Retry for captcha: a captcha solved in the user's
+  browser does not transfer to the agent session, resuming only loops.
+  After applying themselves the user removes the entry.
 - Daily approval cap applies to real Paid users; demo/test accounts
   are exempt so a successful test is never blocked by the cap.
 

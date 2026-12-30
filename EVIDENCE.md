@@ -1173,3 +1173,21 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   review-pause regression included. Not live-verified until deploy;
   existing stuck run needs Retry agent once, then it asks the salary
   field as a question and "5" saves.
+
+## Task 55 - Captcha: user ko apply-yourself link (30 Dec 2026)
+- User: "agar koi captcha ka issue aye to user ko sab boldo ki tum jake
+  apply kro ye rha link". Tracker captcha pause par generic box tha
+  ("step complete karo, agent dobara try karega" + Done-resume), jabki
+  user ke browser ka captcha agent session me transfer nahi hota -
+  resume sirf loop karta tha. Captcha email bhi galat bolta tha
+  "answer there and the agent will resume".
+- Fix: captcha pause ka alag tracker box (captchaNotice in
+  lib/paid/approval.ts) - saaf Hinglish: application submit nahi hui,
+  tum khud is link par apply karo, official form ka button + poora URL
+  text, apply ke baad Stop & remove. Captcha par Done-resume aur Retry
+  agent dono hataye. Login/OTP/resume box pehle jaisa. Captcha email me
+  ab not-submitted + direct official-form link (https-only) + tracker
+  se remove karne ko; complete route applyUrl notice me bhejta hai.
+- Tests: root + web typecheck pass; web tests 67/67 pass in task49 copy,
+  naya captcha-notice/email regression samet. Not live-verified until
+  deploy; ek captcha-paused run par naya box dikhna live proof hoga.

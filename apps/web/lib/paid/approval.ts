@@ -49,6 +49,21 @@ export function mergeRuns<T extends { id: string }>(current: T[], added: QueuedR
   return [...added, ...current.filter(run => !added.some(item => item.id === run.id))]
 }
 
+// CAPTCHA pause (Mayank, 30 Dec 2026): the agent cannot solve a CAPTCHA
+// and one solved in the user's own browser does not transfer to the
+// agent's session, so "Done — resume agent" only loops. Tell the user
+// plainly to apply themselves and give them the official-form link.
+export function captchaNotice(company: string, title: string) {
+  return {
+    heading: "CAPTCHA aa gaya — ye application tumhe khud apply karni hogi",
+    body: `Agent ${title} (${company}) ka form bhar raha tha, lekin company ki site ne CAPTCHA dikha diya. ` +
+      "Agent CAPTCHA solve nahi kar sakta, isliye ye application submit nahi hui. " +
+      "Neeche wale link par jaake khud apply karo — wahi official form hai. " +
+      "Apply karne ke baad is entry ko tracker se hata do (Stop & remove), taaki agent dobara na chalaye.",
+    linkLabel: "Apply yourself — official form kholo",
+  }
+}
+
 // Tracker order: what the agent is running right now stays on top, runs
 // waiting on the user come next, and submitted applications move out of
 // the main list into their own Submitted section. Order inside a group
