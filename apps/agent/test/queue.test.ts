@@ -88,3 +88,30 @@ test("screenshot event lands before complete, never overtaken by it", async () =
     }, queue, () => {})
   assert.deepEqual(order, ["event:agent-started", "event:submitting", "event:screenshot", "complete"])
 })
+
+test("huge screenshot EVENT line split across pipe chunks is reassembled, not dropped", async () => {
+  // Live AiPrise captcha run (30 Dec 2026): agent captured the screenshot,
+  // but the ~800k base64 EVENT line arrived in 64k pipe chunks and the
+  // supervisor JSON-parsed each fragment, silently dropping the proof.
+  const { lineBuffer } = await import("../src/queue-worker.ts")
+  const lines: string[] = []
+  const buffer = lineBuffer(line => lines.push(line))
+  const event = "EVENT:" + JSON.stringify({ step: "screenshot",
+    label: "Page after submit (CAPTCHA blocked)",
+    screenshot: "data:image/jpeg;base64," + "A".repeat(800_000) })
+  const wire = "STAGE:filling\n" + event + "\nEVENT:{\"step\":\"check\"}\n"
+  for (let at = 0; at < wire.length; at += 65_536) buffer.push(wire.slice(at, at + 65_536))
+  buffer.flush()
+  assert.equal(lines.length, 3)
+  assert.equal(lines[0], "STAGE:filling")
+  const parsed = JSON.parse(lines[1]!.slice(6))
+  assert.equal(parsed.step, "screenshot")
+  assert.equal(parsed.screenshot.length, "data:image/jpeg;base64,".length + 800_000)
+  assert.equal(JSON.parse(lines[2]!.slice(6)).step, "check")
+  // A final line with no trailing newline still flushes on child close.
+  const tail: string[] = []
+  const last = lineBuffer(line => tail.push(line))
+  last.push("EVENT:{\"step\":\"paused\"}")
+  last.flush()
+  assert.deepEqual(tail, ["EVENT:{\"step\":\"paused\"}"])
+})

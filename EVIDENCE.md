@@ -1480,3 +1480,24 @@ production build pass. Live refresh count recorded after deploy.
 - Verification — Pause regression tests (question, captcha widget,
   login wall, OTP, off-site review, captcha during fill, login/signup
   walls) now assert a jpeg screenshot event under the size cap.
+
+### 2026-12-30 — Task 69, screenshot event lost in pipe chunks
+
+- Prompt — User ran a new job after the Task 68 deploy: captcha came,
+  screenshot did not. Verify deployed worker version vs run timing and
+  the captcha submit-blocked screenshot path; fix root cause.
+- What was wrong — Capture was fine; delivery was not. The agent child
+  emits tracker events as `EVENT:{json}` lines on stderr. A screenshot
+  event is one ~800k line (base64), far past the 64k pipe buffer, so it
+  reaches the supervisor split across many chunks. The supervisor split
+  each chunk on "\n" and JSON-parsed the fragments; every fragment of a
+  large screenshot line failed to parse and was silently dropped as
+  "malformed event". Small text events fit one chunk, so the tracker
+  showed captcha text + apply link with no screenshot. This also
+  explains the first AiPrise run: the post-submit captcha shot existed
+  since Task 67 and still never arrived. Deploy timing was not the
+  cause - no worker version could deliver a shot through that parser.
+- Fix — `lineBuffer` in queue-worker.ts: buffer stderr until a newline
+  actually arrives, emit complete lines only, flush the remainder on
+  child close. Regression test feeds an 800k screenshot EVENT through
+  64k chunks and asserts it reassembles intact.

@@ -262,6 +262,11 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   (Live AiPrise captcha pause, 30 Dec 2026, reached the tracker as
   text + apply link only because shots existed only post-submit.)
   The server keeps only the latest screenshot in the thread.
+  Delivery is part of proof: the child sends events as stderr lines and
+  a screenshot line is ~800k, so the supervisor must buffer pipe chunks
+  until a full line arrives - parsing per chunk silently dropped the
+  screenshot event itself (AiPrise captcha run again, 30 Dec 2026,
+  after the capture fix; the shot existed, the tracker never got it).
 - Checks (Task 49): before submit, every field is read back from the
   live form and a "Pre-submit check" tracker event lists each field
   with the value on the form and its source (your profile / your

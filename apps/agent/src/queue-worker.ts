@@ -37,6 +37,32 @@ export function containerRun(claim: Claim, onEvent?: (event: object) => void, on
   return runChild(claim, false, onEvent, onAsk)
 }
 
+// Child stderr is a line protocol (EVENT:/ASK:/STAGE:), but a pipe chunk
+// is NOT a line: a screenshot EVENT carries ~800k of base64 on one line,
+// far past the 64k pipe buffer, so it always arrives split across many
+// chunks. Splitting each chunk on "\n" and JSON-parsing the fragments
+// silently dropped every large screenshot event ("malformed event") -
+// captcha runs reached the tracker as text with no screenshot even
+// though the agent captured one (AiPrise, 30 Dec 2026). Buffer until a
+// newline actually arrives; flush the remainder when the child closes.
+export function lineBuffer(onLine: (line: string) => void) {
+  let pending = ""
+  return {
+    push(text: string) {
+      pending += text
+      let at: number
+      while ((at = pending.indexOf("\n")) >= 0) {
+        onLine(pending.slice(0, at))
+        pending = pending.slice(at + 1)
+      }
+    },
+    flush() {
+      if (pending) onLine(pending)
+      pending = ""
+    },
+  }
+}
+
 function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
@@ -64,33 +90,32 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
       event: "run-heartbeat", stage, elapsedSec: Math.round((Date.now() - started) / 1000),
     })), 15_000)
     child.stdout.on("data", chunk => { output += chunk })
-    child.stderr?.on("data", chunk => {
-      const text = String(chunk)
-      stderrTail = (stderrTail + text.split("\n").filter(l => !l.startsWith("EVENT:") && !l.startsWith("ASK:")).join("\n")).slice(-4000)
-      for (const line of text.split("\n")) {
-        if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
-        if (line.startsWith("EVENT:") && onEvent) {
-          try { onEvent(JSON.parse(line.slice(6))) } catch { /* malformed event */ }
-        }
-        if (line.startsWith("ASK:")) {
-          // Agent holds the same form page open waiting. Ask the server
-          // to show the questions on the live tracker run, poll for the
-          // user's answers, deliver them to the waiting page. No answer
-          // in time = null, agent falls back to paused/re-queue.
-          void (async () => {
-            let id = ""
-            try {
-              const ask = JSON.parse(line.slice(4)) as { id: string; questions: { text: string; options?: string[] }[] }
-              id = ask.id
-              const answers = onAsk ? await onAsk(ask.questions) : null
-              child.stdin.write(JSON.stringify({ askId: id, answers }) + "\n")
-            } catch {
-              if (id) child.stdin.write(JSON.stringify({ askId: id, answers: null }) + "\n")
-            }
-          })()
-        }
+    const stderrLines = lineBuffer(line => {
+      if (!line.startsWith("EVENT:") && !line.startsWith("ASK:"))
+        stderrTail = (stderrTail + line + "\n").slice(-4000)
+      if (line.startsWith("STAGE:")) stage = line.slice(6).trim() || stage
+      if (line.startsWith("EVENT:") && onEvent) {
+        try { onEvent(JSON.parse(line.slice(6))) } catch { /* malformed event */ }
+      }
+      if (line.startsWith("ASK:")) {
+        // Agent holds the same form page open waiting. Ask the server
+        // to show the questions on the live tracker run, poll for the
+        // user's answers, deliver them to the waiting page. No answer
+        // in time = null, agent falls back to paused/re-queue.
+        void (async () => {
+          let id = ""
+          try {
+            const ask = JSON.parse(line.slice(4)) as { id: string; questions: { text: string; options?: string[] }[] }
+            id = ask.id
+            const answers = onAsk ? await onAsk(ask.questions) : null
+            child.stdin.write(JSON.stringify({ askId: id, answers }) + "\n")
+          } catch {
+            if (id) child.stdin.write(JSON.stringify({ askId: id, answers: null }) + "\n")
+          }
+        })()
       }
     })
+    child.stderr?.on("data", chunk => stderrLines.push(String(chunk)))
     child.on("error", error => {
       clearInterval(beat)
       if (systemd && (error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -103,6 +128,7 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
     // the agent waits on the same page. Closed when the child exits.
     child.stdin.write(JSON.stringify(claim) + "\n")
     child.on("close", (code, signal) => {
+      stderrLines.flush()
       clearInterval(beat)
       child.stdin.end()
       const tail = stderrTail.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
