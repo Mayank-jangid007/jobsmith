@@ -1767,3 +1767,13 @@ production build pass. Live refresh count recorded after deploy.
   for the filled-form iframe unchanged).
 - Verification: typecheck pass; full suite 219 tests, 158 pass,
   0 fail, 61 skip (no Chromium here).
+
+## Task 83 — one Open official form button only (30 Dec 2026)
+- Prompt: Mayank - Open official form ke do button hai, ek hi rakho,
+  duplicate hatao. Model: Muse (subagent), reasoning high.
+- Changed: captcha/login notice box no longer renders its own Open
+  official form button when the filled-form fallback below already
+  has one (bookmarklet steps unchanged). Boards with no fallback
+  keep the notice button so the official link never disappears.
+- Verification: typecheck pass; full suite 219 tests, 158 pass,
+  0 fail, 61 skip (no Chromium here).

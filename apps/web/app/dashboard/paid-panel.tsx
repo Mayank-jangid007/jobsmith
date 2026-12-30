@@ -355,10 +355,15 @@ export function PaidPanel() {
                       <span className="mt-1 block text-xs text-neutral-400">CAPTCHA screenshot — tap to open full size</span>
                     </a>
                   )}
+                  {/* One Open official form button only (Mayank): when the
+                      filled-form fallback below renders its own, hide this
+                      duplicate; keep it only for boards with no fallback. */}
+                  {!run.prefilled && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">{notice.linkLabel}</a>
                     <span className="break-all text-xs text-neutral-400">{run.applyUrl}</span>
                   </div>
+                  )}
                   <FilledFormLink run={run} />
                 </div>
                 )
