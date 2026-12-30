@@ -343,6 +343,39 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
   } catch { return null }
 }
 
+// Screenshot proof for EVERY outcome, not only after submit. Live
+// AiPrise captcha pause (30 Dec 2026) reached the tracker as text +
+// apply link with no screenshot, because shotEvent only existed in the
+// post-submit paths and an early captcha/login/question pause returned
+// before it. Full-page, quality-shrunk under the server 900k cap; a
+// shot that still cannot fit is reported, never silently dropped.
+export async function proofShot(page: Page, deps: Dependencies, label: string, detail: string) {
+  const height = await page.evaluate(async () => {
+    window.scrollTo(0, 0)
+    await new Promise(r => setTimeout(r, 250))
+    window.scrollTo(0, document.body.scrollHeight)
+    await new Promise(r => setTimeout(r, 250))
+    return document.body.scrollHeight
+  }).catch(() => 0)
+  let shot: Buffer | null = null
+  for (const quality of [40, 24, 14, 8]) {
+    shot = await page.screenshot({ type: "jpeg", quality, scale: "css", fullPage: true })
+      .catch(() => null)
+    if (shot && shot.length <= 620_000) break
+  }
+  if (!shot || shot.length > 620_000)
+    shot = await page.screenshot({ type: "jpeg", quality: 24, scale: "css" }).catch(() => null)
+  if (shot && shot.length <= 620_000) {
+    deps.onEvent?.("screenshot", label,
+      detail.slice(0, 500) + " · full page (" + height + "px tall, top to bottom)",
+      "data:image/jpeg;base64," + shot.toString("base64"))
+    return true
+  }
+  deps.onEvent?.("diagnostic", "Screenshot proof unavailable",
+    label + ": the board page could not be captured under the size limit.")
+  return false
+}
+
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies) {
   // Boards intermittently fail the first navigation (net::ERR_FAILED from
   // a dropped route fetch / CDN reset) and load fine seconds later.
@@ -540,6 +573,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const unique = [...new Set(options)].slice(0, 30)
       if (unique.length) qs[k] = { text: qs[k]!.text, options: unique }
     }
+    await proofShot(page, deps, "Page while waiting for your answer",
+      qs.map(q => q.text).join(" · "))
     deps.onEvent?.("waiting", "Waiting for your answer — the form is open on this page",
       qs.map(q => q.text).join(" · ") +
       "\nThe agent has filled the rest of the form and is waiting on this page. Once you answer, it will fill only this field; the form will not restart and the resume will not be uploaded again.")
@@ -1140,9 +1175,35 @@ export function restrictTabs(context: Pick<BrowserContext, "on">, page: Page) {
   return page.addInitScript(() => { window.open = () => null })
 }
 
-async function run(request: Application, deps: Dependencies, url: URL): Promise<Outcome> {
+async function run(request: Application, depsIn: Dependencies, url: URL): Promise<Outcome> {
   let ownedBrowser: Browser | undefined
   let context: BrowserContext | undefined
+  let pageRef: Page | undefined
+  let shots = 0
+  const deps: Dependencies = { ...depsIn, onEvent: (step, label, detail, screenshot) => {
+    if (step === "screenshot" && screenshot) shots++
+    depsIn.onEvent?.(step, label, detail, screenshot)
+  } }
+  // Every outcome leaves screenshot proof: submitted, not submitted
+  // (captcha/login/otp/question), failed and unconfirmed alike. Paths
+  // that already shot the page (post-submit) are not shot twice.
+  const finish = async (outcome: Outcome): Promise<Outcome> => {
+    if (!shots && pageRef) {
+      const kind = outcome.state === "paused" ? outcome.pending.kind : outcome.state
+      const label = outcome.state === "submitted" ? "Screenshot proof"
+        : kind === "captcha" ? "Page where the agent stopped (CAPTCHA)"
+        : kind === "login" ? "Page where the agent stopped (login or signup)"
+        : kind === "otp" ? "Page where the agent stopped (security code)"
+        : kind === "question" ? "Page where the agent stopped (question for you)"
+        : outcome.state === "failed" ? "Page where the agent stopped (failed)"
+        : outcome.state === "unconfirmed" ? "Page after submit (no confirmation found)"
+        : "Page where the agent stopped"
+      const detail = outcome.state === "paused" ? outcome.pending.text
+        : outcome.state === "submitted" ? outcome.confirmation : outcome.reason
+      await proofShot(pageRef, deps, label, detail)
+    }
+    return outcome
+  }
   let attempted = false
   const uncertain = { state: "unconfirmed", reason: "Submission attempted without a verified receipt." } as const
   let stage = "opening an isolated browser context"
@@ -1204,6 +1265,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     })
     stage = "loading or filling the application form"
     const page = await context.newPage()
+    pageRef = page
     await restrictTabs(context, page)
     // Submit network proof: record only the submit request's method,
     // path, status and sanitized classification (see classifySubmitResponse).
@@ -1252,9 +1314,9 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       return parts.join("\n")
     }
     const prepared = await prepare(page, url, request, deps)
-    if (prepared.state !== "ready") return prepared
+    if (prepared.state !== "ready") return await finish(prepared)
     if (await page.evaluate(receipt, prepared.url.origin)) {
-      return { state: "failed", reason: "Receipt visible before submission." }
+      return await finish({ state: "failed", reason: "Receipt visible before submission." })
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
@@ -1298,7 +1360,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       const result = await page.evaluate(inspect, {
         url: prepared.url.href, form: prepared.form, values: prepared.values,
       })
-      if (result.kind === "paused") return { state: "paused", pending: result.pending }
+      if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       // Wait for proof, an emailed security-code prompt, field errors the
       // board points out, or an explicit failure. 30s, not 10s: the submit
       // navigation itself goes through the route guard's fetch (15s
@@ -1409,15 +1471,13 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
           const filledIdx = await prepared.fillAnswered(ask).catch(() => null)
           if (filledIdx) { await page.waitForTimeout(500); continue }
         }
-        await page.screenshot({ type: "jpeg", quality: 24, scale: "css", fullPage: true }).then(shot =>
-          deps.onEvent?.("screenshot", "Page after submit (field errors)", ask[0]!.text,
-            "data:image/jpeg;base64," + shot.toString("base64"))).catch(() => {})
-        return { state: "paused", pending: {
+        await proofShot(page, deps, "Page after submit (field errors)", ask[0]!.text)
+        return await finish({ state: "paused", pending: {
           kind: "question",
           text: "Not submitted — " + ask.map(q => q.text).join(" + ") + " required. " + ask[0]!.text,
           ...(ask[0]!.options && { options: ask[0]!.options }),
           ...(ask.length > 1 && { questions: ask }),
-        } } as const
+        } } as const)
       }
       deps.onEvent?.("check", "Board pointed out field errors — refilling and resubmitting",
         errorLines.join("\n") + "\nRefilling: " +
@@ -1485,30 +1545,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       capturingSubmit = false
       deps.onEvent?.("diagnostic", "Submit network check", networkSummary())
     }
-    const shotEvent = async (label: string, detail: string) => {
-      // Full-page proof: the Tailscale screenshot showed only the form
-      // bottom, submit button below the shot, any top banner invisible.
-      // Scroll top then bottom (lazy banners/toasts render), then one
-      // full-page screenshot. Server drops >=900k chars, so shrink
-      // quality until it fits instead of losing the proof.
-      const height = await page.evaluate(async () => {
-        window.scrollTo(0, 0)
-        await new Promise(r => setTimeout(r, 250))
-        window.scrollTo(0, document.body.scrollHeight)
-        await new Promise(r => setTimeout(r, 250))
-        return document.body.scrollHeight
-      }).catch(() => 0)
-      let shot: Buffer | null = null
-      for (const quality of [40, 24, 14, 8]) {
-        shot = await page.screenshot({ type: "jpeg", quality, scale: "css", fullPage: true })
-          .catch(() => null)
-        if (shot && shot.length <= 620_000) break
-      }
-      if (!shot) shot = await page.screenshot({ type: "jpeg", quality: 30, scale: "css" }).catch(() => null)
-      if (shot) deps.onEvent?.("screenshot", label,
-        detail + " · full page (" + height + "px tall, top to bottom)",
-        "data:image/jpeg;base64," + shot.toString("base64"))
-    }
+    const shotEvent = (label: string, detail: string) => proofShot(page, deps, label, detail)
     let finalPath = ""
     try { finalPath = new URL(page.url()).pathname } catch {}
     if (!confirmation && captchaError) {
@@ -1519,9 +1556,9 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         "Final page: " + finalPath + "\nBoard said: \"" + captchaError + "\"" +
         "\nThe agent cannot solve a CAPTCHA, so apply yourself from the official-form link in the tracker.")
       await shotEvent("Page after submit (CAPTCHA blocked)", finalPath)
-      return { state: "paused", pending: { kind: "captcha", text:
+      return await finish({ state: "paused", pending: { kind: "captcha", text:
         "Board blocked the submit with CAPTCHA: \"" + captchaError +
-        "\" The application was not submitted. Apply yourself on the official form." } } as const
+        "\" The application was not submitted. Apply yourself on the official form." } } as const)
     }
     if (!confirmation && codePrompt) {
       // Not submitted yet: the board wants the emailed code entered on
@@ -1530,8 +1567,8 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
         "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
       await shotEvent("Page after submit (security code prompt)", finalPath)
-      return { state: "paused", pending: { kind: "otp", text:
-        "Board sent a security code to your email after submit. The application is not submitted until that code is entered on the official form - check your inbox (incl. spam) and submit there, or resume the agent to retry (a new code will be sent)." } } as const
+      return await finish({ state: "paused", pending: { kind: "otp", text:
+        "Board sent a security code to your email after submit. The application is not submitted until that code is entered on the official form - check your inbox (incl. spam) and submit there, or resume the agent to retry (a new code will be sent)." } } as const)
     }
     if (!confirmation && aiRead?.verdict === "not_submitted" && aiRead.evidence) {
       // AI read the post-submit page and the board clearly did not
@@ -1542,11 +1579,11 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         "Final page: " + finalPath + "\nBoard said: \"" + aiRead.evidence + "\"" +
         "\nAI read the page text and classified it as not submitted. Add an instruction in the tracker and retry; the agent will fix it and apply again.")
       await shotEvent("Page after submit (not submitted)", finalPath)
-      return { state: "paused", pending: { kind: "question",
+      return await finish({ state: "paused", pending: { kind: "question",
         text: "Not submitted — board said: " + aiRead.evidence +
           " Add an instruction in the tracker (for example, cover letter text) and the agent will retry.",
         questions: [{ text: "Not submitted — board said: " + aiRead.evidence +
-          " Add an instruction and the agent will retry" }] } } as const
+          " Add an instruction and the agent will retry" }] } } as const)
     }
     const netFinal = submitNetwork[submitNetwork.length - 1]
     if (!confirmation && netFinal?.verdict === "not_submitted") {
@@ -1555,11 +1592,11 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         (aiRead?.reason ? "\nAI analysis: " + aiRead.reason : "") +
         "\nAdd an instruction in the tracker and retry; nothing was submitted, so retrying cannot duplicate.")
       await shotEvent("Page after submit (not submitted)", finalPath)
-      return { state: "paused", pending: { kind: "question",
+      return await finish({ state: "paused", pending: { kind: "question",
         text: "Not submitted — " + netFinal.reason +
           " Add an instruction in the tracker and the agent will retry.",
         questions: [{ text: "Not submitted — " + netFinal.reason +
-          " Add an instruction and the agent will retry" }] } } as const
+          " Add an instruction and the agent will retry" }] } } as const)
     }
     if (!confirmation) {
       const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
@@ -1577,7 +1614,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         (text ? "\nPage said: " + text.replace(/\s+/g, " ").slice(0, 300) : "") +
         "\nScreenshot below shows exactly what the board displayed. If a confirmation email arrived, it did submit - do not apply again.")
       await shotEvent("Page after submit (no confirmation found)", path || finalPath)
-      return uncertain
+      return await finish(uncertain)
     }
     deps.onEvent?.("check", "Submit check — confirmation found, application submitted",
       "Final page: " + finalPath + "\nBoard said: \"" + confirmation + "\"" +
@@ -1586,12 +1623,12 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     // Let a confirmation SPA finish rendering before the proof shot.
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
     await shotEvent("Screenshot proof", confirmation)
-    return { state: "submitted", confirmation }
+    return await finish({ state: "submitted", confirmation })
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)
     const clean = raw.split("\n")[0]!.replace(/https?:\/\/\S+/g, "[url]").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").slice(0, 220)
     deps.onEvent?.("diagnostic", "Agent error", stage + ": " + clean)
-    return attempted ? uncertain : { state: "failed", reason: "Error " + stage + ": " + clean }
+    return await finish(attempted ? uncertain : { state: "failed", reason: "Error " + stage + ": " + clean })
   } finally {
     await context?.close().catch(() => {})
     await ownedBrowser?.close().catch(() => {})

@@ -202,9 +202,16 @@ for (const [description, kind, extra] of [
   test("offline form pauses before submit for " + description, async t => {
     if (!await hasBrowser(t)) return
     const { deps, tracker, submissions } = fixture(t, extra)
+    const events: { step: string; label: string; screenshot?: string }[] = []
+    deps.onEvent = (step, label, _detail, screenshot) => events.push({ step, label, screenshot })
     const proof = await apply(request, deps)
     assert.equal(proof.state, "paused")
     assert.equal(proof.pending.kind, kind)
+    // Every pause leaves screenshot proof (live AiPrise captcha pause
+    // reached the tracker as text + apply link only, 30 Dec 2026).
+    assert.ok(events.some(e => e.step === "screenshot" &&
+      e.screenshot?.startsWith("data:image/jpeg;base64,") &&
+      e.screenshot.length < 900_000), "screenshot proof for " + description)
     if (kind === "question") assert.deepEqual(proof.pending, {
       kind: "question", text: "Preferred shift?", options: ["Day", "Night"],
     })

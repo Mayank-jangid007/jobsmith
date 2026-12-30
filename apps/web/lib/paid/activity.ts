@@ -46,14 +46,20 @@ export function cleanActivityEvent(body: Record<string, unknown>): ActivityEvent
   return { at: new Date().toISOString(), step, label, ...(detail && { detail }), ...(screenshot && { screenshot }) }
 }
 
-// Append one event, keeping the thread bounded (last 50, one screenshot max).
+// Append one event, keeping the thread bounded (last 50). Only the
+// LATEST screenshot is retained: the agent now shoots every outcome
+// (waiting question, captcha/login/otp pause, failed, unconfirmed,
+// submitted), and keeping each ~800k data URL would bloat the row and
+// every tracker poll. Older screenshot events keep their label/detail.
 export async function appendActivity(db: Db, runId: string, event: ActivityEvent, workerId?: string) {
   await ensureActivityColumn(db)
   const entry = JSON.stringify([event])
   if (workerId) {
     await db.execute(sql`UPDATE "application_run"
       SET "activity" = (SELECT coalesce(jsonb_agg(e ORDER BY n), '[]'::jsonb) FROM (
-        SELECT e, n FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
+        SELECT CASE WHEN n = max(CASE WHEN e ? 'screenshot' THEN n END) OVER ()
+                    THEN e ELSE e - 'screenshot' END AS e, n
+        FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
         ORDER BY n DESC LIMIT 50) s), "updatedAt" = now()
       WHERE "id" = ${runId} AND ("claimedBy" = ${workerId}
         OR ("claimedBy" IS NULL AND "status" IN ('submitted','paused','unconfirmed','failed')
@@ -61,7 +67,9 @@ export async function appendActivity(db: Db, runId: string, event: ActivityEvent
   } else {
     await db.execute(sql`UPDATE "application_run"
       SET "activity" = (SELECT coalesce(jsonb_agg(e ORDER BY n), '[]'::jsonb) FROM (
-        SELECT e, n FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
+        SELECT CASE WHEN n = max(CASE WHEN e ? 'screenshot' THEN n END) OVER ()
+                    THEN e ELSE e - 'screenshot' END AS e, n
+        FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
         ORDER BY n DESC LIMIT 50) s), "updatedAt" = now()
       WHERE "id" = ${runId}`)
   }

@@ -1459,3 +1459,24 @@ production build pass. Live refresh count recorded after deploy.
   Cover Letter not registering through the local proxy (S3 upload
   limitation of this machine; live Railway registered both), agent
   paused and did not submit. Widget-zoo dry-run fixture was fixed in parallel (61db789).
+
+### 2026-12-30 — Task 68, screenshot proof on every outcome
+
+- What was wrong — Live AiPrise captcha pause reached the tracker as
+  text + apply link with no screenshot. Screenshot capture only existed
+  in post-submit paths, so an early captcha/login/question/otp pause
+  (and pre-submit failure) returned before any shot was taken.
+- Fix — One proofShot helper (full-page, quality-shrunk under the
+  server 900k cap, unavailable shot reported as a diagnostic, never
+  silent). run() wraps every outcome in finish(): submitted, not
+  submitted (captcha/login/otp/question), failed and unconfirmed all
+  leave a screenshot; paths that already shot are not shot twice.
+  Waiting-for-answer also shoots the open form. finish() is awaited —
+  an unawaited return let the finally close the context first and the
+  shot raced a closed page (caught by the new regression test).
+  Server keeps only the latest screenshot in the activity thread so
+  multiple outcome shots cannot bloat the row/tracker poll; event
+  ordering was already awaited in the queue worker before complete.
+- Verification — Pause regression tests (question, captcha widget,
+  login wall, OTP, off-site review, captcha during fill, login/signup
+  walls) now assert a jpeg screenshot event under the size cap.

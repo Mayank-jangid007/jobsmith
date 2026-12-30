@@ -254,10 +254,14 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   Unconfirmed and
   submitted entries are never auto-retried (duplicate-application risk);
   they need manual review. Paused and pre-submit failures may retry.
-- A screenshot proof is captured after a verified confirmation, and
-  also when submit was clicked but no confirmation was found (or a
-  security-code prompt answered), so the tracker shows exactly what
-  the board displayed instead of a bare "unconfirmed".
+- A screenshot proof is captured on EVERY outcome: submitted, not
+  submitted (captcha/login/otp/question pause), failed and
+  unconfirmed, plus while waiting for a tracker answer on the open
+  form. Full-page, shrunk under the server size cap; a shot that
+  cannot be captured is reported as a diagnostic, never silent.
+  (Live AiPrise captcha pause, 30 Dec 2026, reached the tracker as
+  text + apply link only because shots existed only post-submit.)
+  The server keeps only the latest screenshot in the thread.
 - Checks (Task 49): before submit, every field is read back from the
   live form and a "Pre-submit check" tracker event lists each field
   with the value on the form and its source (your profile / your
