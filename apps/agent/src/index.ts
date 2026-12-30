@@ -204,6 +204,10 @@ export async function geminiAnswer(profile: ApplicationProfile, saved: readonly 
     location: profile.location, yearsExperience: profile.yearsExperience,
     expectedCtc: profile.expectedCtc, availability: profile.availability,
     workAuthorization: profile.workAuthorization,
+    sponsorshipRequired: profile.sponsorshipRequired,
+    willingToRelocate: profile.willingToRelocate, noticePeriod: profile.noticePeriod,
+    currentCtc: profile.currentCtc, gender: profile.gender,
+    disabilityStatus: profile.disabilityStatus, veteranStatus: profile.veteranStatus,
     saved: saved.map(s => ({ q: s.question, a: s.value })),
   }
   if (/link|url|website|portfolio|github|linkedin/.test(q)) facts.links = profile.links

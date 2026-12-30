@@ -14,6 +14,13 @@ export interface ApplicationProfile extends Profile {
   expectedCtc?: string
   availability?: string
   workAuthorization?: string
+  sponsorshipRequired?: string
+  willingToRelocate?: string
+  noticePeriod?: string
+  currentCtc?: string
+  gender?: string
+  disabilityStatus?: string
+  veteranStatus?: string
   // Everything the user provided at signup/profile save. The agent must
   // answer from this first and ask only what is genuinely missing.
   resumeText?: string
@@ -65,7 +72,7 @@ const startLabel = (label: string) =>
 // Availability as a day count, only from what the profile actually says:
 // Immediate/no notice = 0, "15 days" = 15, "2 weeks" = 14, "1 month" = 30.
 function availabilityDays(profile: ApplicationProfile): number | undefined {
-  const text = (profile.availability ?? "").trim().toLowerCase()
+  const text = (profile.noticePeriod || profile.availability || "").trim().toLowerCase()
   if (!text) return undefined
   if (/^(?:immediate|immediately|0|no notice(?: period)?|none|available now|right away)$/.test(text)) return 0
   const m = text.match(/(\d+(?:\.\d+)?)\s*(days?|weeks?|months?)/)
@@ -139,10 +146,17 @@ function fromProfile(profile: ApplicationProfile, label: string) {
     case "salary expectation":
     case "expected compensation": return profile.expectedCtc
     case "availability":
-    case "notice period":
+    case "notice period": return profile.noticePeriod || profile.availability
+    case "notice period old":
     case "when can you start":
     case "earliest start date":
-    case "start date": return profile.availability
+    case "start date": return profile.noticePeriod || profile.availability
+    case "current ctc":
+    case "current salary":
+    case "current compensation": return profile.currentCtc
+    case "gender": return profile.gender
+    case "disability status": return profile.disabilityStatus
+    case "veteran status": return profile.veteranStatus
     case "work authorization":
     case "work authorisation":
     case "authorized to work":
@@ -276,7 +290,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/github/.test(label) && !otherPerson) known = linkFor(profile,"github.com")
     else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label)) known = profile.phone
     else if (/^(?:current )?(?:location|city)$|^where (?:are you (?:currently )?(?:located|based)|do you (?:currently )?live)$/.test(label)) known = profile.location
-    else if (startLabel(label)) known = profile.availability
+    else if (startLabel(label)) known = profile.noticePeriod || profile.availability
     else if (/expected (?:salary|ctc|compensation)|(?:salary|ctc|compensation) expectation/.test(label)) known = profile.expectedCtc
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label) &&
       !question.options?.some(o => /^(?:yes|no)$/i.test(o.trim()))) known = profile.workAuthorization
@@ -331,6 +345,12 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
       const picks = prefs.map(p => question.options!.find(o => p.test(o))).filter(Boolean) as string[]
       known = [...new Set(picks)].slice(0, 3).join(", ") || undefined
     }
+    else if (/sponsor(?:ship)?|visa support|work permit/.test(label) && profile.sponsorshipRequired) known = profile.sponsorshipRequired
+    else if (/relocat/.test(label) && profile.willingToRelocate) known = profile.willingToRelocate
+    else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label) && profile.currentCtc) known = profile.currentCtc
+    else if (/gender/.test(label) && profile.gender) known = profile.gender
+    else if (/disability/.test(label) && profile.disabilityStatus) known = profile.disabilityStatus
+    else if (/veteran/.test(label) && profile.veteranStatus) known = profile.veteranStatus
     else if (/gender|race|ethnic|veteran|disability|sexual orientation/.test(label) && question.options?.length)
       // Voluntary self-ID: decline when the board offers it. A saved
       // answer still wins over this (saved is checked first below).

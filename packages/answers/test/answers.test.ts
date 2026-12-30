@@ -193,3 +193,22 @@ test("start-in-days derives from availability, unit suffix never loops (Playpowe
   // No availability provided: still asks, never invents a start date.
   assert.equal((await answer(profile, [], job, { text: q })).kind, "input")
 })
+
+test("common profile fields answer without asking (Task 89)", async () => {
+  const rich = { ...profile, sponsorshipRequired: "Yes", willingToRelocate: "Yes",
+    noticePeriod: "0 days", currentCtc: "25000", gender: "Male",
+    disabilityStatus: "No, I do not have a disability",
+    veteranStatus: "I am not a veteran" }
+  const val = async (text: string, options?: string[]) =>
+    (await answer(rich, [], job, { text, options }) as { value?: string }).value
+  assert.equal(await val("Will you require sponsorship?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Are you willing to relocate?", ["Yes", "No"]), "Yes")
+  assert.equal(await val("Notice Period"), "0 days")
+  assert.equal(await val("Current CTC"), "25000")
+  assert.equal(await val("Gender", ["Male", "Female", "Decline to self-identify"]), "Male")
+  assert.equal(await val("Disability status",
+    ["Yes, I have a disability", "No, I do not have a disability", "Prefer not to say"]),
+    "No, I do not have a disability")
+  assert.equal(await val("Veteran status",
+    ["I am a veteran", "I am not a veteran", "Prefer not to say"]), "I am not a veteran")
+})

@@ -15,6 +15,13 @@ export interface CandidateProfile {
   expectedCtc: string
   availability: string
   workAuthorization: string
+  sponsorshipRequired: string
+  willingToRelocate: string
+  noticePeriod: string
+  currentCtc: string
+  gender: string
+  disabilityStatus: string
+  veteranStatus: string
   resumeFileName: string
   resumeText: string
   resumeData?: string
@@ -25,7 +32,9 @@ export const emptyProfile: CandidateProfile = {
   name: "", headline: "", email: "", phone: "", location: "",
   yearsExperience: null, skills: [], links: [], summary: "", education: "",
   targetRoles: [], preferredCities: [], workMode: "Any", expectedCtc: "",
-  availability: "Immediate", workAuthorization: "India", resumeFileName: "", resumeText: "",
+  availability: "Immediate", workAuthorization: "India", sponsorshipRequired: "",
+  willingToRelocate: "", noticePeriod: "", currentCtc: "", gender: "",
+  disabilityStatus: "", veteranStatus: "", resumeFileName: "", resumeText: "",
 }
 
 const skillAliases: Record<string, string[]> = {
@@ -173,6 +182,11 @@ export function sanitizeProfile(input: unknown): CandidateProfile {
     preferredCities: list("preferredCities"), workMode: text("workMode", 40) || "Any",
     expectedCtc: text("expectedCtc", 80), availability: text("availability", 80) || "Immediate",
     workAuthorization: text("workAuthorization", 120) || "India",
+    sponsorshipRequired: text("sponsorshipRequired", 40),
+    willingToRelocate: text("willingToRelocate", 40),
+    noticePeriod: text("noticePeriod", 80), currentCtc: text("currentCtc", 80),
+    gender: text("gender", 80), disabilityStatus: text("disabilityStatus", 120),
+    veteranStatus: text("veteranStatus", 120),
     resumeFileName: text("resumeFileName", 240), resumeText: text("resumeText", 60000),
     resumeData: ensureBase64ResumeData(value.resumeData),
     resumeMediaType: text("resumeMediaType", 120) || undefined,

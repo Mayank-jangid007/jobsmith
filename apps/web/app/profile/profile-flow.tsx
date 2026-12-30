@@ -50,7 +50,11 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
       setProfile(current => ({ ...current, ...data.profile,
         targetRoles: current.targetRoles, preferredCities: current.preferredCities,
         workMode: current.workMode, expectedCtc: current.expectedCtc,
-        availability: current.availability, workAuthorization: current.workAuthorization }))
+        availability: current.availability, workAuthorization: current.workAuthorization,
+        sponsorshipRequired: current.sponsorshipRequired,
+        willingToRelocate: current.willingToRelocate, noticePeriod: current.noticePeriod,
+        currentCtc: current.currentCtc, gender: current.gender,
+        disabilityStatus: current.disabilityStatus, veteranStatus: current.veteranStatus }))
       setStatus(`Parsed with ${data.parser === "local" ? "the built-in parser" : "Gemini + built-in parser"}. Check every field before saving.`)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not parse resume")
@@ -87,6 +91,16 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
     <label className="text-sm text-neutral-300">{label}
       <input className="field" value={profile[key].join(", ")} placeholder={placeholder}
         onChange={event => update({ [key]: splitList(event.target.value) })} />
+    </label>
+  )
+
+  const selectField = (label: string, key: keyof CandidateProfile, options: string[]) => (
+    <label className="text-sm text-neutral-300">{label}
+      <select className="field" value={String(profile[key] ?? "")}
+        onChange={event => update({ [key]: event.target.value } as Partial<CandidateProfile>)}>
+        <option value="">Select</option>
+        {options.map(option => <option key={option}>{option}</option>)}
+      </select>
     </label>
   )
 
@@ -149,6 +163,15 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
             {field("Expected CTC", "expectedCtc", "₹5 LPA")}
             {field("Availability", "availability", "Immediate")}
             {field("Work authorization", "workAuthorization", "India")}
+            {selectField("Sponsorship required", "sponsorshipRequired", ["Yes", "No"])}
+            {selectField("Willing to relocate", "willingToRelocate", ["Yes", "No"])}
+            {field("Notice period", "noticePeriod", "Immediate / 0 days")}
+            {field("Current CTC", "currentCtc", "₹25,000/month")}
+            {selectField("Gender", "gender", ["Male", "Female", "Non-binary", "Prefer not to say"])}
+            {selectField("Disability status", "disabilityStatus",
+              ["Yes, I have a disability", "No, I do not have a disability", "Prefer not to say"])}
+            {selectField("Veteran status", "veteranStatus",
+              ["I am a veteran", "I am not a veteran", "Prefer not to say"])}
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
             <button className="primary px-5 py-3" type="button" disabled={busy} onClick={save}>

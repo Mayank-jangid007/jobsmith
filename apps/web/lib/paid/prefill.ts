@@ -14,6 +14,11 @@ export interface PrefillProfile {
   location?: string | null; links?: string[] | null
   resumeFileName?: string | null
   expectedCtc?: string | null; availability?: string | null
+  workAuthorization?: string | null; sponsorshipRequired?: string | null
+  willingToRelocate?: string | null; noticePeriod?: string | null
+  currentCtc?: string | null; gender?: string | null
+  disabilityStatus?: string | null; veteranStatus?: string | null
+  yearsExperience?: number | null; skills?: string[] | null; workMode?: string | null
 }
 export interface PrefilledLink {
   // Plain official apply URL. It opens EMPTY — fields are filled by
@@ -205,15 +210,24 @@ export function autofillData(profile: PrefillProfile,
     // left empty in the filled form because autofill had no explicit
     // rules for them and token-overlap saved matching missed. Values
     // come from the profile + saved answers the agent itself used.
-    currentCtc: savedValue(saved,
+    currentCtc: (profile.currentCtc ?? "").trim() || savedValue(saved,
       /current (?:ctc|salary|compensation)|present (?:ctc|salary)/i),
     expectedCtc: (profile.expectedCtc ?? "").trim() ||
       savedValue(saved, /expected (?:ctc|salary|compensation)/i),
     noticePeriod: (() => {
-      const raw = savedValue(saved, /^notice period/i) ||
-        (profile.availability ?? "").trim()
+      const raw = (profile.noticePeriod ?? "").trim() ||
+        savedValue(saved, /^notice period/i) || (profile.availability ?? "").trim()
       return /^(?:immediate|immediately|no notice)/i.test(raw) ? "0" : raw
     })(),
+    workAuthorization: (profile.workAuthorization ?? "").trim(),
+    sponsorship: (profile.sponsorshipRequired ?? "").trim(),
+    relocate: (profile.willingToRelocate ?? "").trim(),
+    gender: (profile.gender ?? "").trim(),
+    disability: (profile.disabilityStatus ?? "").trim(),
+    veteran: (profile.veteranStatus ?? "").trim(),
+    experience: profile.yearsExperience == null ? "" : String(profile.yearsExperience),
+    skills: (profile.skills ?? []).join(", "),
+    workMode: (profile.workMode ?? "").trim(),
     officeDays: savedValue(saved,
       /comfortable working \d+ days|days (?:a week )?from (?:the )?office|work from office/i),
   }
@@ -234,6 +248,15 @@ export function autofillData(profile: PrefillProfile,
     { label: "Expected CTC", value: values.expectedCtc, match: "expected (ctc|salary|compensation)|salary expectation" },
     { label: "Current CTC", value: values.currentCtc, match: "current (ctc|salary|compensation)|present (ctc|salary)", not: "expected" },
     { label: "Notice Period", value: values.noticePeriod, match: "notice period" },
+    { label: "Work authorization", value: values.workAuthorization, match: "authori[sz]ed to work|work authori[sz]ation|eligible to work" },
+    { label: "Sponsorship required", value: values.sponsorship, match: "sponsor|visa support|work permit" },
+    { label: "Willing to relocate", value: values.relocate, match: "relocat" },
+    { label: "Gender", value: values.gender, match: "gender" },
+    { label: "Disability status", value: values.disability, match: "disability" },
+    { label: "Veteran status", value: values.veteran, match: "veteran" },
+    { label: "Years of experience", value: values.experience, match: "years of experience|total experience|experience in years" },
+    { label: "Skills", value: values.skills, match: "technical skills|key skills|primary skills|skill set|tech stack" },
+    { label: "Work mode", value: values.workMode, match: "work mode|mode of work|preferred work" },
     { label: "Work from office", value: values.officeDays, match: "comfortable working \\d+ days|days (a week )?from (the )?office|work from office" },
   ]
   const rules = allRules.filter(rule => rule.value)
