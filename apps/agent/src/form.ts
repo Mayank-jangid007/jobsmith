@@ -37,52 +37,85 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
   const hints = Array.from(document.querySelectorAll("input, textarea, select")).map(control =>
     ["aria-label", "placeholder", "autocomplete"].map(name => control.getAttribute(name)).join(" "))
   const text = [document.body.innerText, ...hints].join("\n")
-  // Only pause for a VISIBLE captcha challenge. Ashby (and many boards)
-  // embed invisible reCAPTCHA/hCaptcha/Turnstile: a hidden sitekey element,
-  // a 0x0 iframe, a hidden response textarea and a "protected by
-  // reCAPTCHA" footer. None of that needs the user - it resolves itself on
-  // submit. Pausing on mere presence false-paused every Ashby application.
-  const visibleChallenge = (element: Element): boolean => {
-    if (element.getAttribute("data-size") === "invisible") return false
-    if ((element as HTMLInputElement).type === "hidden") return false
-    // The reCAPTCHA badge iframe and hidden response fields are not a
-    // challenge the user can act on.
-    if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(
-      element.getAttribute("name") ?? "")) return false
-    // The floating reCAPTCHA badge is branding, not a challenge.
-    if (element.closest(".grecaptcha-badge")) return false
-    // A wrapper around an invisible widget is not itself a challenge.
-    if (element.tagName !== "IFRAME" &&
-        element.querySelector('[data-size="invisible"]') &&
-        !Array.from(element.querySelectorAll("iframe")).some(frame =>
-          !frame.closest(".grecaptcha-badge") &&
-          frame.getBoundingClientRect().width >= 50 &&
-          frame.getBoundingClientRect().height >= 30)) return false
+  // Only pause for a VISIBLE captcha challenge. Boards (Lever Hevo live,
+  // 30 Dec 2026: empty form in the screenshot, CAPTCHA pause one second
+  // after page check, nothing filled or submitted) embed invisible
+  // reCAPTCHA/hCaptcha/Turnstile: a sitekey element, a 0x0 iframe, a
+  // hidden response textarea and a floating badge/footer. None of that
+  // is a challenge the user can see or act on - it resolves itself on
+  // submit, and if the board then rejects the submit with a CAPTCHA
+  // error that post-submit response is the captcha pause. A widget
+  // container/sitekey by itself therefore never pauses, however it is
+  // sized: only a rendered, on-page challenge (sized captcha iframe,
+  // visible robot checkbox/control, visible captcha input, or visible
+  // challenge text) does.
+  const shown = (element: Element, minWidth = 1, minHeight = 1): boolean => {
     const rect = element.getBoundingClientRect()
-    // A known widget container (.g-recaptcha/.h-captcha/.cf-turnstile or a
-    // sitekey element) is a real challenge even before its iframe renders;
-    // only the invisible variant (handled above) may be ignored.
-    const widget = element.matches('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')
-    if (!widget && (rect.width < 50 || rect.height < 30)) return false
-    if (widget && rect.width === 0 && rect.height === 0 &&
-        getComputedStyle(element).display === "none") return false
-    const style = getComputedStyle(element)
-    if (style.display === "none" || style.visibility === "hidden" ||
-        Number(style.opacity) === 0) return false
-    // A visible widget inside a hidden/invisible ancestor is not shown.
+    if (rect.width < minWidth || rect.height < minHeight) return false
+    // Horizontally off-page (the -9999px hiding trick) is not shown.
+    // Below-the-fold is fine: the user can scroll to a real challenge.
+    if (rect.right <= 0 || rect.left >= document.documentElement.clientWidth) return false
     let node: Element | null = element
     while (node) {
-      const nodeStyle = getComputedStyle(node)
-      if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden") return false
+      if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return false
+      const style = getComputedStyle(node)
+      if (style.display === "none" || style.visibility === "hidden" ||
+          style.visibility === "collapse" || Number(style.opacity) === 0) return false
       node = node.parentElement
     }
     return true
   }
+  const captchaFrame = (element: Element): boolean =>
+    element.tagName === "IFRAME" &&
+    /captcha|recaptcha|hcaptcha|turnstile|challenges\.cloudflare/i.test(
+      (element.getAttribute("src") ?? "") + " " + (element.getAttribute("title") ?? "")) &&
+    // Checkbox widgets render ~300x65-78; invisible ones are 0x0 (or a
+    // few px). A sized, shown frame is the challenge itself.
+    shown(element, 150, 40)
+  const visibleChallenge = (element: Element): boolean => {
+    if (element.getAttribute("data-size") === "invisible") return false
+    if ((element as HTMLInputElement).type === "hidden") return false
+    // The reCAPTCHA badge and hidden response/token fields are not a
+    // challenge the user can act on.
+    if (/g-recaptcha-response|h-captcha-response|cf-turnstile-response/i.test(
+      element.getAttribute("name") ?? "")) return false
+    if (element.closest(".grecaptcha-badge")) return false
+    if (element.tagName === "IFRAME") return captchaFrame(element)
+    // A visible captcha answer input is a real challenge.
+    if (element.tagName === "INPUT" &&
+        /captcha/i.test((element.getAttribute("name") ?? "") + " " +
+          (element.id ?? "") + " " + (element.getAttribute("aria-label") ?? "")))
+      return shown(element, 40, 15)
+    // Container/wrapper: pause only for what actually rendered inside
+    // it - a sized captcha frame or a visible robot checkbox/control.
+    // The empty/invisible widget Lever embeds renders neither.
+    if (Array.from(element.querySelectorAll("iframe")).some(captchaFrame)) return true
+    return Array.from(element.querySelectorAll('input[type="checkbox"], button')).some(control =>
+      shown(control, 10, 10) &&
+      /not a robot|verify (?:that )?you(?:'re| are) human|captcha/i.test(
+        (control.getAttribute("aria-label") ?? "") + " " +
+        (control.closest("label")?.textContent ?? "") + " " +
+        (control.textContent ?? "")))
+  }
   const captchaElements = Array.from(document.querySelectorAll(
-    '[data-sitekey], [class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i], iframe[src*="recaptcha" i], iframe[title*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[title*="hcaptcha" i], [name*="captcha" i], .cf-turnstile, .g-recaptcha, .h-captcha'))
-  // Visible challenge text only: ignore the invisible-captcha footer
-  // ("protected by reCAPTCHA", Privacy/Terms) and bare "captcha" mentions.
-  const challengeText = /verify (?:that )?you(?:'re| are) human|not a robot|complete the captcha|solve the captcha|enter the captcha|i'?m not a robot|^\s*captcha\s*(?:required)?\s*$/im.test(text)
+    '[data-sitekey], [class*="captcha" i], [id*="captcha" i], iframe[src*="captcha" i], iframe[title*="captcha" i], iframe[src*="recaptcha" i], iframe[title*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[title*="hcaptcha" i], iframe[src*="turnstile" i], iframe[src*="challenges.cloudflare" i], [name*="captcha" i], .cf-turnstile, .g-recaptcha, .h-captcha'))
+  // Visible challenge text only: a shown text node asking the user to
+  // verify. The invisible-captcha footer/badge ("protected by
+  // reCAPTCHA", Privacy/Terms), script/style text and visually hidden
+  // (opacity/off-page/aria-hidden) text never pause.
+  const challengeText = (() => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement
+      const text = (node.textContent ?? "").trim()
+      if (!parent || !text || parent.closest(".grecaptcha-badge, script, style, noscript")) continue
+      if (/protected by (?:re)?captcha/i.test(text)) continue
+      if (!/verify (?:that )?you(?:'re| are) human|not a robot|complete the captcha|solve the captcha|enter the captcha|i'?m not a robot|^\s*captcha\s*(?:required)?\s*$/i.test(text)) continue
+      if (shown(parent)) return true
+    }
+    return false
+  })()
   if (challengeText || captchaElements.some(visibleChallenge)) {
     return pause({ kind: "captcha", text: "Complete the CAPTCHA on the company board." })
   }

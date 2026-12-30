@@ -177,6 +177,27 @@ test("sign-in nav link and invisible captcha do not pause an open form", async t
   assert.equal(submissions.length, 1)
 })
 
+test("Lever invisible hCaptcha does not pause: form fills and submits", async t => {
+  if (!await hasBrowser(t)) return
+  // Hevo Lever live (30 Dec 2026): screenshot showed an empty form, the
+  // agent paused CAPTCHA one second after page check, nothing filled or
+  // submitted, and no captcha was visible on the page. Lever embeds an
+  // invisible hCaptcha: sitekey container with no data-size="invisible",
+  // a 0x0 challenge iframe, a hidden response textarea and badge/footer
+  // text. Only a visible challenge may pause; the board's own submit
+  // response decides captcha after submit.
+  const { deps, submissions } = fixture(t,
+    '<div class="h-captcha" data-sitekey="lever-sitekey">' +
+    '<iframe title="hCaptcha challenge" src="https://newassets.hcaptcha.com/captcha/v1/challenge" style="width:0;height:0;border:0"></iframe>' +
+    '<textarea name="h-captcha-response" style="display:none"></textarea></div>' +
+    '<div class="grecaptcha-badge"><iframe title="reCAPTCHA" style="width:256px;height:60px"></iframe></div>' +
+    '<footer>This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.</footer>' +
+    '<div aria-hidden="true" style="position:absolute;left:-9999px">CAPTCHA</div>')
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted")
+  assert.equal(submissions.length, 1)
+})
+
 test("Lever-style radio question with div label fills from saved answer", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = fixture(t, `<li class="application-question">
@@ -192,7 +213,7 @@ test("Lever-style radio question with div label fills from saved answer", async 
 
 for (const [description, kind, extra] of [
   ["an unknown question", "question", "<label>Preferred shift?<select required><option value=''>Choose</option><option>Day</option><option>Night</option></select></label>"],
-  ["a CAPTCHA widget", "captcha", '<div class="g-recaptcha"></div>'],
+  ["a CAPTCHA widget", "captcha", '<div class="g-recaptcha" data-sitekey="visible"><iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor" style="width:302px;height:78px;border:0"></iframe></div>'],
   ["a login wall", "login", '<input type="password">'],
   ["an OTP input", "otp", '<input autocomplete="one-time-code">'],
   ["an accessible verification prompt", "otp", '<input aria-label="Verification code">'],

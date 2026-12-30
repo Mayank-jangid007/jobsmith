@@ -69,11 +69,15 @@ same commit and add a regression test for the failure that caused it.
 Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 
 - Visible CAPTCHA challenge only. Invisible reCAPTCHA/hCaptcha/Turnstile
-  (hidden sitekey, 0x0 iframe, hidden response field, floating badge,
-  "protected by reCAPTCHA" footer) never pauses; it resolves on submit.
-  A known widget container (`.g-recaptcha`, `.h-captcha`,
-  `.cf-turnstile`, `[data-sitekey]`, not `data-size="invisible"`) is a
-  real challenge even before its iframe renders.
+  (sitekey element, 0x0 iframe, hidden response/token field, floating
+  badge, "protected by reCAPTCHA" footer, visually hidden captcha text)
+  never pauses; it resolves on submit. A widget container/sitekey by
+  itself is never a challenge, however sized - only a rendered on-page
+  challenge pauses (sized captcha iframe, visible robot
+  checkbox/control, visible captcha input, visible challenge text).
+  If the board rejects the submit with a CAPTCHA error, that response -
+  not the invisible embed - is the captcha pause. (Lever Hevo live,
+  30 Dec 2026: empty-form screenshot, CAPTCHA pause before any fill.)
 - Hidden captcha response fields (`g-recaptcha-response` etc.) are
   never form questions.
 - Login pauses only on a visible password control. A "Sign in" nav

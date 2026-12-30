@@ -1501,3 +1501,26 @@ production build pass. Live refresh count recorded after deploy.
   actually arrives, emit complete lines only, flush the remainder on
   child close. Regression test feeds an 800k screenshot EVENT through
   64k chunks and asserts it reassembles intact.
+
+### 2026-12-30 — Task 70, Lever invisible captcha false pause
+
+- Prompt — Hevo Lever screenshot showed empty fields; agent paused
+  CAPTCHA one second after page check with no fill/submit and no visible
+  captcha. Fix false detection of invisible reCAPTCHA/hCaptcha/Turnstile.
+- What was wrong — A widget container/sitekey element alone counted as a
+  challenge even at 0 size / before any iframe rendered, and challenge
+  text was matched over whole-page innerText including visually hidden
+  text. Lever's invisible hCaptcha embed therefore paused the run
+  before a single field was filled.
+- Fix — Pre-submit pause only for a rendered on-page challenge: sized
+  captcha iframe (~300x65-78 checkbox), visible robot checkbox/control,
+  visible captcha input, or visible challenge text node. Sitekey,
+  container, 0x0 iframe, hidden response/token field, badge, footer and
+  visually hidden/off-page text are ignored; the form fills and submits,
+  and only the board's post-submit CAPTCHA rejection pauses as captcha.
+- Verification — New Lever fixture (invisible hCaptcha container without
+  data-size, 0x0 iframe, hidden response, badge, footer, hidden CAPTCHA
+  text) fills and submits; visible sized reCAPTCHA iframe and revealed
+  CAPTCHA text still pause; post-submit CAPTCHA rejection still pauses.
+  Full suite 196 pass / 0 fail / 1 skip (sandbox Chromium), root + web
+  typecheck pass, production build pass.
