@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, type Application, type Dependencies } from "../src/index.ts"
+import { apply, cssId, geminiConfirmation, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -619,4 +619,70 @@ test("unconfirmed submit still leaves check proof and a screenshot", async t => 
   assert.match(post!.detail!, /clicked submit/)
   assert.ok(events.some(e => e.step === "screenshot" && /no confirmation/.test(e.label) &&
     e.screenshot?.startsWith("data:image/jpeg")))
+})
+
+test("cssId escapes board ids that are not CSS-safe", () => {
+  assert.equal(cssId("name"), "#name")
+  assert.equal(cssId("field:email.1"), "#field\\:email\\.1")
+  assert.equal(cssId("a[b]"), "#a\\[b\\]")
+})
+
+test("Gemini reads any confirmation wording, evidence must be verbatim on page", async t => {
+  const realFetch = globalThis.fetch
+  const realKey = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = "test-key"
+  t.after(() => {
+    globalThis.fetch = realFetch
+    if (realKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = realKey
+  })
+  let verdict = { verdict: "submitted", evidence: "You're in! Our hiring team will review your profile" }
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(verdict) }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch
+  const signals = { formFields: 0, submitButton: false }
+  // Wording no fixed phrase knows: AI understands it, quote is on page.
+  assert.deepEqual(await geminiConfirmation(request.job,
+    "You're in! Our hiring team will review your profile and reach out soon.", "/done", signals),
+    { verdict: "submitted", evidence: verdict.evidence })
+  // Hallucinated evidence (not on the page) can never become proof.
+  verdict = { verdict: "submitted", evidence: "Application successfully received, reference 42" }
+  assert.equal((await geminiConfirmation(request.job,
+    "You're in! Our hiring team will review your profile and reach out soon.", "/done", signals))?.verdict,
+    "unclear")
+  // A page that says not submitted overrides any AI submitted verdict.
+  verdict = { verdict: "submitted", evidence: "You're all set" }
+  assert.equal((await geminiConfirmation(request.job,
+    "You're all set. Application not submitted.", "/apply", signals))?.verdict, "unclear")
+  // No key: AI step skipped, deterministic result stands.
+  delete process.env.GEMINI_API_KEY
+  assert.equal(await geminiConfirmation(request.job, "You're in!", "/done", signals), null)
+})
+
+test("agent submits when only AI understands the confirmation page", async t => {
+  if (!await hasBrowser(t)) return
+  const realFetch = globalThis.fetch
+  const realKey = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = "test-key"
+  t.after(() => {
+    globalThis.fetch = realFetch
+    if (realKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = realKey
+  })
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      verdict: "submitted",
+      evidence: "You're in! Our hiring team will review your profile",
+    }) }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch
+  const { deps } = fixture(t, "",
+    "You're in! Our hiring team will review your profile and reach out soon.")
+  const events: { step: string; label: string; detail?: string }[] = []
+  deps.onEvent = (step, label, detail) => events.push({ step, label, detail })
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.match(proof.confirmation, /You're in!/)
+  const post = events.find(e => e.step === "check" && /Submit check/.test(e.label))
+  assert.match(post!.detail!, /AI read the page text/)
+  assert.ok(events.some(e => e.step === "diagnostic" && /Gemini read the page/.test(e.label)))
 })

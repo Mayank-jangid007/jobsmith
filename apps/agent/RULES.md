@@ -9,8 +9,10 @@ same commit and add a regression test for the failure that caused it.
 
 - Playwright + headless Chromium fills the official company form.
   One isolated browser context per run; the context closes after the run.
-- Deterministic rules run first. Gemini is only a field-mapping fallback
-  when the rules cannot answer a required field (section 8).
+- Deterministic rules run first. Gemini is a field-mapping fallback
+  when the rules cannot answer a required field, and a confirmation
+  reader when fixed receipt phrases cannot understand the page after
+  submit (sections 8-9).
 - No screenshot/vision AI. Page text and DOM only.
 - The agent never guesses. Unknown, ambiguous or sensitive input pauses
   the application and asks the user in the tracker.
@@ -155,6 +157,15 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - The tracker thread shows "Gemini mapped field" with the field name.
 - Requires `GEMINI_API_KEY` on the Railway worker. Without it the
   fallback is skipped and the field pauses; rules still run.
+- Unit questions derive from provided data: a start/notice question
+  asked "(in days)"/"in months" converts availability (Immediate = 0,
+  "15 days" = 15, "1 month" = 30); experience in months converts
+  profile years. The unit suffix is not part of a question's identity
+  for saved-answer matching, and a saved "0 days"/"Immediately" fills
+  a days box as "0" (Playpower loop, Task 50).
+- Board element ids are not CSS-safe (":" / "." in Ashby/Greenhouse
+  ids): every id locator goes through the cssId escape helper, fill
+  and verification refill alike.
 
 ## 9. Submit and proof rules
 
@@ -176,6 +187,18 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   explicit negation ("Application not submitted.") never matches.
 - A receipt already visible before submit fails the run; it is never
   counted as this run's proof.
+- Every board words its confirmation differently, so when fixed
+  receipt phrases find nothing after the click, Gemini reads the page
+  TEXT (never a screenshot) and classifies submitted / not submitted /
+  unclear, once early (~6s) and once on the final page. A "submitted"
+  verdict counts only with an evidence quote verbatim present in the
+  page text; negated evidence, an explicit failure line, or a
+  security-code prompt rejects it. Only the board's own page text
+  (emails/phones redacted), final path and job title/company are sent
+  - never profile, resume or saved answers. No key/error = the
+  deterministic result stands. The tracker submit check says when AI
+  understood the wording and quotes the board verbatim; a no-proof
+  outcome records the AI verdict too (Task 50).
 - A post-submit emailed security/verification code prompt (Greenhouse
   spam protection) is an `otp` pause, not a receipt and not generic
   `unconfirmed`: the application is not submitted until the code is

@@ -6,6 +6,11 @@ import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/
 import type { ResumeProvider } from "@jobsmith/resume"
 import { inspect, receipt, securityCodePrompt } from "./form.ts"
 
+// Board ids are not CSS-safe (Ashby/Greenhouse use ids with ":" / ".").
+// Every id locator must escape, or the refill/read-back silently targets
+// nothing. One helper, used by fill and verification refill alike.
+export const cssId = (id: string) => "#" + id.replace(/[^a-zA-Z0-9_-]/g, "\\$&")
+
 export interface Application {
   jobId: string
   job: Job
@@ -84,6 +89,72 @@ async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAn
     const wanted = norm(value)
     if (!grounded.some(fact => fact && (norm(fact) === wanted || norm(fact).includes(wanted)))) return null
     return value.trim().slice(0, 2000)
+  } catch { return null }
+}
+
+// Gemini confirmation reader: every board words its confirmation page
+// differently ("Woohoo! We received your application!", "You're in!",
+// company-written Greenhouse text...), so fixed phrases alone keep
+// missing real submissions and reporting unconfirmed. Deterministic
+// receipt() runs first; only when it finds nothing after the submit
+// click does Gemini read the page TEXT (never a screenshot) and classify
+// it. Guardrails so AI can never invent a submission:
+// - verdict "submitted" is accepted only with an evidence quote that is
+//   verbatim present in the page text (normalized substring check);
+// - negated evidence, an explicit failure line, or a security-code
+//   prompt on the page rejects the verdict outright;
+// - no profile/resume/saved answers are sent, only the board's own page
+//   text (emails/phones redacted), final path and job title/company;
+// - no GEMINI_API_KEY or any error = null, deterministic result stands.
+export interface ConfirmationRead {
+  verdict: "submitted" | "not_submitted" | "unclear"
+  evidence: string
+}
+export async function geminiConfirmation(job: Job, pageText: string, finalPath: string,
+  signals: { formFields: number; submitButton: boolean }): Promise<ConfirmationRead | null> {
+  const key = process.env.GEMINI_API_KEY
+  if (!key || !pageText.trim()) return null
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const text = pageText
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
+    .slice(0, 6000)
+  const prompt = "A job application form was just submitted by clicking its submit button. " +
+    "Read the page text now shown and decide whether the board confirms the application was received/submitted. " +
+    "Reply ONLY JSON {\"verdict\": \"submitted\"|\"not_submitted\"|\"unclear\", \"evidence\": string}. " +
+    "Evidence must be an exact quote copied from the page text that proves your verdict (empty string if none). " +
+    "submitted: the page clearly says the application was received/submitted/complete, in any wording. " +
+    "not_submitted: the page shows the form again, validation errors, a captcha/login/security-code step, or says it failed/not submitted. " +
+    "unclear: anything else, including a generic thank-you with no application confirmation. " +
+    "When in doubt choose unclear, never guess submitted.\n" +
+    JSON.stringify({ job: job.title, company: (job as { company?: string }).company,
+      finalPath, formFieldsStillShown: signals.formFields,
+      submitButtonStillShown: signals.submitButton, pageText: text })
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!res.ok) return null
+    const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+    const raw = data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("") ?? ""
+    const parsed = JSON.parse(raw) as { verdict?: unknown; evidence?: unknown }
+    if (parsed.verdict !== "submitted" && parsed.verdict !== "not_submitted" &&
+        parsed.verdict !== "unclear") return null
+    const evidence = typeof parsed.evidence === "string" ? parsed.evidence.trim().slice(0, 200) : ""
+    if (parsed.verdict !== "submitted") return { verdict: parsed.verdict, evidence }
+    // Proof check: the quote must really be on the page, must not be a
+    // negation, and the page must not contradict it with a failure or a
+    // security-code prompt. Anything else stays unconfirmed.
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    const negated = /not (?:yet )?(?:submitted|received|sent)|submission (?:failed|was not)|failed to submit/i
+    if (evidence.length < 8 || negated.test(evidence) ||
+        !norm(pageText).includes(norm(evidence)) || negated.test(pageText) ||
+        /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i.test(pageText))
+      return { verdict: "unclear", evidence }
+    return { verdict: "submitted", evidence }
   } catch { return null }
 }
 
@@ -235,7 +306,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       : undefined
     const controlId = fresh?.id ?? field.id
     const control = controlId
-      ? page.locator("#" + controlId.replace(/[^a-zA-Z0-9_-]/g, "\\$&"))
+      ? page.locator(cssId(controlId))
       : page.locator("input, textarea, select").nth(fresh?.index ?? field.index)
     try {
     if (field.type === "file") { await control.setInputFiles(upload!);
@@ -471,7 +542,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (check.kind !== "ready") break
       const fresh = check.form.fields.find(f => f.text === field.text && f.type === "file")
       if (!fresh) continue
-      const control = fresh.id ? page.locator("#" + fresh.id) : page.locator("input, textarea, select").nth(fresh.index)
+      const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator("input, textarea, select").nth(fresh.index)
       const has = await control.evaluate(el => (el as HTMLInputElement).files?.length ?? 0).catch(() => 0)
       if (!has) {
         await control.setInputFiles(upload).catch(() => {})
@@ -484,7 +555,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (check.kind !== "ready") break
     const fresh = check.form.fields.find(f => f.text === field.text && f.type === field.type)
     if (!fresh) continue
-    const control = fresh.id ? page.locator("#" + fresh.id) : page.locator("input, textarea, select").nth(fresh.index)
+    const control = fresh.id ? page.locator(cssId(fresh.id)) : page.locator("input, textarea, select").nth(fresh.index)
     const current = await control.inputValue().catch(() => "")
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
     const digits = (v: string) => v.replace(/\D/g, "")
@@ -645,6 +716,29 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     // gave up and reported unconfirmed (NICE, 30 Dec 2026).
     let confirmation: string | undefined
     let codePrompt = false
+    let aiRead: ConfirmationRead | null = null
+    let aiProof = false
+    // AI reads the page only when fixed receipt phrases found nothing:
+    // boards word confirmations differently every time, so phrase
+    // matching alone kept reporting real submissions unconfirmed.
+    const aiCheck = async () => {
+      const snap = await page.evaluate(() => ({
+        text: document.body?.innerText ?? "",
+        formFields: document.querySelectorAll("input, textarea, select").length,
+        submitButton: Array.from(document.querySelectorAll("button, input[type=submit]"))
+          .some(el => /submit|apply/i.test((el as HTMLElement).innerText ?? (el as HTMLInputElement).value ?? "")),
+      })).catch(() => null)
+      if (!snap) return aiRead
+      let path = ""
+      try { path = new URL(page.url()).pathname } catch {}
+      aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
+      if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
+        "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
+      if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
+      return aiRead
+    }
+    const startedAt = Date.now()
+    let aiEarlyChecked = false
     for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
       confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
       if (confirmation) break
@@ -654,8 +748,17 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         /application not submitted|submission failed|failed to submit/i
           .test(document.body?.innerText ?? "")).catch(() => false)
       if (failed) break
+      // One early AI read once the board had time to answer; a proof
+      // quote ends the wait, anything else keeps polling to 30s and the
+      // final page gets one last AI read below.
+      if (!aiEarlyChecked && Date.now() - startedAt >= 6_000) {
+        aiEarlyChecked = true
+        aiRead = await aiCheck()
+        if (confirmation) break
+      }
       await page.waitForTimeout(500)
     }
+    if (!confirmation && !codePrompt) aiRead = await aiCheck()
     const shotEvent = async (label: string, detail: string) => {
       const shot = await page.screenshot({ type: "jpeg", quality: 40 }).catch(() => null)
       if (shot) deps.onEvent?.("screenshot", label, detail,
@@ -682,13 +785,16 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       deps.onEvent?.("check", "Submit check — submit clicked, NO confirmation found on the page",
         "Final page: " + (path || finalPath) +
         "\nThe agent clicked submit and waited 30s; no confirmation text or confirmation page appeared." +
+        (aiRead ? "\nAI read the page text too: " + aiRead.verdict.replace("_", " ") +
+          (aiRead.evidence ? " (\"" + aiRead.evidence + "\")" : "") + "." : "") +
         (text ? "\nPage said: " + text.replace(/\s+/g, " ").slice(0, 300) : "") +
         "\nScreenshot below shows exactly what the board displayed. If a confirmation email arrived, it did submit - do not apply again.")
       await shotEvent("Page after submit (no confirmation found)", path || finalPath)
       return uncertain
     }
     deps.onEvent?.("check", "Submit check — confirmation found, application submitted",
-      "Final page: " + finalPath + "\nBoard said: \"" + confirmation + "\"")
+      "Final page: " + finalPath + "\nBoard said: \"" + confirmation + "\"" +
+      (aiProof ? "\nAI read the page text and understood this wording as the board's confirmation; the quote above is verbatim from the page." : ""))
     // Let a confirmation SPA finish rendering before the proof shot.
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
     await shotEvent("Screenshot proof", confirmation)

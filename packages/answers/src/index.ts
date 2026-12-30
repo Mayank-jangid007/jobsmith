@@ -43,7 +43,35 @@ export type AnswerProvider = (
 
 function key(text: string) {
   return text.trim().replace(/\s+/g, " ").replace(/\s*\*$/, "").replace(/\?$/, "")
-    .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "").replace(/:$/, "").toLowerCase()
+    .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "")
+    .replace(/\s+in\s+(?:days?|months?|years?)\s*$/i, "").replace(/:$/, "").toLowerCase()
+}
+
+// The unit a question asks in ("(in days)", "in months") is stripped from
+// the label by key(), so it must be read from the original text. Losing it
+// caused two live loops: "Please enter how quickly you would be able to
+// start (in days)" (Playpower/Ashby) never derived from availability, and
+// its saved answer never matched because the saved question canon kept
+// "in days" while the label canon did not.
+function unitOf(text: string): "days" | "months" | "years" | undefined {
+  const m = text.match(/\((?:in\s+)?(days?|months?|years?)\)|\bin\s+(days?|months?|years?)\s*\??\s*$/i)
+  const unit = (m?.[1] ?? m?.[2])?.toLowerCase()
+  return unit ? (unit.replace(/s$/, "") + "s") as "days" | "months" | "years" : undefined
+}
+
+const startLabel = (label: string) =>
+  /^(?:please enter )?(?:how (?:quickly|soon) (?:you would be able to|can you|could you|will you be able to|are you able to) (?:start|join)|how (?:quickly|soon) can you (?:start|join)|when can you (?:start|join)|notice period|availability|earliest (?:start|joining)(?: date)?|start date|joining (?:time|period)|time to join|how many days (?:do you need|until you can (?:start|join)))$/.test(label)
+
+// Availability as a day count, only from what the profile actually says:
+// Immediate/no notice = 0, "15 days" = 15, "2 weeks" = 14, "1 month" = 30.
+function availabilityDays(profile: ApplicationProfile): number | undefined {
+  const text = (profile.availability ?? "").trim().toLowerCase()
+  if (!text) return undefined
+  if (/^(?:immediate|immediately|0|no notice(?: period)?|none|available now|right away)$/.test(text)) return 0
+  const m = text.match(/(\d+(?:\.\d+)?)\s*(days?|weeks?|months?)/)
+  if (m) return Math.round(Number(m[1]) * (m[2]!.startsWith("week") ? 7 : m[2]!.startsWith("month") ? 30 : 1))
+  if (/^\d+$/.test(text)) return Number(text)
+  return undefined
 }
 
 function linkFor(profile: ApplicationProfile, host: string) {
@@ -216,7 +244,20 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   const input = { kind: "input", question } as const
   const label = key(question.text)
   if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input
-  let known = fromProfile(profile, label)?.trim()
+  const unit = unitOf(question.text)
+  // A start/notice question asked in days/months wants a number derived
+  // from availability, never the word "Immediate" typed into a days box
+  // and never a pause for data the profile already gave (Playpower loop).
+  const startDays = startLabel(label) ? availabilityDays(profile) : undefined
+  // Same unit trap for experience: key() strips "in months", then the
+  // profile years value ("1") answered a months question before the
+  // months rule could run. Unit decides the conversion up front.
+  const expLabel = /^(?:total )?(?:relevant |work )?experience$/.test(label)
+  let known = startDays !== undefined && unit
+    ? String(unit === "days" ? startDays : unit === "months" ? Math.ceil(startDays / 30) : Math.ceil(startDays / 365))
+    : expLabel && unit && profile.yearsExperience !== undefined
+      ? String(Math.round(profile.yearsExperience * (unit === "months" ? 12 : unit === "days" ? 365 : 1)))
+      : fromProfile(profile, label)?.trim()
   if (!known) {
     // Fallbacks are anchored on purpose. A broad substring match answers the
     // wrong question: "Manager email" is not the candidate email, "Years of
@@ -235,7 +276,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/github/.test(label) && !otherPerson) known = linkFor(profile,"github.com")
     else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label)) known = profile.phone
     else if (/^(?:current )?(?:location|city)$|^where (?:are you (?:currently )?(?:located|based)|do you (?:currently )?live)$/.test(label)) known = profile.location
-    else if (/^(?:notice period|availability|earliest (?:start|joining) date|when can you (?:start|join))$/.test(label)) known = profile.availability
+    else if (startLabel(label)) known = profile.availability
     else if (/expected (?:salary|ctc|compensation)|(?:salary|ctc|compensation) expectation/.test(label)) known = profile.expectedCtc
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label) &&
       !question.options?.some(o => /^(?:yes|no)$/i.test(o.trim()))) known = profile.workAuthorization
@@ -260,7 +301,6 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/^(?:target|preferred|desired) (?:role|roles|position|job title)$/.test(label)) known = profile.targetRoles?.join(", ")
     else if (/^(?:preferred|desired) (?:location|locations|city|cities)$/.test(label)) known = profile.preferredCities?.join(", ")
     else if (/^(?:work mode|preferred work mode|mode of work)$/.test(label)) known = profile.workMode
-    else if (/^(?:notice period)(?: in days| \(days\))?$/.test(label) && /immediate/i.test(profile.availability ?? "")) known = /days/.test(label) ? "0" : profile.availability
     else if (/relocat/.test(label) && (profile.preferredCities?.length || /any/i.test(profile.workMode ?? ""))) known = "Yes"
     else if (/^(?:open to |willing to work (?:in )?)?(?:hybrid|remote|work from home|on[- ]?site)/.test(label) && profile.workMode) known = /any/i.test(profile.workMode) || label.includes(profile.workMode.toLowerCase()) ? "Yes" : undefined
     else if (/^(?:do you have|have you (?:worked|used)|experience (?:with|in))\b/.test(label) && profile.skills?.length) {
@@ -330,6 +370,10 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     .replace(/\b(?:employer|organisation|organization)\b/g, "company")
     .replace(/\b(?:compensation|salary|ctc|pay)\b/g, "compensation")
     .replace(/\b(?:organisation|organization)\b/g, "company")
+    // Unit suffix is not part of the question's identity: the label key
+    // strips "(in days)" but a saved question keeps it, so the same
+    // question never matched itself and re-asked forever (Playpower).
+    .replace(/\s+(?:in\s+)?(?:days?|months?|years?)$/, "")
     .replace(/\s+/g, " ").trim()
   const wanted = canon(label)
   const sameQuestion = (question: string) => {
@@ -372,9 +416,17 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   for (const item of raw) byNorm.set(norm(item), [...(byNorm.get(norm(item)) ?? []), item])
   if (byNorm.size !== 1) return input
   const variants = [...byNorm.values()][0]!
-  const value = (question.options && variants.find(item => question.options!.includes(item))) ||
+  let value = (question.options && variants.find(item => question.options!.includes(item))) ||
     (known && source === "profile" && variants.includes(known) ? known : variants[0])
   if (!value) return input
+  // A saved "0 days" / "Immediately" for a question asked in days must
+  // fill the numeric box as "0", not as words the board rejects.
+  if (unit && !question.options) {
+    const numeric = value.match(/^(\d+(?:\.\d+)?)\s*(?:days?|months?|years?)$/i)
+    if (numeric) value = numeric[1]!
+    else if (startLabel(label) && /^(?:immediate|immediately|no notice(?: period)?|none)$/i.test(value.trim()))
+      value = "0"
+  }
   if (question.options) {
     // Multi-select answer (skills checkbox group): every part is a board
     // option, fill checks each. Single-option matching would pause it.

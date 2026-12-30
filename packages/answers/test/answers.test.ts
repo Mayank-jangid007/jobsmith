@@ -166,3 +166,27 @@ test("common ATS dropdown/radio/checkbox fields automate, never stuck (Task 43)"
   assert.equal((await answer(rich, [{ userId: "a", question: "Gender", value: "Male" }], indiaJob,
     { text: "Gender", options: ["Male", "Female", "Decline to self-identify"] }) as { value?: string }).value, "Male")
 })
+
+test("start-in-days derives from availability, unit suffix never loops (Playpower)", async () => {
+  const rich = { ...profile, availability: "Immediate" }
+  const q = "Please enter how quickly you would be able to start (in days)"
+  // Profile already says Immediate: derive 0, do not pause to ask.
+  assert.deepEqual(await answer(rich, [], job, { text: q }),
+    { kind: "answer", value: "0", source: "profile" })
+  // Saved answer for the exact unit-suffixed question must match itself:
+  // label key strips "(in days)", saved canon kept it, so it re-asked
+  // forever even after the user answered 0 and then "0 days".
+  assert.deepEqual(await answer({ ...profile }, [
+    { userId: "a", question: q, value: "0", updatedAt: "2026-12-30T10:22:00Z" },
+    { userId: "a", question: q, value: "0 days", updatedAt: "2026-12-30T10:24:00Z" },
+  ], job, { text: q }), { kind: "answer", value: "0", source: "saved" })
+  // Notice asked in days is a number, never the word "Immediate".
+  const val = async (text: string, availability = "Immediate") =>
+    (await answer({ ...profile, availability }, [], job, { text }) as { value?: string }).value
+  assert.equal(await val("Notice Period (days)"), "0")
+  assert.equal(await val("Notice period (in days)", "15 days"), "15")
+  assert.equal(await val("How soon can you join (in days)?", "1 month"), "30")
+  assert.equal(await val("Notice Period"), "Immediate")
+  // No availability provided: still asks, never invents a start date.
+  assert.equal((await answer(profile, [], job, { text: q })).kind, "input")
+})

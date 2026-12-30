@@ -1040,3 +1040,34 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   name/email/saved-answer/resume with sources, submit check carries
   confirmation, unconfirmed run still leaves check + screenshot;
   web test pins check/diagnostic acceptance and detail length.
+
+## Task 50 - Gemini confirmation reader + Playpower unit loop (30 Dec 2026)
+- User: "har page alag hota hai text alag hota hai... wha ai dalo ki
+  usko smjh ajaye" - fixed confirmation phrases keep missing real
+  submissions (NICE/AiPrise unconfirmed). Also Playpower looped on
+  "Please enter how quickly you would be able to start (in days)"
+  after saving "0" and "0 days".
+- Playpower root cause: key() strips "(in days)" from the label, but
+  the saved question's canon kept "in days", so the saved answer never
+  matched its own question; and no rule derived start-days from
+  availability. Fix: unit read from original text, start/notice in
+  days/months converts availability (Immediate = 0), experience in
+  months converts years up front, canon strips unit suffix, saved
+  "0 days"/"Immediately" fills a days box as "0".
+- Gemini confirmation reader: deterministic receipt phrases first;
+  only when they find nothing after submit does Gemini read page text
+  (early ~6s + final page) and classify submitted/not/unclear.
+  Submitted counts only with a verbatim evidence quote present in the
+  page; negation/failure/security-code on the page rejects it. No
+  profile/resume/saved data sent; emails/phones redacted. Tracker
+  submit check quotes the board and says AI understood the wording;
+  no-proof outcomes record the AI verdict. Id locators all go through
+  one cssId escape (refill paths were unescaped).
+- Tests: answers 10/10 incl. Playpower regression; agent+queue+web
+  paid+answers 39 pass / 28 skipped in this environment (no Chromium
+  available here - download blocked, system Chrome policy-blocked -
+  so browser fixture tests incl. the new AI-confirmation integration
+  test were skipped, not passed); geminiConfirmation unit tests pass
+  (verbatim evidence, hallucinated evidence rejected, negated page
+  rejected, no-key skipped); root tsc pass in the fresh task49 copy.
+  Live proof still needs deploy + one re-queue; not live-verified.
