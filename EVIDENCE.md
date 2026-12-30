@@ -1631,3 +1631,11 @@ production build pass. Live refresh count recorded after deploy.
   pause, apply yourself, screenshot; captcha never solved. Fixture
   with hidden-then-expanded 400x500 hCaptcha iframe asserts paused
   captcha + screenshot, nothing submitted.
+## 2026-12-30 — Landing redesign (Build stage)
+- Prompt: redesign landing like hopinjobs.com aesthetic — off-white, black
+  text, green accent, side tile rails, auto-rotating feature tabs with
+  phone mockup, sticky phone how-it-works, portals comparison toggle,
+  logo strip, FAQ, giant footer. Real counts/plans only, English only.
+- Result: apps/web landing only (page.tsx, landing.tsx, scoped CSS).
+  Free ₹0 + Paid ₹299 kept, real job/company/count data, no fake stats.
+  Typecheck pass, 210 tests (154 pass, 56 skip, 0 fail), build pass.
