@@ -641,3 +641,25 @@ regression test:
   applied pages pause with that exact reason; a resume/cover file
   the field's accept list would reject pauses exactly before upload;
   confirmation is also read inside embedded frames.
+- Real submit click (Task 74, Hevo Lever live 30 Dec 2026): resume +
+  9/11 filled, question answered, pre-submit 10/10, synthetic
+  el.click() fired, no submit request captured, form still open,
+  Unconfirmed. Synthetic click is untrusted; Lever's JS btn-submit
+  handler (invisible captcha execute, then submit) can ignore it.
+  The final check tags the submit control and Playwright scrolls to
+  it and clicks for real (mouse-centre, then synthetic, only if the
+  real click fails). Network capture records the submit REQUEST
+  itself (every method: writes to a board application path, GET only
+  to a confirmation path), not only its response. If no request, no
+  validation and no captcha error arrive, wait for the invisible
+  captcha token (up to 15s), then fire form.requestSubmit() once -
+  only while nothing was captured, so it cannot duplicate. Still no
+  request after that = definite "Not submitted — board received no
+  submit request" with exact reason, never generic Unconfirmed.
+- Expanded captcha grid (Task 74, Hevo Lever screenshot 30 Dec 2026):
+  invisible captcha expands after submit into a visible image grid
+  ("Touch each animal swimming", Next). Post-submit checks read the
+  expanded challenge itself (visible captcha iframe far taller than
+  the checkbox widget, or grid instruction text), not only error
+  text: exact "Not submitted — board blocked the submit with
+  CAPTCHA", apply yourself, screenshot proof. Never solve a captcha.

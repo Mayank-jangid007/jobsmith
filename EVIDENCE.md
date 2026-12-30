@@ -1603,3 +1603,31 @@ production build pass. Live refresh count recorded after deploy.
   honeypot, hidden password, cookie banner), accept mismatch pause,
   embedded iframe submit, closed-job exact pause, normalization unit
   tests. No real submission in tests.
+
+### 2026-12-30 — Task 74, Lever JS submit click triggering
+
+- Live failure — Hevo Lever: resume + 9/11 filled, question
+  answered, pre-submit 10/10, submit "clicked", no submit request
+  captured, screenshot = form, Unconfirmed.
+- Root cause — Synthetic el.click() inside evaluate is untrusted
+  (isTrusted false); Lever's JS btn-submit handler (invisible
+  captcha execute + submit) can ignore it. Capture also only
+  recorded responses, so a sent-but-unanswered request was
+  indistinguishable from no request.
+- Fix — Final check tags submit, real Playwright click after scroll
+  (mouse/synthetic only on failure); request-level network capture
+  for every method (GET only confirmation paths); invisible captcha
+  token wait up to 15s, then one form.requestSubmit() fallback only
+  while nothing captured; still nothing = exact Not submitted
+  reason, never Unconfirmed.
+- Verification — Fixtures: btn-submit handler ignoring untrusted
+  click + delayed captcha token submits via real click; dead button
+  submits via requestSubmit fallback; dead button + dead form =
+  paused exact "board received no submit request", nothing sent.
+- Expanded grid addendum — Screenshot showed hCaptcha image grid
+  "Touch each animal swimming" + Next, agent said Unconfirmed.
+  Post-submit loop now detects the visible expanded challenge
+  (sized captcha iframe / grid text): exact Not submitted captcha
+  pause, apply yourself, screenshot; captcha never solved. Fixture
+  with hidden-then-expanded 400x500 hCaptcha iframe asserts paused
+  captcha + screenshot, nothing submitted.

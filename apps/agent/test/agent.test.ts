@@ -313,6 +313,112 @@ test("Lever resume parse status in label is not a question: fills and submits (T
     [JSON.stringify(["Sam Example", "sam@example.test", "y", "resume.pdf"])])
 })
 
+test("Lever btn-submit JS handler ignoring untrusted click submits via real click (Task 74)", async t => {
+  if (!await hasBrowser(t)) return
+  // Hevo Lever live 30 Dec 2026: resume + 9/11 filled, question
+  // answered, pre-submit 10/10, synthetic submit.click() fired, no
+  // submit request captured, form still open, Unconfirmed. Lever's
+  // JS handler (invisible captcha execute, then submit) can ignore
+  // an untrusted click; only a real Playwright click counts.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">${standard}</form>
+    <button type="button" id="btn-submit" data-qa="btn-submit"
+      class="template-btn-submit">Submit application</button>
+    <div class="h-captcha" data-sitekey="lever-sitekey">
+      <textarea name="h-captcha-response" style="display:none"></textarea></div>
+    <script>
+      document.querySelector("#btn-submit").addEventListener("click", event => {
+        if (!event.isTrusted) return
+        // Invisible captcha executes first, token lands, then submit.
+        setTimeout(() => {
+          document.querySelector("[name='h-captcha-response']").value = "token-1234567890"
+          console.log("sent")
+          document.body.textContent = "Application received!"
+        }, 800)
+      })
+    </script>`)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions, ["sent"])
+  assert.ok(events.some(e => /Submit click real click/.test(e)), events.join("\n"))
+})
+
+test("dead btn-submit falls back to form.requestSubmit (Task 74)", async t => {
+  if (!await hasBrowser(t)) return
+  // Button click swallowed entirely; the board listens on the form
+  // submit event. No request captured after the real click, so the
+  // agent fires requestSubmit() once instead of Unconfirmed.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">${standard}</form>
+    <button type="button" id="btn-submit" data-qa="btn-submit"
+      class="template-btn-submit">Submit application</button>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); console.log("sent")
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions, ["sent"])
+  assert.ok(events.some(e => /Submit fallback .*requestSubmit/.test(e)), events.join("\n"))
+})
+
+test("no request after click and fallback is exact Not submitted, never Unconfirmed (Task 74)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">${standard}</form>
+    <button type="button" id="btn-submit" data-qa="btn-submit"
+      class="template-btn-submit">Submit application</button>
+    <script>
+      document.forms[0].addEventListener("submit", event => event.preventDefault())
+    </script>`)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.match(JSON.stringify(proof), /board received no submit request/)
+  assert.deepEqual(submissions, [])
+})
+
+test("expanded hCaptcha image grid after submit is exact captcha pause, never solved (Task 74)", async t => {
+  if (!await hasBrowser(t)) return
+  // Hevo Lever screenshot 30 Dec 2026: expanded hCaptcha grid
+  // "Touch each animal swimming" + Next after submit; agent said
+  // Unconfirmed because the grid is a cross-origin iframe with no
+  // error text. Visible expanded challenge = Not submitted captcha,
+  // apply yourself, screenshot. Captcha is never solved.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">${standard}</form>
+    <button type="button" id="btn-submit" data-qa="btn-submit"
+      class="template-btn-submit">Submit application</button>
+    <div class="h-captcha" data-sitekey="lever-sitekey">
+      <textarea name="h-captcha-response" style="display:none"></textarea>
+      <iframe id="grid" title="hCaptcha challenge"
+        src="https://newassets.hcaptcha.com/captcha/v1/challenge"
+        style="display:none;width:400px;height:500px;border:0"></iframe>
+    </div>
+    <script>
+      document.querySelector("#btn-submit").addEventListener("click", () => {
+        document.querySelector("#grid").style.display = "block"
+      })
+    </script>`)
+  const events: { step: string; label: string; detail?: string; screenshot?: string }[] = []
+  deps.onEvent = (step, label, detail, screenshot) => events.push({ step, label, detail, screenshot })
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused", JSON.stringify(proof))
+  assert.match(JSON.stringify(proof), /CAPTCHA/)
+  assert.match(JSON.stringify(proof), /not submitted|Apply yourself/i)
+  assert.deepEqual(submissions, [])
+  assert.ok(events.some(e => e.step === "check" && /NOT submitted, board blocked the submit with CAPTCHA/.test(e.label)),
+    events.map(e => e.label).join("\n"))
+  assert.ok(events.some(e => e.step === "screenshot" && e.screenshot?.startsWith("data:image/jpeg")))
+})
+
 test("submit button rendering after fill does not pause preflight (Task 71)", async t => {
   if (!await hasBrowser(t)) return
   const { deps, submissions } = customFixture(t, `<!doctype html>
@@ -472,13 +578,35 @@ for (const [description, extra, wall] of [
 
 test("ambiguous response locks out a second submission", async t => {
   if (!await hasBrowser(t)) return
-  const { deps, tracker, submissions, visits } = fixture(t, "", "Thanks. Application not submitted.")
+  // Ambiguous = submit request WAS captured but board answer proves
+  // neither submitted nor rejected. (No request at all is definite
+  // Not submitted since Task 74, retry-safe.)
+  const body = `<!doctype html><form method="post">${standard}
+    <button type="submit">Submit application</button></form>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); console.log("sent")
+        fetch(location.href, { method: "POST", body: "x" })
+          .then(() => { document.body.textContent = "Thanks." })
+      })
+    </script>`
+  const { deps, tracker, submissions } = customFixture(t, body)
+  let visits = 0
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl) return route.abort()
+    if (req.method() === "POST")
+      return route.fulfill({ contentType: "text/html", body: "Thanks." })
+    req.frame().page().on("console", event => { if (event.type() === "log") submissions.push(event.text()) })
+    visits++
+    await route.fulfill({ contentType: "text/html", body })
+  }
   const proof = await apply(request, deps)
-  assert.equal(proof.state, "unconfirmed")
+  assert.equal(proof.state, "unconfirmed", JSON.stringify(proof))
   assert.equal((await apply(request, deps)).state, "failed")
   assert.deepEqual(tracker.history(key)[0], proof)
   assert.equal(submissions.length, 1)
-  assert.equal(visits(), 1)
+  assert.equal(visits, 1)
 })
 
 test("Greenhouse confirmation variants are receipts, not unconfirmed", async t => {
@@ -1103,17 +1231,16 @@ test("tracker checks prove what was filled and that submit confirmed", async t =
   assert.ok(events.some(e => e.step === "screenshot" && e.screenshot?.startsWith("data:image/jpeg")))
 })
 
-test("unconfirmed submit still leaves check proof and a screenshot", async t => {
+test("no-request submit is exact Not submitted with check proof and a screenshot (Task 74)", async t => {
   if (!await hasBrowser(t)) return
   const { deps } = fixture(t, "", "Thanks. Application not submitted.")
   const events: { step: string; label: string; detail?: string; screenshot?: string }[] = []
   deps.onEvent = (step, label, detail, screenshot) => events.push({ step, label, detail, screenshot })
   const proof = await apply(request, deps)
-  assert.equal(proof.state, "unconfirmed")
+  assert.equal(proof.state, "paused")
   const post = events.find(e => e.step === "check" && /Submit check/.test(e.label))
-  assert.match(post!.label, /NO confirmation found/)
-  assert.match(post!.detail!, /clicked submit/)
-  assert.ok(events.some(e => e.step === "screenshot" && /no confirmation/.test(e.label) &&
+  assert.match(post!.label, /NOT submitted, board received no submit request/)
+  assert.ok(events.some(e => e.step === "screenshot" && /not submitted/.test(e.label) &&
     e.screenshot?.startsWith("data:image/jpeg")))
 })
 

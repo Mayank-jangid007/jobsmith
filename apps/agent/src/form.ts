@@ -48,9 +48,16 @@ type Inspection =
       uploads: Record<string, string>; uploading: string[] }
   | { kind: "paused"; pending: Pending }
   | { kind: "clicked" }
+  // Final check passed, submit tagged data-jobsmith-submit for a REAL
+  // Playwright click. Synthetic el.click() is untrusted (isTrusted
+  // false); Lever's JS btn-submit handler (invisible-captcha execute +
+  // submit) can ignore it - Hevo live 30 Dec 2026: resume + 9/11
+  // filled, question answered, pre-submit 10/10, "submit clicked", no
+  // submit request captured, form still open, Unconfirmed.
+  | { kind: "readyToSubmit"; submitText: string }
 
 // Serialized by Playwright. Keep the final DOM check and click in one browser task.
-export function inspect(expected: { url: string; form?: Form; values?: string[] }): Inspection {
+export function inspect(expected: { url: string; form?: Form; values?: string[]; click?: boolean }): Inspection {
   const pause = (pending: Pending): Inspection => ({ kind: "paused", pending })
   const review = (text: string) => pause({ kind: "review", text })
   // Only pause for a VISIBLE captcha challenge. Boards (Lever Hevo live,
@@ -689,8 +696,46 @@ export function inspect(expected: { url: string; form?: Form; values?: string[] 
     return review("Review the completed application and correct any invalid fields: " +
       (mismatched.join("; ") || "submit disabled"))
   }
+  if (expected.click === false) {
+    submit.setAttribute("data-jobsmith-submit", "1")
+    return { kind: "readyToSubmit", submitText: submitText(submit).slice(0, 80) }
+  }
   submit.click()
   return { kind: "clicked" }
+}
+
+// Invisible-captcha token state, serialized: present = widget/token
+// field exists, filled = token value arrived. After a real click the
+// board handler executes the invisible captcha first and only then
+// sends the submit request, so an empty token means "still working",
+// not "click failed" - wait for it before any fallback trigger.
+export function captchaTokenState(): { present: boolean; filled: boolean } {
+  const fields = Array.from(document.querySelectorAll(
+    "textarea[name='h-captcha-response'], textarea[name='g-recaptcha-response'], " +
+    "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']")) as HTMLTextAreaElement[]
+  const widget = !!document.querySelector(
+    ".h-captcha[data-sitekey], .g-recaptcha[data-sitekey], .cf-turnstile[data-sitekey]")
+  return { present: widget || fields.length > 0,
+    filled: fields.some(f => (f.value ?? "").trim().length > 10) }
+}
+
+// Fallback submit trigger, serialized: the real click produced no
+// request, no validation, no captcha error (Lever JS handler may be
+// bound to the form submit event, or the button click was swallowed).
+// form.requestSubmit() runs native validation and fires the submit
+// event exactly like a user submit; only called when NO submit
+// request was captured, so it cannot duplicate a sent application.
+export function requestSubmitFallback(): string {
+  const submit = document.querySelector("[data-jobsmith-submit='1']") as HTMLButtonElement | null
+  const form = submit?.form ?? submit?.closest("form") ?? document.forms[0]
+  if (!form) return "no form element to requestSubmit"
+  try {
+    if (submit && submit.type === "submit" && submit.form === form) form.requestSubmit(submit)
+    else form.requestSubmit()
+    return "form.requestSubmit() fired"
+  } catch (error) {
+    return "requestSubmit failed: " + String(error).slice(0, 120)
+  }
 }
 
 // Receipt detection, serialized by Playwright: self-contained, no closure.
@@ -893,4 +938,38 @@ export function pageAlerts(): string[] {
     if (out.length >= 10) break
   }
   return out
+}
+
+// Expanded captcha challenge after submit, serialized: invisible
+// hCaptcha/reCAPTCHA execute on the submit click and can expand into
+// a visible image grid ("Touch each animal swimming", Next button -
+// Hevo Lever screenshot, 30 Dec 2026). The agent called that
+// Unconfirmed because post-submit checks only read error TEXT; the
+// grid lives in a cross-origin iframe with no readable text. A
+// visible captcha iframe far taller than the ~65px checkbox widget
+// is the expanded challenge itself. Never solve it: exact Not
+// submitted + apply yourself, screenshot proof.
+export function expandedCaptchaChallenge(): string | null {
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el)
+    return r.width > 0 && r.height > 0 && r.right > 0 &&
+      r.left < document.documentElement.clientWidth &&
+      st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity) !== 0
+  }
+  for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+    const identity = (frame.getAttribute("src") ?? "") + " " +
+      (frame.getAttribute("title") ?? "")
+    if (!/captcha|recaptcha|hcaptcha|turnstile|challenges\.cloudflare/i.test(identity)) continue
+    const r = frame.getBoundingClientRect()
+    // Checkbox ~300x65-78, invisible 0x0/badge ~256x60; expanded grid
+    // is several hundred px tall.
+    if (shown(frame) && r.width >= 200 && r.height >= 140)
+      return "Expanded CAPTCHA challenge opened on the board (image grid, " +
+        Math.round(r.width) + "x" + Math.round(r.height) + ")."
+  }
+  const text = document.body?.innerText ?? ""
+  const grid = text.match(/touch each [^\n]{2,60}|select all (?:images|squares)[^\n]{0,60}|click (?:on )?each [^\n]{2,60}/i)
+  if (grid) return "Expanded CAPTCHA challenge opened on the board: \"" +
+    grid[0].replace(/\s+/g, " ").trim().slice(0, 120) + "\""
+  return null
 }

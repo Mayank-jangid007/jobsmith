@@ -4,7 +4,7 @@ import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { inspect, pageAlerts, receipt, securityCodePrompt, validationErrors } from "./form.ts"
+import { captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -345,11 +345,18 @@ export function classifySubmitResponse(status: number, contentType: string,
     reason: "Board answered the submit request with HTTP " + status + " but no confirmation or error wording the agent can prove." }
 }
 export const isSubmitRequest = (method: string, rawUrl: string) => {
-  if (!/^(?:POST|PUT|PATCH)$/i.test(method)) return false
+  // Every method counts as submit evidence: writes (POST/PUT/PATCH/
+  // DELETE) to a board application path, and GET only when it lands on
+  // a confirmation/thank-you path (a plain GET of the form is not a
+  // submit). Lever Hevo 30 Dec 2026 captured nothing at all, so the
+  // request itself - not only its response - is recorded below.
+  if (!/^(?:POST|PUT|PATCH|DELETE|GET)$/i.test(method)) return false
   let u: URL
   try { u = new URL(rawUrl) } catch { return false }
   if (isUploadService(u.hostname)) return false
   if (/(^|\.)(google\.com|gstatic\.com|hcaptcha\.com|cloudflare\.com|segment\.io|amplitude\.com|mixpanel\.com)$/i.test(u.hostname)) return false
+  if (/^GET$/i.test(method))
+    return /\/(?:confirmation|thank-you|thanks|success)\b|application[-_/](?:submitted|received|complete)/i.test(u.pathname)
   return /application|apply|submit|candidate|job_application/i.test(u.pathname) ||
     /(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/i.test(u.hostname)
 }
@@ -1508,15 +1515,25 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     // path, status and sanitized classification (see classifySubmitResponse).
     const submitNetwork: SubmitNetwork[] = []
     let capturingSubmit = false
+    page.on("request", req => {
+      if (!capturingSubmit || !isSubmitRequest(req.method(), req.url())) return
+      let path = ""
+      try { path = new URL(req.url()).pathname } catch {}
+      submitNetwork.push({ method: req.method(), path, verdict: "unclear",
+        reason: "Submit request sent to the board; waiting for its response." })
+    })
     page.on("response", response => {
       if (!capturingSubmit) return
       const req = response.request()
       if (!isSubmitRequest(req.method(), req.url())) return
       let path = ""
       try { path = new URL(req.url()).pathname } catch {}
-      const entry: SubmitNetwork = { method: req.method(), path,
-        status: response.status(), verdict: "unclear", reason: "Reading board response." }
-      submitNetwork.push(entry)
+      const entry = submitNetwork.find(n => n.method === req.method() &&
+        n.path === path && n.status === undefined && !n.failure) ??
+        { method: req.method(), path, verdict: "unclear" as const,
+          reason: "Reading board response." }
+      entry.status = response.status()
+      if (!submitNetwork.includes(entry)) submitNetwork.push(entry)
       void response.text().then(body => {
         const c = classifySubmitResponse(response.status(),
           response.headers()["content-type"] ?? "", body,
@@ -1533,9 +1550,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       let path = ""
       try { path = new URL(req.url()).pathname } catch {}
       const failure = sanitizeBoardText(req.failure()?.errorText ?? "request failed")
-      submitNetwork.push({ method: req.method(), path, failure,
-        verdict: "not_submitted",
-        reason: "Submit request never reached the board (" + failure + "), so nothing was submitted by this click." })
+      const entry = submitNetwork.find(n => n.method === req.method() &&
+        n.path === path && n.status === undefined && !n.failure)
+      const reason = "Submit request never reached the board (" + failure + "), so nothing was submitted by this click."
+      if (entry) { entry.failure = failure; entry.verdict = "not_submitted"; entry.reason = reason }
+      else submitNetwork.push({ method: req.method(), path, failure,
+        verdict: "not_submitted", reason })
     })
     const networkSummary = () => submitNetwork.length
       ? submitNetwork.map(n => n.method + " " + n.path + " -> " +
@@ -1595,9 +1615,36 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
       capturingSubmit = true
       const result = await page.evaluate(inspect, {
-        url: prepared.url.href, form: prepared.form, values: prepared.values,
+        url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
       })
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
+      if (result.kind === "readyToSubmit") {
+        // REAL trusted click, not synthetic el.click(): Lever's JS
+        // btn-submit handler (invisible captcha execute, then submit)
+        // ignored the untrusted click on Hevo live 30 Dec 2026 -
+        // pre-submit 10/10, "submit clicked", no request captured,
+        // form still open. Scroll it into view, click like a user;
+        // mouse-centre, then synthetic, only if the real click fails.
+        const button = page.locator("[data-jobsmith-submit='1']").first()
+        await button.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {})
+        let clickHow = "real click"
+        try {
+          await button.click({ timeout: 5_000 })
+        } catch {
+          const box = await button.boundingBox().catch(() => null)
+          if (box) {
+            clickHow = "mouse click"
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+              .catch(() => { clickHow = "mouse click failed" })
+          } else clickHow = "click target not visible"
+          if (clickHow !== "mouse click") {
+            await button.evaluate(el => (el as HTMLElement).click()).catch(() => {})
+            clickHow += " + synthetic click"
+          }
+        }
+        deps.onEvent?.("diagnostic", "Submit click",
+          clickHow + " on \"" + result.submitText + "\"")
+      }
       // Wait for proof, an emailed security-code prompt, field errors the
       // board points out, or an explicit failure. 30s, not 10s: the submit
       // navigation itself goes through the route guard's fetch (15s
@@ -1625,6 +1672,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       }
       const startedAt = Date.now()
       let aiEarlyChecked = false
+      let fallbackAt = 0
       fieldErrors = []
       for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
         confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
@@ -1639,7 +1687,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         if (!codePrompt) codePrompt = /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i
           .test(await frameText())
         if (codePrompt) break
-        captchaError = captchaSubmitError(await frameText())
+        captchaError = captchaSubmitError(await frameText()) ??
+          await page.evaluate(expandedCaptchaChallenge).catch(() => null)
         if (captchaError) break
         const net = submitNetwork[submitNetwork.length - 1]
         // Network-accepted is proof, but let the board's own
@@ -1665,6 +1714,28 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           const netLate = submitNetwork[submitNetwork.length - 1]
           if (netLate?.verdict === "not_submitted") break
         }
+        // No request, no error, no confirmation after the real click:
+        // the JS handler may be bound to the form submit event, or an
+        // invisible captcha is still executing. Wait for its token
+        // (up to 15s), then fire form.requestSubmit() once - only
+        // while nothing was captured, so it cannot duplicate.
+        if (!fallbackAt && !submitNetwork.length &&
+            Date.now() - startedAt >= 6_000) {
+          const token = await page.evaluate(captchaTokenState)
+            .catch(() => ({ present: false, filled: false }))
+          if (!token.present || token.filled || Date.now() - startedAt >= 15_000) {
+            fallbackAt = Date.now()
+            const how = await page.evaluate(requestSubmitFallback)
+              .catch(() => "requestSubmit fallback could not run")
+            deps.onEvent?.("diagnostic", "Submit fallback",
+              "Real click sent no request; " + how +
+              (token.present ? " (captcha token " + (token.filled ? "filled" : "still empty") + ")" : ""))
+          }
+        }
+        // Fallback also produced nothing: definite not-submitted,
+        // stop waiting out the window and say exactly that below.
+        if (fallbackAt && !submitNetwork.length &&
+            Date.now() - fallbackAt >= 5_000) break
         // One early AI read once the board had time to answer; a proof
         // quote ends the wait, anything else keeps polling to 30s.
         if (!aiEarlyChecked && Date.now() - startedAt >= 6_000) {
@@ -1840,6 +1911,20 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           " Add an instruction in the tracker and the agent will retry.",
         questions: [{ text: "Not submitted — " + netFinal.reason +
           " Add an instruction and the agent will retry" }] } } as const)
+    }
+    if (!confirmation && !submitNetwork.length) {
+      // Real click + requestSubmit fallback, still no request, no
+      // validation, no captcha error, form still open: the board
+      // never received anything. That is definite NOT submitted with
+      // an exact reason - never generic Unconfirmed (Hevo Lever).
+      const reason = "Not submitted — the submit button was clicked and the form submit was triggered, but the board received no submit request and showed no error. Nothing was sent, so retrying cannot duplicate."
+      deps.onEvent?.("check", "Submit check — NOT submitted, board received no submit request",
+        "Final page: " + finalPath + "\n" + networkSummary() +
+        "\nAdd an instruction in the tracker and retry; the agent will submit again.")
+      await shotEvent("Page after submit (not submitted)", finalPath)
+      return await finish({ state: "paused", pending: { kind: "question",
+        text: reason + " Add an instruction in the tracker and the agent will retry.",
+        questions: [{ text: reason + " Add an instruction and the agent will retry" }] } } as const)
     }
     if (!confirmation) {
       const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
