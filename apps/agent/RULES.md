@@ -557,3 +557,12 @@ regression test:
   Every user-facing string on the website, tracker, dashboard,
   landing page, agent activity/status messages and emails is English.
   No Hindi/Hinglish UI text anywhere; new strings follow this rule.
+- Per-job cover letter (Task 64, Mayank 30 Dec 2026): every job gets
+  its own cover letter generated from profile + resume + job
+  title/company/description, grounded in provided facts only (matched
+  skills, summary, headline, education, location, availability),
+  nothing invented. Agent uploads generated Cover_Letter.txt itself
+  (file field) or fills it (text field). User instruction text
+  overrides generation; a previous job's saved cover letter is never
+  reused. Too little profile data = generation unavailable, ask the
+  user on the same page.

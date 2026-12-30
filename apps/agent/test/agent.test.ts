@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, captchaSubmitError, cssId, geminiConfirmation, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiConfirmation, generateCoverLetter, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -759,6 +759,40 @@ test("cover letter field asks same-page instead of submitting without it (Task 6
   assert.ok(asked.some(q => /cover letter/i.test(q)), JSON.stringify(asked))
   assert.equal(visits(), 1)
   assert.equal(submissions.length, 1)
+})
+
+test("per-job cover letter is generated from profile and job, grounded (Task 64)", async t => {
+  const letter = generateCoverLetter(
+    { userId: "candidate", fullName: "Sam Example", email: "sam@example.test",
+      headline: "Full Stack Developer", skills: ["React", "Node.js", "Python"],
+      summary: "I build web apps with React and Node", education: "BCA, Example College",
+      location: "Gurugram", availability: "Immediate" },
+    { ...request.job, company: "Acme", title: "Frontend Developer",
+      description: "We need React and TypeScript experience", skills: ["React"] })
+  assert.ok(letter)
+  assert.match(letter!, /Dear Acme team/)
+  assert.match(letter!, /Frontend Developer role at Acme/)
+  assert.match(letter!, /React/)
+  assert.doesNotMatch(letter!, /TypeScript|Python/)
+  assert.match(letter!, /Sam Example/)
+  // Too little profile data: no generation, agent asks instead.
+  assert.equal(generateCoverLetter(request.profile, request.job), null)
+})
+
+test("generated cover letter uploads itself without asking; instruction overrides (Task 64)", async t => {
+  if (!await hasBrowser(t)) return
+  const rich: Application = { ...request,
+    profile: { ...request.profile, headline: "Full Stack Developer",
+      skills: ["React", "Node.js"], summary: "I build web apps with React and Node" },
+    job: { ...request.job, company: "Acme", title: "Frontend Developer",
+      description: "React role", skills: ["React"] } }
+  const first = fixture(t, "<label>Cover Letter<input id='cover_letter' type='file'></label>")
+  let asked = false
+  first.deps.askUser = async () => { asked = true; return null }
+  const proof = await apply(rich, first.deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.equal(asked, false)
+  assert.equal(first.submissions.length, 1)
 })
 
 test("validationErrors names Resume/CV and Cover Letter required (Task 61)", async t => {

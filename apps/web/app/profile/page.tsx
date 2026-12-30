@@ -33,7 +33,7 @@ export default async function ProfilePage() {
   return (
     <main className="wrap py-12">
       <p className="label">Resume profile</p>
-      <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl">Resume ek baar, jobs roz apne aap.</h1>
+      <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl">Your resume once, jobs every day automatically.</h1>
       <p className="mt-4 max-w-2xl leading-7 text-neutral-400">
         Browse without login. Upload a resume or enter skills, correct the details, then see every current job re-scored with matched and missing skills.
       </p>

@@ -45,6 +45,47 @@ export interface Dependencies {
     Promise<{ question: string; answer: string }[] | null>
 }
 
+
+// Per-job cover letter (Mayank, 30 Dec 2026): every job gets its own
+// letter, generated from the provided profile + resume text + this
+// job's title/company/description. Grounded only - matched skills are
+// profile skills that the job itself asks for, summary/headline/
+// education/availability are copied from the profile, nothing is
+// invented. A user instruction with cover letter text overrides this.
+// Returns null when the profile has too little to write from, so the
+// agent asks the user on the same page instead of guessing.
+export function generateCoverLetter(profile: ApplicationProfile, job: Job): string | null {
+  const name = profile.fullName?.trim()
+  const skills = (profile.skills ?? []).map(skill => skill.trim()).filter(Boolean)
+  const summary = profile.summary?.trim()
+  const headline = profile.headline?.trim()
+  if (!name || (!skills.length && !summary && !headline)) return null
+  const company = (job as { company?: string }).company?.trim()
+  const jd = `${job.title} ${job.description ?? ""} ${(job.skills ?? []).join(" ")}`.toLowerCase()
+  const matched = skills.filter(skill => jd.includes(skill.toLowerCase().replace(/\.js$/, "")))
+  const relevant = (matched.length ? matched : skills).slice(0, 6)
+  const lines = [
+    company ? `Dear ${company} team,` : "Dear team,",
+    "",
+    `I am applying for the ${job.title} role${company ? ` at ${company}` : ""}.` +
+      (headline ? ` I am a ${headline}.` : ""),
+  ]
+  if (summary) lines.push("", summary.endsWith(".") ? summary : summary + ".")
+  if (relevant.length) lines.push("",
+    `My skills relevant to this role include ${relevant.join(", ")}.`)
+  const facts = [
+    profile.education?.trim() ? `Education: ${profile.education.trim()}.` : "",
+    profile.location?.trim() ? `I am based in ${profile.location.trim()}.` : "",
+    profile.availability?.trim() ? `Availability: ${profile.availability.trim()}.` : "",
+  ].filter(Boolean)
+  if (facts.length) lines.push("", facts.join(" "))
+  lines.push("", "Thank you for considering my application. I would welcome the chance to discuss how I can contribute.",
+    "", "Best regards,", name)
+  if (profile.email?.trim()) lines.push(profile.email.trim())
+  if (profile.phone?.trim()) lines.push(profile.phone.trim())
+  return lines.join("\n")
+}
+
 // Gemini field-mapping fallback: only when deterministic rules cannot answer
 // a required field. Sends question+options+profile facts, must return an
 // exact option or a value copied from profile; never invents credentials.
@@ -290,9 +331,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   let upload: { name: string; mimeType: string; buffer: Buffer } | undefined
   // Per-field uploads: resume and cover letter are different files.
   const uploads = new Map<number, { name: string; mimeType: string; buffer: Buffer }>()
-  const savedCover = personal.find(item => /cover letter/i.test(item.question))?.value?.trim()
-    || personal.find(item => /^instruction:/i.test(item.question) && /cover letter/i.test(item.value))
+  // User instruction text overrides generation; a plain saved cover
+  // letter answer belongs to a previous job and is never reused.
+  const savedCover = personal.find(item => /^instruction:/i.test(item.question) && /cover letter/i.test(item.value))
       ?.value.replace(/^[^:]*cover letter[^:]*:\s*/i, "").trim()
+  const generatedCover = savedCover && !/^skip$/i.test(savedCover) ? null
+    : generateCoverLetter(profile, job)
   for (const [fieldIndex, field] of initial.form.fields.entries()) {
     const question = { text: field.text, ...(field.options && { options: field.options }) }
     if (field.type === "file") {
@@ -305,10 +349,15 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           // (skip only honoured when the field is optional). Live
           // Tailscale submitted with cover letter blank and board said
           // "Cover Letter is required" (30 Dec 2026).
-          if (savedCover && !/^skip$/i.test(savedCover)) {
+          const coverText = savedCover && !/^skip$/i.test(savedCover) ? savedCover : generatedCover
+          if (coverText) {
             uploads.set(fieldIndex, { name: "Cover_Letter.txt", mimeType: "text/plain",
-              buffer: Buffer.from(savedCover) })
-            values.push("Cover_Letter.txt"); sources.push("your saved cover letter"); continue
+              buffer: Buffer.from(coverText) })
+            values.push("Cover_Letter.txt")
+            sources.push(coverText === savedCover ? "your instruction" : "generated for this job from your profile")
+            if (coverText !== savedCover) deps.onEvent?.("diagnostic", "Cover letter generated for this job",
+              `${job.title}${(job as {company?:string}).company ? " at " + (job as {company?:string}).company : ""} - from your profile and resume, uploaded as Cover_Letter.txt`)
+            continue
           }
           unknowns.push({ text: field.text + " — write your cover letter text, or write skip" })
           unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
@@ -328,6 +377,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (!upload.buffer.length) return { state: "failed", reason: "Resume is empty." } as const
       uploads.set(fieldIndex, upload)
       values.push(file.name); sources.push("your uploaded resume")
+    } else if (/cover letter/i.test(field.text) &&
+        ((savedCover && !/^skip$/i.test(savedCover)) || generatedCover)) {
+      const coverText = savedCover && !/^skip$/i.test(savedCover) ? savedCover : generatedCover!
+      values.push(coverText)
+      sources.push(coverText === savedCover ? "your instruction" : "generated for this job from your profile")
+      if (coverText !== savedCover) deps.onEvent?.("diagnostic", "Cover letter generated for this job",
+        `${job.title} - from your profile and resume`)
     } else {
       let answer = await deps.answer(profile, personal, job, question)
       let viaGemini = false

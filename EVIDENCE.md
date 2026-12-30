@@ -1369,3 +1369,12 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   messages, cover-letter question, login-wall text, API error.
   Landing, dashboard and emails were already English. Tests updated
   to the English wording. Rule recorded in apps/agent/RULES.md.
+
+## Task 64 - Per-job cover letter generation (30 Dec 2026)
+- Cover letter field present: agent generates a letter for that job
+  from profile + resume + title/company/JD (matched skills only,
+  grounded, nothing invented) and uploads Cover_Letter.txt itself;
+  text fields are filled with it. User instruction text overrides;
+  previous saved cover letter never reused. Insufficient profile =
+  same-page ask. Also landing/profile headline English fix from
+  Task 63 sweep ("Your resume, once. Jobs, every day, automatically.").

@@ -38,7 +38,7 @@ export default async function Home() {
           <div className="reveal">
             <p className="label mb-6 flex items-center gap-3"><span className="h-px w-8 bg-emerald-400" />For fresher &amp; junior developers — India, remote &amp; foreign</p>
             <h1 className="text-[clamp(3rem,7vw,5.8rem)] leading-[.98] font-semibold tracking-[-0.07em]">
-              Resume ek baar.<br /><span className="text-neutral-500">Jobs roz apne aap.</span>
+              Your resume, once.<br /><span className="text-neutral-500">Jobs, every day, automatically.</span>
             </h1>
             <p className="mt-7 max-w-xl text-lg leading-8 text-neutral-400">
               Upload your resume, correct what Jobsmith reads, and see real openings from official company boards scored against your skills — with the reason for every match.
