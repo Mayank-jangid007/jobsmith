@@ -95,7 +95,11 @@ function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => v
 export async function poll(options: ReturnType<typeof config>, signal: AbortSignal,
   execute = isolated, fetchFn = fetch, log = console.log, loop = true) {
   const workerId = crypto.randomUUID()
-  const active = new Map<string, Promise<void>>()
+  // userId -> the run being worked on. The run ids are the lease: every
+  // claim poll and a 30s heartbeat report them so the server can tell a
+  // live long run from a dead worker (see lib/paid/lease.ts).
+  const active = new Map<string, { runId: string; done: Promise<void> }>()
+  const activeRunIds = () => [...active.values()].map(entry => entry.runId)
   let lastClaim: string | null = null
   let lastOutcome: string | null = null
   let lastPoll: string | null = null
@@ -131,18 +135,31 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     process.exitCode = 1
   }
   const heartbeat = setInterval(() => status("heartbeat"), 15_000)
+  // Lease heartbeat, separate from claim polling: when all slots are busy
+  // the poll loop waits, and while draining after SIGTERM (Railway
+  // redeploy) it has already exited - in both cases the lease must keep
+  // renewing or the new worker's stale sweep marks live runs
+  // "Worker disconnected". Cleared only after active runs drain.
+  const lease = setInterval(() => {
+    if (!active.size) return
+    void post("claim", { busy: [...active.keys()], activeRunIds: activeRunIds(), heartbeatOnly: true })
+      .catch(() => status("lease-error"))
+  }, 30_000)
   try {
     do {
       if (signal.aborted) break
-      if (active.size >= 6) { await Promise.race(active.values()); continue }
+      if (active.size >= 6) { await Promise.race([...active.values()].map(entry => entry.done)); continue }
       try {
-        const claim = await post("claim", { busy: [...active.keys()] }) as Claim | { run: null }
+        const claim = await post("claim", { busy: [...active.keys()], activeRunIds: activeRunIds() }) as Claim | { run: null }
         lastPoll = new Date().toISOString()
         if (claim.run) {
           lastClaim = lastPoll
           const user = claim.run.userId
           if (active.has(user)) await finish(claim)
-          else active.set(user, finish(claim).finally(() => active.delete(user)))
+          else {
+            const done = finish(claim).finally(() => active.delete(user))
+            active.set(user, { runId: claim.run.id, done })
+          }
           status("claimed")
           continue
         }
@@ -154,7 +171,8 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
       if (loop) await sleep(15_000, undefined, { signal }).catch(() => {})
     } while (loop)
   } finally {
-    await Promise.all(active.values())
+    await Promise.all([...active.values()].map(entry => entry.done))
+    clearInterval(lease)
     clearInterval(heartbeat)
     status("drained")
   }

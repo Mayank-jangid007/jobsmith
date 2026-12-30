@@ -365,3 +365,19 @@ expected tracker outcome.
   label normalization strips the "(in Months)" suffix.
 - Polluted saved answers (dial codes saved for Yes/No questions by the
   old buggy dropdown) are ignored on non-country fields.
+
+## Task 53 — worker lease heartbeat, no false "disconnected" (30 Dec 2026)
+- A claimed run is disconnected only when its worker stops proving it
+  is alive, never because it has run a long time. The supervisor
+  reports active run ids on every claim poll and on a 30s lease
+  heartbeat (also while draining after SIGTERM); the server renews
+  claimedAt/updatedAt for runs that worker claimed. The stale sweep
+  needs BOTH lease and last activity older than 2 minutes.
+- The old sweep (claimedAt + 300s = the child runtime cap) marked live
+  full-length runs "Worker disconnected" and then rejected their real
+  outcome as no longer claimed. A stale-marked run now keeps claimedBy
+  so the same worker can still post its outcome; user retry/remove
+  clears it and closes that window. Never auto-resubmit a stale run.
+- Railway: overlapSeconds 0, drainingSeconds 360 (child cap 300s +
+  completion retries), restart ON_FAILURE x10, so a redeploy lets the
+  old worker finish its in-flight run instead of SIGKILLing it.

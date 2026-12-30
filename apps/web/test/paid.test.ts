@@ -264,3 +264,19 @@ test("agent emails: only first question pause and submitted, two per application
   assert.match(mail.subject, /submitted/)
   assert.match(mail.html, /Thank you for applying/)
 })
+
+test("worker lease: a live long run is never disconnected, a silent one is", async () => {
+  const { cleanActiveRunIds, leaseIsStale, LEASE_STALE_MS } = await import("../lib/paid/lease.ts")
+  const now = Date.now()
+  const old = new Date(now - LEASE_STALE_MS - 60_000)
+  const fresh = new Date(now - 30_000)
+  // Claimed 6 minutes ago but heartbeat/activity 30s ago: still alive.
+  // (The old claimedAt+300s sweep marked exactly this run disconnected.)
+  assert.equal(leaseIsStale({ claimedAt: old, updatedAt: fresh }, now), false)
+  assert.equal(leaseIsStale({ claimedAt: fresh, updatedAt: old }, now), false)
+  // Both silent past the window: worker really is gone.
+  assert.equal(leaseIsStale({ claimedAt: old, updatedAt: old }, now), true)
+  assert.equal(leaseIsStale({ claimedAt: old, updatedAt: null }, now), true)
+  assert.deepEqual(cleanActiveRunIds([" a ", "a", "", 7, null]), ["a", "7"])
+  assert.deepEqual(cleanActiveRunIds("nope"), [])
+})

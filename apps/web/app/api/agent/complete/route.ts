@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { and, eq } from "drizzle-orm"
+import { and, eq, or } from "drizzle-orm"
 import { secretMatches, validateWorkerOutcome } from "../../../../lib/paid/logic"
 import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
@@ -22,7 +22,13 @@ export async function POST(request: Request) {
     pendingQuestion: outcome.state === "paused" ? outcome.pending.text : null,
     submittedAt: outcome.state === "submitted" ? new Date() : null,
     updatedAt: new Date(),
-  }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId), eq(applicationRuns.status, "claimed"))).returning()
+  // A run the stale sweep marked unconfirmed keeps its claimedBy, so the
+  // same worker can still deliver the real outcome (e.g. it was only
+  // network-partitioned, or a redeploy drained slowly). A user retry or
+  // remove clears claimedBy/the row, closing this window. Other
+  // unconfirmed runs have claimedBy null, so they never match here.
+  }).where(and(eq(applicationRuns.id, runId), eq(applicationRuns.claimedBy, workerId),
+    or(eq(applicationRuns.status, "claimed"), eq(applicationRuns.status, "unconfirmed")))).returning()
   if (!updated) return NextResponse.json({ error: "Run is not claimed by this worker" }, { status: 409 })
   await appendActivity(db, runId, {
     at: new Date().toISOString(), step: outcome.state,

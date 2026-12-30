@@ -1134,3 +1134,27 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   (only Product Owner remains) and the sandbox proxy route timed out
   loading the real form - not live-verified until deploy + re-queue
   on a job with a digit-start id field.
+
+## Task 53 - Worker disconnected false positive + Railway drain (30 Dec 2026)
+- User: "worker disconnected bta rha hai" while a run was applying.
+- Root cause: claim route stale sweep marked any run claimed >300s ago
+  unconfirmed "Worker disconnected", using claimedAt only. 300s is
+  exactly the child runtime cap, and activity events/heartbeat never
+  renewed claimedAt, so a live full-length run (slow board + 30s
+  receipt wait + Gemini confirmation) was disconnected mid-run and
+  its real outcome then 409-rejected as no longer claimed. Every push
+  also redeploys Railway; with no drainingSeconds the old worker got
+  SIGKILLed seconds after SIGTERM, orphaning its claimed run.
+- Fix: lease heartbeat - supervisor sends activeRunIds on claim polls
+  and every 30s (including while draining after SIGTERM); server
+  renews claimedAt/updatedAt only for runs that worker claimed; stale
+  needs both lease and last activity >2min old (lib/paid/lease.ts).
+  Stale-marked runs keep claimedBy so the same worker can still post
+  its real outcome; user retry/remove closes that window. No
+  auto-resubmission of stale runs. railway.json: overlapSeconds "0",
+  drainingSeconds "360", restartPolicy ON_FAILURE x10.
+- Tests: root + web typecheck pass; queue + web paid 26/26 pass in the
+  fresh task49 copy (new lease regression: claimed 6min ago + fresh
+  heartbeat is not stale; both silent is). Not live-verified until
+  deploy; Railway logs worker-start commit + a >5min run staying
+  claimed (or a redeploy mid-run finishing) is the live proof.

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
-import { and, asc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm"
 import { nextUserJob, secretMatches } from "../../../../lib/paid/logic"
+import { cleanActiveRunIds, LEASE_STALE_MS } from "../../../../lib/paid/lease"
 import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
@@ -10,17 +11,35 @@ export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   if (!queueReady()) return NextResponse.json({ run: null })
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
-  const body = await request.json().catch(() => ({})) as { workerId?: string; busy?: string[] }
+  const body = await request.json().catch(() => ({})) as { workerId?: string; busy?: string[]; activeRunIds?: unknown; heartbeatOnly?: boolean }
   await ensurePauseNotifiedColumn(db)
   const workerId = String(body.workerId || "agent").slice(0, 80)
   const runs = applicationRuns
+  // Lease renewal: the supervisor reports every run it is actively working
+  // on (claim polls + 30s heartbeat, including while draining on SIGTERM).
+  // Only runs this worker actually claimed can be renewed.
+  const activeRunIds = cleanActiveRunIds(body.activeRunIds)
+  if (activeRunIds.length) {
+    const now = new Date()
+    await db.update(runs).set({ claimedAt: now, updatedAt: now })
+      .where(and(inArray(runs.id, activeRunIds), eq(runs.claimedBy, workerId), eq(runs.status, "claimed")))
+  }
   // Lost responses and hard host stops must never cause automatic resubmission.
-  const stale = await db.update(runs).set({ status: "unconfirmed", claimedBy: null, updatedAt: new Date(),
-    stopReason: "Worker disconnected", proof: { state: "unconfirmed", reason: "Worker disconnected" } })
-    .where(and(eq(runs.status, "claimed"), lt(runs.claimedAt, new Date(Date.now() - 300_000)))).returning()
+  // A run is disconnected only when its lease AND its last activity are both
+  // stale (worker stopped heartbeating), never just because it has been
+  // running a long time. claimedBy is kept so a worker that was only
+  // network-partitioned can still post its real outcome afterwards; a user
+  // retry clears claimedBy, which closes that window.
+  const cutoff = new Date(Date.now() - LEASE_STALE_MS)
+  const stale = await db.update(runs).set({ status: "unconfirmed", updatedAt: new Date(),
+    stopReason: "Worker disconnected — no heartbeat for 2 minutes. Review before retrying.",
+    proof: { state: "unconfirmed", reason: "Worker disconnected — no heartbeat for 2 minutes. Review before retrying." } })
+    .where(and(eq(runs.status, "claimed"), lt(runs.claimedAt, cutoff),
+      or(isNull(runs.updatedAt), lt(runs.updatedAt, cutoff)))).returning()
   // No email for stale/unconfirmed runs: only the first question pause and
   // submitted email the user (two-email rule, 30 Dec 2026).
   void stale
+  if (body.heartbeatOnly) return NextResponse.json({ run: null })
   const busy = await db.select({ userId: runs.userId }).from(runs).where(eq(runs.status, "claimed"))
   if (busy.length >= 6) return NextResponse.json({ run: null })
   const history = db.select({ userId: runs.userId, last: sql<Date | null>`max(${runs.claimedAt})`.mapWith(runs.claimedAt).as("last") })

@@ -19,6 +19,7 @@ test("six isolated runs drain on stop, with safe logs and interrupted claims hel
       return Response.json({ ok: true })
     }
     assert.equal(body.busy.length, running)
+    assert.equal(body.activeRunIds.length, running)
     claimed++
     if (claimed === 7) stop.abort()
     return Response.json({ run: { id: claimed, userId: "private-" + claimed } })
