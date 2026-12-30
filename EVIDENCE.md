@@ -1352,3 +1352,12 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   cover letter ask, validationErrors Resume/Cover) pass sandbox
   Chromium; live waiting screeningAnswers web test; root + web
   typecheck pass. Not live-verified until deploy + tracker test.
+
+## Task 62 - Vercel deploy fix (30 Dec 2026)
+- Task 61 commit 7515719: Railway status success, Vercel deployment
+  dpl_84A4gpLBsbYXocb7SopVpELX1k5C failed. GitHub Actions annotation:
+  apps/web/app/api/agent/wait/route.ts exported WAIT_MS, which Next.js
+  route files do not allow.
+- Fix: WAIT_MS is now a local const, not exported. Production build
+  verified locally (next build, TypeScript finished, /api/agent/wait
+  route present).

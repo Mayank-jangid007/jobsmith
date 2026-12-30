@@ -15,7 +15,7 @@ export const runtime = "nodejs"
 // fills only those fields and continues to submit. The wait is bounded:
 // after WAIT_MS with no answer the agent falls back to the old paused
 // outcome (answers save, re-queue restarts) - only then, never by default.
-export const WAIT_MS = 10 * 60_000
+const WAIT_MS = 10 * 60_000
 
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
