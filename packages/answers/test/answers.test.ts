@@ -132,6 +132,8 @@ test("skills and common variants automate from provided profile (Task 43)", asyn
     assert.equal(await val(text), "React, Next.js, Node.js", text)
   assert.equal(await val("Primary Skill"), "React")
   assert.equal(await val("Total Experience in months"), "12")
+  assert.equal(await val("Total relevant experience (in Months)"), "12")
+  assert.equal(await val("Total relevant experience"), undefined)
   assert.equal(await val("How many years of experience do you have?"), "1")
   assert.equal(await val("Notice Period", ["0 days", "15 days", "30 days"]), "0 days")
   assert.equal(await val("CTC Expectation"), "5 LPA")

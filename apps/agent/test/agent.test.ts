@@ -511,3 +511,20 @@ test("common dropdown radio checkbox fields fill without sticking (Task 43)", as
   assert.deepEqual(JSON.parse(logs.at(-1)!),
     ["y", ["React", "Node.js"], "Job board", "Decline to self-identify", "on"])
 })
+
+test("all unknown questions pause together, one restart not one per question (Task 47)", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps, submissions } = fixture(t, `
+    <label>Relatives here?<select required><option value="">Choose</option><option>Yes</option><option>No</option></select></label>
+    <label>Other offers?<select required><option value="">Choose</option><option>Yes</option><option>No</option></select></label>
+    <label>Favourite colour?<input required></label>`)
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "paused")
+  assert.deepEqual(proof.pending, { kind: "question", text: "Relatives here?", options: ["Yes", "No"],
+    questions: [
+      { text: "Relatives here?", options: ["Yes", "No"] },
+      { text: "Other offers?", options: ["Yes", "No"] },
+      { text: "Favourite colour?" },
+    ] })
+  assert.deepEqual(submissions, [])
+})

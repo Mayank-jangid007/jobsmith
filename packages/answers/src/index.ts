@@ -239,7 +239,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/expected (?:salary|ctc|compensation)|(?:salary|ctc|compensation) expectation/.test(label)) known = profile.expectedCtc
     else if (/authori[sz]ed to work|work authori[sz]ation/.test(label) &&
       !question.options?.some(o => /^(?:yes|no)$/i.test(o.trim()))) known = profile.workAuthorization
-    else if (/^(?:total )?(?:work )?experience(?: in months| \(in months\))$/.test(label) && profile.yearsExperience!==undefined) known = String(Math.round(profile.yearsExperience * 12))
+    else if (/^(?:total )?(?:relevant |work )?experience(?: in months)?$/.test(label) && /months/i.test(question.text) && profile.yearsExperience!==undefined) known = String(Math.round(profile.yearsExperience * 12))
     else if (/^(?:total )?(?:years of (?:work )?experience|experience in years|work experience(?: in years| \(in years\))?|how many years of (?:work )?experience do you have)$/.test(label) && profile.yearsExperience!==undefined) known = String(profile.yearsExperience)
     else if (/^primary skill$/.test(label) && profile.skills?.length) known = profile.skills[0]
     else if (/^(?:skills?|technical skills?|key skills?|primary skills?|core skills?|skill set|skills (?:and|&) expertise|areas? of expertise|core competencies|technologies|tech stack|tools (?:and|&) technologies|languages (?:and|&) frameworks|programming languages|frameworks|what are your (?:technical )?skills|list your (?:technical )?skills|your skills|relevant skills?(?: related to the job)?|skills? related to the job)$/.test(label) && profile.skills?.length) {
@@ -282,6 +282,14 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
       // Picking the honest generic option beats pausing every run.
       const prefs = [/job board/i, /linkedin/i, /company (?:website|careers)/i, /careers page/i, /^other$/i]
       known = prefs.map(p => question.options?.find(o => p.test(o))).find(Boolean) ?? "Job board"
+    }
+    else if (/research purposes|factors that matter most/.test(label) && question.options?.length) {
+      // Research-only, unrelated to the application (board says so):
+      // pick three generic factors instead of pausing / under-filling a
+      // select-three multi-select with one saved factor.
+      const prefs = [/career growth/i, /compensation/i, /hybrid/i, /meaningful/i, /stability/i, /supportive/i]
+      const picks = prefs.map(p => question.options!.find(o => p.test(o))).filter(Boolean) as string[]
+      known = [...new Set(picks)].slice(0, 3).join(", ") || undefined
     }
     else if (/gender|race|ethnic|veteran|disability|sexual orientation/.test(label) && question.options?.length)
       // Voluntary self-ID: decline when the board offers it. A saved
@@ -332,6 +340,12 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   }
   const savedValues = saved
     .filter(item => item.userId === profile.userId && sameQuestion(item.question))
+    // Polluted saves from the old buggy dropdown (dial codes saved for
+    // Yes/No questions) must never be reused on a non-country field.
+    .filter(item => /phone|country|dial|calling code/.test(label) ||
+      !/^[^+]*\+\d{1,4}$/.test(item.value.trim()))
+    .filter(item => !/research purposes|factors that matter most/.test(label) ||
+      item.value.split(",").filter(Boolean).length >= 3)
     .sort((a, b) => String(a.updatedAt ?? "").localeCompare(String(b.updatedAt ?? "")))
     .map(item => item.value.trim()).filter(Boolean)
   // A saved answer is the user's explicit latest word: it wins over a

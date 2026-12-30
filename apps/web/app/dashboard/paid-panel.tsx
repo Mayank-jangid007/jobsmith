@@ -9,7 +9,7 @@ interface Run {
   id: string; company: string; title: string; location: string; status: string
   stopReason?: string | null; pendingQuestion?: string | null
   applyUrl: string
-  proof?: { pending?: { options?: string[] }; confirmation?: string; reason?: string } | null; createdAt?: string
+  proof?: { pending?: { options?: string[]; questions?: { text: string; options?: string[] }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
 }
 interface State {
@@ -184,15 +184,19 @@ export function PaidPanel() {
   async function submit(run: Run) {
     setBusy(true)
     try {
+      const questions = run.proof?.pending?.questions?.length
+        ? run.proof.pending.questions
+        : [{ text: run.pendingQuestion ?? "", options: run.proof?.pending?.options }]
       const response = await fetch("/api/paid/queue", {
         method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runId: run.id, question: run.pendingQuestion, answer: answers[run.id] }),
+        body: JSON.stringify({ runId: run.id,
+          answers: questions.map(q => ({ question: q.text, answer: answers[run.id + "|" + q.text] ?? "" })) }),
       })
       const data = await response.json()
       if (!response.ok || data?.ok !== true) setMessage(data?.error || "Could not confirm the answer was saved. Check the tracker.")
       else {
         setAnswers(current => ({ ...current, [run.id]: "" }))
-        setMessage("Answer saved and application re-queued.")
+        setMessage("Answers saved and application re-queued.")
       }
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
     finally { await load(); setBusy(false) }
@@ -316,23 +320,35 @@ export function PaidPanel() {
                   </div>
                 </div>
               )}
-              {active && state.queueReady && run.status === "paused" && ["question","review"].includes(run.stopReason ?? "") && run.pendingQuestion && (
-                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                  {run.proof?.pending?.options && !(run.proof.pending.options.length >= 5 &&
-                    run.proof.pending.options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(run.proof.pending.options.length * 0.8) &&
-                    !/phone|country|dial|calling code/i.test(run.pendingQuestion)) ? (
-                    <select className="field mt-0 flex-1" aria-label={run.pendingQuestion} value={answers[run.id] ?? ""}
-                      onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))}>
-                      <option value="">Choose your answer</option>
-                      {run.proof.pending.options.map(option => <option key={option}>{option}</option>)}
-                    </select>
-                  ) : (
-                    <input className="field mt-0 flex-1" aria-label={run.pendingQuestion} placeholder="Your answer" autoComplete="off" value={answers[run.id] ?? ""}
-                      onChange={event => setAnswers(current => ({ ...current, [run.id]: event.target.value }))} />
-                  )}
-                  <button className="secondary" disabled={busy || !answers[run.id]?.trim()} onClick={() => submit(run)}>Save &amp; re-queue</button>
+              {active && state.queueReady && run.status === "paused" && ["question","review"].includes(run.stopReason ?? "") && run.pendingQuestion && (() => {
+                const questions = run.proof?.pending?.questions?.length
+                  ? run.proof.pending.questions
+                  : [{ text: run.pendingQuestion, options: run.proof?.pending?.options }]
+                const allAnswered = questions.every(q => answers[run.id + "|" + q.text]?.trim())
+                return (
+                <div className="mt-3 flex flex-col gap-3">
+                  {questions.length > 1 && <p className="text-sm text-amber-200">Agent ko {questions.length} sawal mile — sabke jawab ek saath do, form ek hi baar dobara chalega.</p>}
+                  {questions.map(q => (
+                    <label key={q.text} className="flex flex-col gap-1 text-sm">
+                      <span>{q.text}</span>
+                      {q.options && !(q.options.length >= 5 &&
+                        q.options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(q.options.length * 0.8) &&
+                        !/phone|country|dial|calling code/i.test(q.text)) ? (
+                        <select className="field mt-0" aria-label={q.text} value={answers[run.id + "|" + q.text] ?? ""}
+                          onChange={event => setAnswers(current => ({ ...current, [run.id + "|" + q.text]: event.target.value }))}>
+                          <option value="">Choose your answer</option>
+                          {q.options.map(option => <option key={option}>{option}</option>)}
+                        </select>
+                      ) : (
+                        <input className="field mt-0" aria-label={q.text} placeholder="Your answer" autoComplete="off" value={answers[run.id + "|" + q.text] ?? ""}
+                          onChange={event => setAnswers(current => ({ ...current, [run.id + "|" + q.text]: event.target.value }))} />
+                      )}
+                    </label>
+                  ))}
+                  <button className="secondary self-start" disabled={busy || !allAnswered} onClick={() => submit(run)}>Save all &amp; re-queue</button>
                 </div>
-              )}
+                )
+              })()}
               {["paused","unconfirmed","failed"].includes(run.status) && (
                 <div className="mt-3 flex justify-end">
                   {["failed","paused"].includes(run.status) && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}

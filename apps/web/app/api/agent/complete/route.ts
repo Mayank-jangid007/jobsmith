@@ -29,7 +29,9 @@ export async function POST(request: Request) {
       : outcome.state === "paused" ? "Paused — waiting for your answer"
       : outcome.state === "failed" ? "Failed" : "Unconfirmed — agent interrupted",
     detail: outcome.state === "submitted" ? outcome.confirmation
-      : outcome.state === "paused" ? outcome.pending.text : outcome.reason,
+      : outcome.state === "paused"
+        ? (outcome.pending.questions?.map(q => q.text).join(" · ") ?? outcome.pending.text)
+        : outcome.reason,
   }).catch(() => {})
   // The claimed -> paused/failed/unconfirmed transition above happens once
   // per pause, so this email is sent once per pause. Never blocks the reply.
@@ -37,7 +39,9 @@ export async function POST(request: Request) {
     await notifyAgentStopped({
       userId: updated.userId, company: updated.company, title: updated.title,
       kind: outcome.state === "paused" ? (outcome.pending.kind === "captcha" ? "captcha" : "question") : outcome.state,
-      detail: outcome.state === "paused" ? outcome.pending.text : outcome.reason,
+      detail: outcome.state === "paused"
+        ? (outcome.pending.questions?.map(q => q.text).join("\n") ?? outcome.pending.text)
+        : outcome.reason,
     })
   }
   return NextResponse.json({ ok: true, run: updated })

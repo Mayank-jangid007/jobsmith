@@ -151,7 +151,7 @@ export function queueDecision(input: {
 
 export type WorkerOutcome =
   | { state: "submitted"; confirmation: string }
-  | { state: "paused"; pending: { kind: string; text: string; options?: string[] } }
+  | { state: "paused"; pending: { kind: string; text: string; options?: string[]; questions?: { text: string; options?: string[] }[] } }
   | { state: "failed" | "unconfirmed"; reason: string }
 
 export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
@@ -167,6 +167,16 @@ export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
         kind: pending.kind.slice(0, 40), text: pending.text.trim().slice(0, 2000),
         ...(Array.isArray(pending.options)
           ? { options: pending.options.filter((item): item is string => typeof item === "string") }
+          : {}),
+        ...(Array.isArray(pending.questions)
+          ? { questions: pending.questions.flatMap((item): { text: string; options?: string[] }[] => {
+              if (!item || typeof item !== "object") return []
+              const q = item as Record<string, unknown>
+              if (typeof q.text !== "string" || !q.text.trim()) return []
+              return [{ text: q.text.trim().slice(0, 2000),
+                ...(Array.isArray(q.options)
+                  ? { options: q.options.filter((o): o is string => typeof o === "string") } : {}) }]
+            }).slice(0, 20) }
           : {}),
       } }
     }
@@ -196,6 +206,33 @@ export function screeningAnswer(run: {
     !/phone|country|dial|calling code/i.test(run.pendingQuestion)
   if (options && !bogusDialCodes && options.filter(option => option === answer).length !== 1) return null
   return answer
+}
+
+// Batch pause: agent asks every unknown question at once so answering
+// re-queues (and restarts the form) once, not once per question.
+export function screeningAnswers(run: {
+  status: string; stopReason: string | null; pendingQuestion: string | null; proof: unknown
+}, answers: unknown) {
+  const proof = validateWorkerOutcome(run.proof)
+  if (run.status !== "paused" || run.stopReason !== "question" || proof?.state !== "paused" ||
+      proof.pending.kind !== "question" || !Array.isArray(answers)) return null
+  const questions = proof.pending.questions?.length
+    ? proof.pending.questions : [{ text: proof.pending.text, options: proof.pending.options }]
+  if (answers.length !== questions.length) return null
+  const out: { question: string; answer: string }[] = []
+  for (const [i, q] of questions.entries()) {
+    const item = answers[i] as { question?: unknown; answer?: unknown } | null
+    if (!item || item.question !== q.text || typeof item.answer !== "string") return null
+    const answer = item.answer.trim()
+    if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(q.text)) return null
+    const options = q.options
+    const bogusDialCodes = !!options && options.length >= 5 &&
+      options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(options.length * 0.8) &&
+      !/phone|country|dial|calling code/i.test(q.text)
+    if (options && !bogusDialCodes && options.filter(option => option === answer).length !== 1) return null
+    out.push({ question: q.text, answer })
+  }
+  return out
 }
 
 export function captchaResume(run: { status: string; stopReason: string | null; proof: unknown }) {

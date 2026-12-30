@@ -160,6 +160,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const { profile, saved, job } = request
   const personal = saved.filter(item => item.userId === profile.userId)
   const values: string[] = []
+  // Collect EVERY unknown required question in one pass. Pausing on the
+  // first one made the user answer, re-queue, restart the whole form
+  // (resume re-upload included), then pause on the next question - 4-5
+  // restarts for 4-5 questions. One pause asks them all at once.
+  const unknowns: { text: string; options?: readonly string[] }[] = []
   let upload: { name: string; mimeType: string; buffer: Buffer } | undefined
   for (const field of initial.form.fields) {
     const question = { text: field.text, ...(field.options && { options: field.options }) }
@@ -193,11 +198,17 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         // Unknown optional fields are left blank; only required ones pause
         // the run to ask the user (tracker question + email notification).
         if (!field.required) { values.push(""); continue }
-        return { state: "paused", pending: { kind: "question", ...question } } as const
+        unknowns.push(question); values.push(""); continue
       }
       values.push(answer.value)
     }
   }
+
+  if (unknowns.length) return { state: "paused", pending: {
+    kind: "question", text: unknowns[0]!.text,
+    ...(unknowns[0]!.options && { options: unknowns[0]!.options }),
+    ...(unknowns.length > 1 && { questions: unknowns }),
+  } } as const
 
   // Resume first: Greenhouse parses the upload and overwrites/clears
   // name/email it cannot read, wiping values filled before it.
@@ -248,6 +259,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         }
         if (await box.isChecked().catch(() => false)) checked++
       }
+      deps.onEvent?.("diagnostic", "Checkbox check",
+        field.text + ": checked " + checked + " of " + wanted.length)
       if (!checked) throw new Error("no option checked: " + field.text)
     }
     else if (field.type === "combobox") {
@@ -389,15 +402,23 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         return false
       }
       const value = values[i]!
-      const multi = /skill|technolog|framework|language|expertise|competenc/i.test(field.text) &&
-        value.includes(",")
+      // Multi-select combobox (skills, "select the three factors", ...):
+      // value parts that are board options are picked one by one. A
+      // single pick on a select-three field fails board validation.
+      const parts = value.split(",").map(s => s.trim()).filter(Boolean)
+      const multi = parts.length > 1 &&
+        (!field.options?.length || parts.filter(part =>
+          field.options!.some(o => norm(o) === norm(part))).length >= 2)
       if (multi) {
         // Skills multi-select: pick each provided skill; boards that lack
         // one skill option must not lose the rest. Zero picked = failure.
         let pickedCount = 0
-        for (const part of value.split(",").map(s => s.trim()).filter(Boolean).slice(0, 12))
+        for (const part of parts.slice(0, 12))
           if (await pickOne(part)) pickedCount++
-        if (!pickedCount) throw new Error("no skill option matched: " + field.text)
+        deps.onEvent?.("diagnostic", "Multi-select check",
+          field.text + ": picked " + pickedCount + " of " + parts.length +
+          ", selected \"" + (await selectedText()) + "\"")
+        if (!pickedCount) throw new Error("no combobox option matched: " + field.text)
       } else if (!await pickOne(value)) {
         // Never fall back to the first option or blind Enter: a wrong
         // country/city is worse than an exact failure the user can retry.

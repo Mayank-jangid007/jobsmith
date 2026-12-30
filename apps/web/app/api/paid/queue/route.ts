@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor } from "../../../../lib/paid/server"
-import { isOfficialBoardJob, screeningAnswer, pausedResume } from "../../../../lib/paid/logic"
+import { isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
@@ -61,25 +61,28 @@ async function resumeApplication(request: Request) {
     if (!resumed.rows.length) return NextResponse.json({ error: "This pause has already changed." }, { status: 409 })
     return NextResponse.json({ ok: true })
   }
-  const answer = run && screeningAnswer(run, body.question, body.answer)
-  if (!run || !answer) return NextResponse.json({ error: "Check the current question and allowed answers." }, { status: 409 })
+  // Batch answers (all unknown questions at once) or the legacy single
+  // answer. Either way the run re-queues exactly once.
+  const batch = run && Array.isArray(body.answers) ? screeningAnswers(run, body.answers) : null
+  const single = run && !batch ? screeningAnswer(run, body.question, body.answer) : null
+  const pairs = batch ?? (single && run ? [{ question: run.pendingQuestion!, answer: single }] : null)
+  if (!run || !pairs?.length) return NextResponse.json({ error: "Check the current question and allowed answers." }, { status: 409 })
 
   // Save only if we still own this exact pause. A lost response or stale
   // browser must never reset a claimed, submitted or unconfirmed run.
-  const result = await db.execute(sql`
-    WITH resumed AS (
-      UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
-        "claimedBy" = NULL, proof = NULL, "updatedAt" = now()
-      WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused'
-        AND "stopReason" = ${run.stopReason} AND "pendingQuestion" = ${run.pendingQuestion}
-        AND proof = ${JSON.stringify(run.proof)}::jsonb
-      RETURNING "userId"
-    )
-    INSERT INTO saved_answer (id, "userId", question, value)
-    SELECT ${crypto.randomUUID()}, "userId", ${run.pendingQuestion}, ${answer} FROM resumed
-    ON CONFLICT ("userId", question) DO UPDATE SET value = excluded.value, "updatedAt" = now()
-    RETURNING id
-  `)
-  if (!result.rows.length) return NextResponse.json({ error: "This question has already changed." }, { status: 409 })
-  return NextResponse.json({ ok: true })
+  const resumed = await db.execute(sql`
+    UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
+      "claimedBy" = NULL, proof = NULL, "updatedAt" = now()
+    WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused'
+      AND "stopReason" = ${run.stopReason} AND "pendingQuestion" = ${run.pendingQuestion}
+      AND proof = ${JSON.stringify(run.proof)}::jsonb
+    RETURNING "userId"`)
+  if (!resumed.rows.length) return NextResponse.json({ error: "This question has already changed." }, { status: 409 })
+  for (const pair of pairs) {
+    await db.execute(sql`
+      INSERT INTO saved_answer (id, "userId", question, value)
+      VALUES (${crypto.randomUUID()}, ${user.id}, ${pair.question}, ${pair.answer})
+      ON CONFLICT ("userId", question) DO UPDATE SET value = excluded.value, "updatedAt" = now()`)
+  }
+  return NextResponse.json({ ok: true, saved: pairs.length })
 }

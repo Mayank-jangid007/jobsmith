@@ -292,3 +292,15 @@ expected tracker outcome.
   network idle before filling and after upload.
 - Answers: "(days)" unit suffix, "Open to hybrid...", and "Relevant
   Skill related to the Job?" resolve from provided profile/saved data.
+
+## Task 47 — ask all unknown questions at once (30 Dec 2026)
+- One pause collects EVERY unknown required question on the form.
+  Pausing on the first made answering re-queue and restart the whole
+  form (resume re-upload included) once per question. Tracker shows
+  all questions together; one Save saves every answer and re-queues
+  once. Partial batch answers are rejected server-side.
+- "Total relevant experience (in Months)" derives from profile years
+  (1 year = 12). The unit lives in the original question text because
+  label normalization strips the "(in Months)" suffix.
+- Polluted saved answers (dial codes saved for Yes/No questions by the
+  old buggy dropdown) are ignored on non-country fields.

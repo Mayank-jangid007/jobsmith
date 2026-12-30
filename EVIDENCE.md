@@ -960,3 +960,28 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Tests: root tsc pass; new regression test (dummy + Attach) pass in
   sandbox Chromium. Full suite run before final edits: only the new
   test failed (fixture dummy was natively required), then fixed.
+
+## Task 47 — batch questions, relevant-months, multi-select (30 Dec 2026)
+- Prompt: check all issues on the same local agent, fix all, test the
+  same NICE Software Engineer, CX form locally, push. User caught:
+  each unknown question paused alone, answering re-queued and restarted
+  the whole form (resume re-upload) once per question.
+- Fix: agent collects EVERY unknown required question in one pass and
+  pauses once with all of them; tracker shows all together, one Save
+  saves every answer and re-queues once (partial batch rejected
+  server-side). "Total relevant experience (in Months)" now derives
+  12 from profile years (unit read from original question text, label
+  normalization strips the suffix) - it had paused again live.
+  Polluted dial-code saved answers ignored on non-country fields.
+  Multi-select combobox generalized beyond skills; research-only
+  select-three factors automate three generic picks; checkbox and
+  multi-select diagnostics in tracker thread.
+- Local NICE test (sandbox Chromium, dry-run submit block): first run
+  paused ONCE with both unknowns together (other offers + research
+  factors), Phone Country and relevant-months not asked. With answers
+  saved: 19/20 fields filled, research checkbox checked 3 of 3,
+  submitting reached. Resume upload still does not register in the
+  local offline harness (no S3 POST fires); Railway direct internet
+  re-queue remains the live proof. Not live-verified yet.
+- Tests: root tsc pass; answers + web paid + agent suites 53/53 pass
+  in sandbox Chromium, new batch regression tests included.

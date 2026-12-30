@@ -204,3 +204,17 @@ test("captcha resume accepts only a paused captcha run", async () => {
   assert.equal(captchaResume({ ...run, status: "claimed" }), false)
   assert.equal(captchaResume({ ...run, stopReason: "question" }), false)
 })
+
+test("batch pause accepts all answers at once, rejects partial (Task 47)", async () => {
+  const { screeningAnswers, validateWorkerOutcome } = await import("../lib/paid/logic.ts")
+  const questions = [{ text: "Relatives here?", options: ["Yes", "No"] }, { text: "Other offers?", options: ["Yes", "No"] }]
+  const proof = validateWorkerOutcome({ state: "paused", pending: { kind: "question", text: questions[0]!.text, options: ["Yes", "No"], questions } })
+  assert.equal(proof?.state, "paused")
+  const run = { status: "paused", stopReason: "question", pendingQuestion: questions[0]!.text, proof }
+  assert.deepEqual(screeningAnswers(run, [
+    { question: "Relatives here?", answer: "No" }, { question: "Other offers?", answer: "No" }]),
+    [{ question: "Relatives here?", answer: "No" }, { question: "Other offers?", answer: "No" }])
+  assert.equal(screeningAnswers(run, [{ question: "Relatives here?", answer: "No" }]), null)
+  assert.equal(screeningAnswers(run, [
+    { question: "Relatives here?", answer: "India+91" }, { question: "Other offers?", answer: "No" }]), null)
+})
