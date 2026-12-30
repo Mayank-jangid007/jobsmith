@@ -1746,3 +1746,12 @@ production build pass. Live refresh count recorded after deploy.
   61 skip (no Chromium here); production build pass, route listed.
 - Honest limit: live board/CAPTCHA domain checks inside the proxied
   iframe are unverified until Mayank opens Hevo; fallback stays.
+
+## Task 81 — remove Remove this job button from captcha box (30 Dec 2026)
+- Prompt: Mayank - sirf Remove this job button hatao, fallback rakho.
+  Model: Muse (subagent), reasoning high.
+- Changed: captcha notice box no longer renders Remove this job;
+  Open filled form + bookmarklet/script fallback unchanged. General
+  Stop & remove from tracker below the card unchanged.
+- Verification: typecheck pass; full suite 219 tests, 158 pass,
+  0 fail, 61 skip (no Chromium here).

@@ -373,14 +373,6 @@ export function PaidPanel() {
                     <span className="break-all text-xs text-neutral-400">{run.applyUrl}</span>
                   </div>
                   <FilledFormLink run={run} />
-                  {["paused","unconfirmed","failed"].includes(run.status) && (
-                    <div className="mt-3 flex justify-end">
-                      <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
-                        {confirmRemove === run.id ? "Confirm remove — delete this job" : "Remove this job"}
-                      </button>
-                      {confirmRemove === run.id && <button className="ml-3 text-sm underline" onClick={() => setConfirmRemove(null)}>Cancel</button>}
-                    </div>
-                  )}
                 </div>
                 )
               })()}

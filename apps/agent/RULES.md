@@ -313,7 +313,8 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   box, says agent stopped / nothing submitted, and offers Open filled
   form (official form + Jobsmith autofill bookmarklet/script fills the
   fields there; resume download + upload, captcha solve and submit are
-  the user's) with Remove this job below it. The agent never solves a
+  the user's). No Remove this job button in the captcha box
+  (Task 81, Mayank's order; fallback stays). The agent never solves a
   captcha itself.
 - Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
   captcha can reject the submit itself (Ashby: "There was a problem
