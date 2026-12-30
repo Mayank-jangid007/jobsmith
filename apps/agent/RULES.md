@@ -578,3 +578,20 @@ regression test:
   the chip filename, waits while a progress bar shows, and never
   submits unverified. After setInputFiles the agent polls up to 30s
   for the filename to appear in the board UI.
+- Post-submit proof (Task 67, Tailscale live 30 Dec 2026): submit was
+  clicked with resume + cover letter filenames verified and 19/19
+  fields verified, then 30s of silence - the screenshot showed only
+  the form bottom, no error/captcha/security/confirmation, submit
+  button below the shot. Proof is now: full-page screenshot (scroll
+  top, then bottom, then fullPage, quality shrunk to fit the server
+  cap), submit network capture (method, path without query, status,
+  sanitized classification only - never request data, tokens, cookies
+  or raw bodies; 2xx success body or confirmation redirect = board
+  accepted, 4xx = board rejected with its reason, request failure or
+  no captured request = click never reached the board), validation /
+  captcha / security / alert scan across the whole page and every
+  frame (top banners and toasts included), and Gemini analysis with
+  page text + alerts + network classification giving an exact reason.
+  A definite board rejection is "Not submitted" with the board reason,
+  never generic unconfirmed. No screenshot/vision AI: text, DOM and
+  network classification only.

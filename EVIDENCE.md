@@ -1418,6 +1418,8 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
 - Verification — Typecheck pass, paid+jobs+remote tests 50/50 pass,
   production build pass. Live refresh count recorded after deploy.
 
+production build pass. Live refresh count recorded after deploy.
+
 ### 2026-12-30 — Agent upgrade (6d8bc7c) local test, widget-zoo dry-run fixture
 
 - Test on this system: typecheck pass; full suite 189 tests, 147 pass,
@@ -1430,3 +1432,30 @@ The 11 skipped Chromium tests in `apps/agent/test/agent.test.ts` were
   so no request was ever made and the guard was never exercised.
 - Fix — Zoo fixture fetches absolute https://zoo.example.com/apply/submit;
   guard now blocks and records the POST. Zoo test passes end to end.
+
+### 2026-12-30 — Task 67, Tailscale submit unconfirmed proof
+
+- What was wrong — Live Tailscale run: resume + cover letter filenames
+  shown in the board UI, pre-submit 19/19 verified, submit clicked,
+  then "NO confirmation found" after 30s. The screenshot showed only
+  the form bottom: no visible error, captcha, security code or
+  confirmation, and the submit button was below the screenshot. Page
+  text alone could not say whether the board received, rejected or
+  never saw the submit.
+- Fix — Full-page screenshot (scroll top then bottom first, quality
+  shrunk to fit the server cap); submit network capture with sanitized
+  classification (method/path/status/reason only, no request data,
+  tokens, cookies or raw bodies); validation/captcha/security/alert
+  scan across the whole page and every frame, top banners and toasts
+  included; Gemini post-submit analysis receives page text + alerts +
+  network classification and returns an exact reason. Definite board
+  rejection ends "Not submitted" with the board reason.
+- Verification — Agent tests 52/52 pass in sandbox Chromium (new:
+  submit network classification accepted/rejected/captcha with email
+  redaction; validation banner anywhere on the page). Root + web
+  typecheck pass; production build pass. Local dry-run against the
+  real Tailscale Greenhouse form (submit POST blocked by harness,
+  nothing submitted): form filled, pre-submit 16/18 with Resume +
+  Cover Letter not registering through the local proxy (S3 upload
+  limitation of this machine; live Railway registered both), agent
+  paused and did not submit. Widget-zoo dry-run fixture was fixed in parallel (61db789).

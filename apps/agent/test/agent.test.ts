@@ -1053,3 +1053,38 @@ test("unfixable board field error pauses as a question for that field, not uncon
   // One refill + resubmit, then it asks instead of looping.
   assert.equal(submits, 2)
 })
+
+test("submit network classification proves accepted, rejected, captcha (Task 67)", async () => {
+  const { classifySubmitResponse, isSubmitRequest } = await import("../src/index.ts")
+  assert.equal(classifySubmitResponse(201, "application/json",
+    JSON.stringify({ success: true, application_id: 42 })).verdict, "submitted")
+  assert.equal(classifySubmitResponse(302, "text/html", "",
+    "/tailscale/jobs/4766344005/confirmation").verdict, "submitted")
+  const rejected = classifySubmitResponse(422, "application/json",
+    JSON.stringify({ errors: [{ message: "Resume/CV is required for sam@example.test" }] }))
+  assert.equal(rejected.verdict, "not_submitted")
+  assert.match(rejected.reason, /HTTP 422/)
+  assert.match(rejected.reason, /Resume\/CV is required/)
+  assert.doesNotMatch(rejected.reason, /sam@example\.test/)
+  assert.equal(classifySubmitResponse(200, "application/json",
+    JSON.stringify({ message: "There was a problem verifying this submission with CAPTCHA." })).verdict,
+    "not_submitted")
+  assert.equal(classifySubmitResponse(200, "text/html", "<form>still here</form>").verdict, "unclear")
+  assert.ok(isSubmitRequest("POST", "https://job-boards.greenhouse.io/tailscale/jobs/4766344005/applications"))
+  assert.ok(!isSubmitRequest("GET", "https://job-boards.greenhouse.io/tailscale/jobs/4766344005"))
+  assert.ok(!isSubmitRequest("POST", "https://bucket.s3.amazonaws.com/resume"))
+})
+
+test("validation banner anywhere on page is found (Task 67)", async t => {
+  if (!await hasBrowser(t)) return
+  const { validationErrors, pageAlerts } = await import("../src/form.ts")
+  const page = await browser.newPage()
+  await page.setContent(`<div class="banner error">Please correct the highlighted fields before submitting.</div>
+    <form><label>Email<input id="email" type="email" value="sam@example.test"></label>
+    <div style="height:2000px"></div><button type="submit">Submit application</button></form>`)
+  const errors = await page.evaluate(validationErrors)
+  const alerts = await page.evaluate(pageAlerts)
+  await page.close()
+  assert.ok(errors.some(e => /correct the highlighted/.test(e.message)), JSON.stringify(errors))
+  assert.ok(alerts.some(a => /correct the highlighted/.test(a)), JSON.stringify(alerts))
+})

@@ -4,7 +4,7 @@ import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core
 import type { ApplicationTracker, Outcome, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { inspect, receipt, securityCodePrompt, validationErrors } from "./form.ts"
+import { inspect, pageAlerts, receipt, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -186,6 +186,84 @@ export function captchaSubmitError(pageText: string): string | null {
   return null
 }
 
+// Submit network proof (Tailscale live, 30 Dec 2026): submit was clicked,
+// resume + cover letter filenames were verified, 19/19 fields verified,
+// then 30s of silence - form still open in the screenshot, no error, no
+// captcha, no security code, no confirmation anywhere visible, and the
+// submit button itself was below the screenshot. Page text alone could
+// not say what happened. The submit request/response can: no request =
+// click never reached the board (client validation), 4xx = board
+// rejected it with a reason, 2xx success body / confirmation redirect =
+// board accepted it even if the page never repainted. Only method,
+// path (no query), status and a sanitized classification are recorded -
+// never request data, tokens, cookies or raw bodies.
+export interface SubmitNetwork {
+  method: string; path: string; status?: number; failure?: string
+  verdict: "submitted" | "not_submitted" | "unclear"; reason: string
+}
+const sanitizeBoardText = (v: string) => v
+  .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+  .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
+  .replace(/https?:\/\/\S+/g, "[url]")
+  .replace(/\s+/g, " ").trim().slice(0, 240)
+export function classifySubmitResponse(status: number, contentType: string,
+  body: string, location = ""): { verdict: SubmitNetwork["verdict"]; reason: string } {
+  const text = body.slice(0, 20000)
+  if (status >= 300 && status < 400 && /\/(?:confirmation|thank-you|thanks|success)\b/i.test(location))
+    return { verdict: "submitted", reason: "Board redirected to its confirmation page (HTTP " + status + ")." }
+  const captcha = captchaSubmitError(text.replace(/<[^>]+>/g, " "))
+  if (captcha) return { verdict: "not_submitted", reason: "Board rejected the submit with CAPTCHA: " + sanitizeBoardText(captcha) }
+  if (/(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i.test(text))
+    return { verdict: "not_submitted", reason: "Board wants the emailed security code entered before the application counts as submitted." }
+  // JSON bodies: read only error/message/success-shaped fields, never
+  // echo candidate data the board may return.
+  let parsed: unknown = null
+  if (/json/i.test(contentType) || /^\s*[{[]/.test(text)) {
+    try { parsed = JSON.parse(text) } catch {}
+  }
+  const messages: string[] = []
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 4 || messages.length >= 6) return
+    if (Array.isArray(v)) { v.slice(0, 10).forEach(item => walk(item, depth + 1)); return }
+    if (v && typeof v === "object") {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        if (/^(?:error|errors|message|detail|reason|title)$/i.test(k) && typeof val === "string" && val.trim())
+          messages.push(sanitizeBoardText(val))
+        else if (/error|invalid|validation/i.test(k)) walk(val, depth + 1)
+      }
+    } else if (typeof v === "string" && /required|invalid|error|failed|captcha/i.test(v))
+      messages.push(sanitizeBoardText(v))
+  }
+  if (parsed !== null) walk(parsed, 0)
+  const successFlag = parsed !== null && typeof parsed === "object" &&
+    ((parsed as Record<string, unknown>).success === true ||
+     (parsed as Record<string, unknown>).submitted === true ||
+     typeof (parsed as Record<string, unknown>).application_id === "number" ||
+     typeof (parsed as Record<string, unknown>).applicationId === "number")
+  const successText = /(?:application (?:has been |was |is )?(?:successfully )?(?:submitted|received)|thank(?:s| you) for (?:applying|your application)|successfully applied)/i
+    .test(text.replace(/<[^>]+>/g, " "))
+  if (status >= 200 && status < 300 && (successFlag || successText))
+    return { verdict: "submitted", reason: "Board accepted the submit request (HTTP " + status + ") and its response confirms the application." }
+  if (status >= 400) {
+    const why = messages.filter(Boolean).join("; ")
+    return { verdict: "not_submitted",
+      reason: "Board rejected the submit request (HTTP " + status + ")" + (why ? ": " + why : " with no readable reason in its response.") }
+  }
+  if (messages.length && /required|invalid|error|failed|missing/i.test(messages.join(" ")))
+    return { verdict: "not_submitted", reason: "Board response reported a problem: " + messages.join("; ") }
+  return { verdict: "unclear",
+    reason: "Board answered the submit request with HTTP " + status + " but no confirmation or error wording the agent can prove." }
+}
+export const isSubmitRequest = (method: string, rawUrl: string) => {
+  if (!/^(?:POST|PUT|PATCH)$/i.test(method)) return false
+  let u: URL
+  try { u = new URL(rawUrl) } catch { return false }
+  if (isUploadService(u.hostname)) return false
+  if (/(^|\.)(google\.com|gstatic\.com|hcaptcha\.com|cloudflare\.com|segment\.io|amplitude\.com|mixpanel\.com)$/i.test(u.hostname)) return false
+  return /application|apply|submit|candidate|job_application/i.test(u.pathname) ||
+    /(ashbyhq\.com|lever\.co|greenhouse\.io|smartrecruiters\.com|recruitee\.com|workable\.com|headcountlabs\.com)$/i.test(u.hostname)
+}
+
 // Gemini confirmation reader: every board words its confirmation page
 // differently ("Woohoo! We received your application!", "You're in!",
 // company-written Greenhouse text...), so fixed phrases alone keep
@@ -203,9 +281,10 @@ export function captchaSubmitError(pageText: string): string | null {
 export interface ConfirmationRead {
   verdict: "submitted" | "not_submitted" | "unclear"
   evidence: string
+  reason?: string
 }
 export async function geminiConfirmation(job: Job, pageText: string, finalPath: string,
-  signals: { formFields: number; submitButton: boolean }): Promise<ConfirmationRead | null> {
+  signals: { formFields: number; submitButton: boolean; network?: string; alerts?: string }): Promise<ConfirmationRead | null> {
   const key = process.env.GEMINI_API_KEY
   if (!key || !pageText.trim()) return null
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
@@ -215,7 +294,8 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     .slice(0, 6000)
   const prompt = "A job application form was just submitted by clicking its submit button. " +
     "Read the page text now shown and decide whether the board confirms the application was received/submitted. " +
-    "Reply ONLY JSON {\"verdict\": \"submitted\"|\"not_submitted\"|\"unclear\", \"evidence\": string}. " +
+    "Reply ONLY JSON {\"verdict\": \"submitted\"|\"not_submitted\"|\"unclear\", \"evidence\": string, \"reason\": string}. " +
+    "Reason is one exact sentence saying what happened and why (validation, captcha, security code, board rejection, confirmation, or truly unclear), grounded only in the page text, alerts and submit-network classification given. " +
     "Evidence must be an exact quote copied from the page text that proves your verdict (empty string if none). " +
     "submitted: the page clearly says the application was received/submitted/complete, in any wording. " +
     "not_submitted: the page shows the form again, validation errors, a captcha/login/security-code step, or says it failed/not submitted. " +
@@ -223,7 +303,9 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     "When in doubt choose unclear, never guess submitted.\n" +
     JSON.stringify({ job: job.title, company: (job as { company?: string }).company,
       finalPath, formFieldsStillShown: signals.formFields,
-      submitButtonStillShown: signals.submitButton, pageText: text })
+      submitButtonStillShown: signals.submitButton,
+      submitNetwork: signals.network ?? "no submit request captured",
+      pageAlerts: signals.alerts ?? "", pageText: text })
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
       method: "POST", headers: { "content-type": "application/json" },
@@ -234,7 +316,9 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     if (!res.ok) return null
     const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
     const raw = data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("") ?? ""
-    const parsed = JSON.parse(raw) as { verdict?: unknown; evidence?: unknown }
+    const parsed = JSON.parse(raw) as { verdict?: unknown; evidence?: unknown; reason?: unknown }
+    const reason = typeof parsed.reason === "string" && parsed.reason.trim()
+      ? sanitizeBoardText(parsed.reason) : undefined
     if (parsed.verdict !== "submitted" && parsed.verdict !== "not_submitted" &&
         parsed.verdict !== "unclear") return null
     const evidence = typeof parsed.evidence === "string" ? parsed.evidence.trim().slice(0, 200) : ""
@@ -242,9 +326,10 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
       // Board reason must be verbatim on the page too, else unclear.
       const norm0 = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
       return evidence.length >= 8 && norm0(pageText).includes(norm0(evidence))
-        ? { verdict: "not_submitted", evidence } : { verdict: "unclear", evidence }
+        ? { verdict: "not_submitted", evidence, ...(reason && { reason }) }
+        : { verdict: "unclear", evidence, ...(reason && { reason }) }
     }
-    if (parsed.verdict !== "submitted") return { verdict: parsed.verdict, evidence }
+    if (parsed.verdict !== "submitted") return { verdict: parsed.verdict, evidence, ...(reason && { reason }) }
     // Proof check: the quote must really be on the page, must not be a
     // negation, and the page must not contradict it with a failure or a
     // security-code prompt. Anything else stays unconfirmed.
@@ -253,8 +338,8 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     if (evidence.length < 8 || negated.test(evidence) ||
         !norm(pageText).includes(norm(evidence)) || negated.test(pageText) ||
         /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i.test(pageText))
-      return { verdict: "unclear", evidence }
-    return { verdict: "submitted", evidence }
+      return { verdict: "unclear", evidence, ...(reason && { reason }) }
+    return { verdict: "submitted", evidence, ...(reason && { reason }) }
   } catch { return null }
 }
 
@@ -1120,6 +1205,52 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     stage = "loading or filling the application form"
     const page = await context.newPage()
     await restrictTabs(context, page)
+    // Submit network proof: record only the submit request's method,
+    // path, status and sanitized classification (see classifySubmitResponse).
+    const submitNetwork: SubmitNetwork[] = []
+    let capturingSubmit = false
+    page.on("response", response => {
+      if (!capturingSubmit) return
+      const req = response.request()
+      if (!isSubmitRequest(req.method(), req.url())) return
+      let path = ""
+      try { path = new URL(req.url()).pathname } catch {}
+      const entry: SubmitNetwork = { method: req.method(), path,
+        status: response.status(), verdict: "unclear", reason: "Reading board response." }
+      submitNetwork.push(entry)
+      void response.text().then(body => {
+        const c = classifySubmitResponse(response.status(),
+          response.headers()["content-type"] ?? "", body,
+          response.headers()["location"] ?? "")
+        entry.verdict = c.verdict; entry.reason = c.reason
+      }).catch(() => {
+        const c = classifySubmitResponse(response.status(), "", "",
+          response.headers()["location"] ?? "")
+        entry.verdict = c.verdict; entry.reason = c.reason
+      })
+    })
+    page.on("requestfailed", req => {
+      if (!capturingSubmit || !isSubmitRequest(req.method(), req.url())) return
+      let path = ""
+      try { path = new URL(req.url()).pathname } catch {}
+      const failure = sanitizeBoardText(req.failure()?.errorText ?? "request failed")
+      submitNetwork.push({ method: req.method(), path, failure,
+        verdict: "not_submitted",
+        reason: "Submit request never reached the board (" + failure + "), so nothing was submitted by this click." })
+    })
+    const networkSummary = () => submitNetwork.length
+      ? submitNetwork.map(n => n.method + " " + n.path + " -> " +
+          (n.status ?? n.failure ?? "no response") + " [" + n.verdict.replace("_", " ") + "] " + n.reason).join("\n")
+      : "No submit request was captured after the click - the board never received a submit (client-side validation or the click did not trigger the form)."
+    const frameText = async () => {
+      const parts: string[] = []
+      for (const frame of page.frames()) {
+        const text = await frame.evaluate(() =>
+          (document.body?.innerText ?? "").slice(0, 20000)).catch(() => "")
+        if (text) parts.push(text)
+      }
+      return parts.join("\n")
+    }
     const prepared = await prepare(page, url, request, deps)
     if (prepared.state !== "ready") return prepared
     if (await page.evaluate(receipt, prepared.url.origin)) {
@@ -1163,6 +1294,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     submitLoop:
     for (let attempt = 0; attempt < 5; attempt++) {
       deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
+      capturingSubmit = true
       const result = await page.evaluate(inspect, {
         url: prepared.url.href, form: prepared.form, values: prepared.values,
       })
@@ -1182,9 +1314,13 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         if (!snap) return aiRead
         let path = ""
         try { path = new URL(page.url()).pathname } catch {}
-        aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
+        const alerts = await page.evaluate(pageAlerts).catch(() => [])
+        aiRead = await geminiConfirmation(request.job,
+          [snap.text, await frameText()].join("\n"), path,
+          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") })
         if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
-          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
+          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : "") +
+          (aiRead.reason ? " reason=\"" + aiRead.reason + "\"" : ""))
         if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
         return aiRead
       }
@@ -1195,10 +1331,20 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
         if (confirmation) break
         codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
+        if (!codePrompt) codePrompt = /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i
+          .test(await frameText())
         if (codePrompt) break
-        captchaError = captchaSubmitError(await page.evaluate(() =>
-          (document.body?.innerText ?? "").slice(0, 20000)).catch(() => ""))
+        captchaError = captchaSubmitError(await frameText())
         if (captchaError) break
+        const net = submitNetwork[submitNetwork.length - 1]
+        // Network-accepted is proof, but let the board's own
+        // confirmation wording win if the page repaints in time.
+        if (net?.verdict === "not_submitted" && /CAPTCHA/i.test(net.reason)) {
+          captchaError = net.reason; break
+        }
+        if (net?.verdict === "not_submitted" && /security code/i.test(net.reason)) {
+          codePrompt = true; break
+        }
         const failed = await page.evaluate(() =>
           /application not submitted|submission failed|failed to submit/i
             .test(document.body?.innerText ?? "")).catch(() => false)
@@ -1211,6 +1357,8 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
           const captchaField = errors.find(e => /captcha/i.test(e.message))
           if (captchaField) { captchaError = captchaField.message; break }
           if (errors.length) { fieldErrors = errors; break }
+          const netLate = submitNetwork[submitNetwork.length - 1]
+          if (netLate?.verdict === "not_submitted") break
         }
         // One early AI read once the board had time to answer; a proof
         // quote ends the wait, anything else keeps polling to 30s.
@@ -1261,7 +1409,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
           const filledIdx = await prepared.fillAnswered(ask).catch(() => null)
           if (filledIdx) { await page.waitForTimeout(500); continue }
         }
-        await page.screenshot({ type: "jpeg", quality: 40 }).then(shot =>
+        await page.screenshot({ type: "jpeg", quality: 24, scale: "css", fullPage: true }).then(shot =>
           deps.onEvent?.("screenshot", "Page after submit (field errors)", ask[0]!.text,
             "data:image/jpeg;base64," + shot.toString("base64"))).catch(() => {})
         return { state: "paused", pending: {
@@ -1314,28 +1462,51 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       await page.waitForTimeout(500)
     }
     if (!confirmation && !codePrompt && !captchaError && !fieldErrors.length) {
+      const netAccepted = submitNetwork[submitNetwork.length - 1]
+      if (netAccepted?.verdict === "submitted") confirmation = netAccepted.reason
       const snap = await page.evaluate(() => ({
         text: document.body?.innerText ?? "",
         formFields: document.querySelectorAll("input, textarea, select").length,
         submitButton: Array.from(document.querySelectorAll("button, input[type=submit]"))
           .some(el => /submit|apply/i.test((el as HTMLElement).innerText ?? (el as HTMLInputElement).value ?? "")),
       })).catch(() => null)
-      if (snap) {
+      if (snap && !confirmation) {
         let path = ""
         try { path = new URL(page.url()).pathname } catch {}
-        aiRead = await geminiConfirmation(request.job, snap.text, path, snap)
+        const alerts = await page.evaluate(pageAlerts).catch(() => [])
+        aiRead = await geminiConfirmation(request.job,
+          [snap.text, await frameText()].join("\n"), path,
+          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") })
         if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
-          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : ""))
+          "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : "") +
+          (aiRead.reason ? " reason=\"" + aiRead.reason + "\"" : ""))
         if (aiRead?.verdict === "submitted") { confirmation = aiRead.evidence; aiProof = true }
       }
+      capturingSubmit = false
+      deps.onEvent?.("diagnostic", "Submit network check", networkSummary())
     }
     const shotEvent = async (label: string, detail: string) => {
-      // Server drops screenshots >=900k chars silently; shrink a big
-      // confirmation page instead of losing the promised proof shot.
-      let shot = await page.screenshot({ type: "jpeg", quality: 40, scale: "css" }).catch(() => null)
-      if (shot && shot.length > 600_000)
-        shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" }).catch(() => shot)
-      if (shot) deps.onEvent?.("screenshot", label, detail,
+      // Full-page proof: the Tailscale screenshot showed only the form
+      // bottom, submit button below the shot, any top banner invisible.
+      // Scroll top then bottom (lazy banners/toasts render), then one
+      // full-page screenshot. Server drops >=900k chars, so shrink
+      // quality until it fits instead of losing the proof.
+      const height = await page.evaluate(async () => {
+        window.scrollTo(0, 0)
+        await new Promise(r => setTimeout(r, 250))
+        window.scrollTo(0, document.body.scrollHeight)
+        await new Promise(r => setTimeout(r, 250))
+        return document.body.scrollHeight
+      }).catch(() => 0)
+      let shot: Buffer | null = null
+      for (const quality of [40, 24, 14, 8]) {
+        shot = await page.screenshot({ type: "jpeg", quality, scale: "css", fullPage: true })
+          .catch(() => null)
+        if (shot && shot.length <= 620_000) break
+      }
+      if (!shot) shot = await page.screenshot({ type: "jpeg", quality: 30, scale: "css" }).catch(() => null)
+      if (shot) deps.onEvent?.("screenshot", label,
+        detail + " · full page (" + height + "px tall, top to bottom)",
         "data:image/jpeg;base64," + shot.toString("base64"))
     }
     let finalPath = ""
@@ -1377,6 +1548,19 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
         questions: [{ text: "Not submitted — board said: " + aiRead.evidence +
           " Add an instruction and the agent will retry" }] } } as const
     }
+    const netFinal = submitNetwork[submitNetwork.length - 1]
+    if (!confirmation && netFinal?.verdict === "not_submitted") {
+      deps.onEvent?.("check", "Submit check — NOT submitted, the board answered the submit request",
+        "Final page: " + finalPath + "\n" + networkSummary() +
+        (aiRead?.reason ? "\nAI analysis: " + aiRead.reason : "") +
+        "\nAdd an instruction in the tracker and retry; nothing was submitted, so retrying cannot duplicate.")
+      await shotEvent("Page after submit (not submitted)", finalPath)
+      return { state: "paused", pending: { kind: "question",
+        text: "Not submitted — " + netFinal.reason +
+          " Add an instruction in the tracker and the agent will retry.",
+        questions: [{ text: "Not submitted — " + netFinal.reason +
+          " Add an instruction and the agent will retry" }] } } as const
+    }
     if (!confirmation) {
       const text = await page.evaluate(() => (document.body?.innerText ?? "").split(/\n/)
         .filter(line => /error|required|invalid|captcha|please|missing|failed|security code|verification/i.test(line))
@@ -1386,8 +1570,10 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
       deps.onEvent?.("check", "Submit check — submit clicked, NO confirmation found on the page",
         "Final page: " + (path || finalPath) +
         "\nThe agent clicked submit and waited 30s; no confirmation text or confirmation page appeared." +
+        "\nSubmit network: " + networkSummary() +
         (aiRead ? "\nAI read the page text too: " + aiRead.verdict.replace("_", " ") +
-          (aiRead.evidence ? " (\"" + aiRead.evidence + "\")" : "") + "." : "") +
+          (aiRead.evidence ? " (\"" + aiRead.evidence + "\")" : "") +
+          (aiRead.reason ? " Reason: " + aiRead.reason : "") + "." : "") +
         (text ? "\nPage said: " + text.replace(/\s+/g, " ").slice(0, 300) : "") +
         "\nScreenshot below shows exactly what the board displayed. If a confirmation email arrived, it did submit - do not apply again.")
       await shotEvent("Page after submit (no confirmation found)", path || finalPath)
@@ -1395,6 +1581,7 @@ async function run(request: Application, deps: Dependencies, url: URL): Promise<
     }
     deps.onEvent?.("check", "Submit check — confirmation found, application submitted",
       "Final page: " + finalPath + "\nBoard said: \"" + confirmation + "\"" +
+      "\nSubmit network: " + networkSummary() +
       (aiProof ? "\nAI read the page text and understood this wording as the board's confirmation; the quote above is verbatim from the page." : ""))
     // Let a confirmation SPA finish rendering before the proof shot.
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})

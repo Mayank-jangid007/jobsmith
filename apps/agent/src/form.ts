@@ -621,16 +621,44 @@ export function validationErrors(): FieldError[] {
   // The message names the field - classify it as a field error so the
   // agent refills/asks on the same page instead of generic unconfirmed.
   for (const err of Array.from(document.querySelectorAll(
-    '[role="alert"], [class*="error" i], [class*="invalid" i]'))) {
+    '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i], ' +
+    '[class*="toast" i], [class*="banner" i], [class*="alert" i]'))) {
     const text = clean(err.textContent ?? "")
-    if (!text || !visible(err)) continue
+    if (!text || text.length > 400 || !visible(err)) continue
+    if (/protected by recaptcha|privacy policy|terms of (?:service|use)/i.test(text)) continue
     const match = text.match(/^(.{2,60}?)\s+is required\.?$/i)
-    if (!match) continue
-    const label = clean(match[1]!)
-    const key = label + "|" + text
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ label, message: text.slice(0, 200) })
+    if (match) {
+      const label = clean(match[1]!)
+      const key = label + "|" + text
+      if (!seen.has(key)) { seen.add(key); out.push({ label, message: text.slice(0, 200) }) }
+    } else if (/required|invalid|please (?:enter|select|complete|correct|fix)|missing|must be|failed|error|captcha|security code|verification code|not submitted|unable to submit/i.test(text)) {
+      // Banner/toast anywhere on the page (top of form, sticky bar):
+      // the Tailscale screenshot showed the form bottom with no error,
+      // so a top banner was exactly what the proof missed.
+      const key = "board|" + text
+      if (!seen.has(key)) { seen.add(key); out.push({ label: "Board message", message: text.slice(0, 200) }) }
+    }
+    if (out.length >= 10) break
+  }
+  return out
+}
+
+// Every visible alert/banner/toast line anywhere on the post-submit
+// page, for the tracker proof and the AI confirmation read. Serialized
+// by Playwright: self-contained.
+export function pageAlerts(): string[] {
+  const clean = (v: string) => v.replace(/\s+/g, " ").trim()
+  const out: string[] = []
+  for (const el of Array.from(document.querySelectorAll(
+    '[role="alert"], [role="status"], [aria-live], [class*="error" i], [class*="invalid" i], ' +
+    '[class*="toast" i], [class*="banner" i], [class*="alert" i], [class*="success" i], [class*="confirmation" i]'))) {
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    if (!rect.width || !rect.height || style.display === "none" || style.visibility === "hidden") continue
+    const text = clean(el.textContent ?? "")
+    if (!text || text.length > 400) continue
+    if (/protected by recaptcha|privacy policy|terms of (?:service|use)/i.test(text)) continue
+    if (!out.includes(text)) out.push(text)
     if (out.length >= 10) break
   }
   return out
