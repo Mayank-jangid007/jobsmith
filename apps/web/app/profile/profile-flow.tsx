@@ -20,12 +20,16 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
+    if (!signedIn) {
+      try { localStorage.removeItem(storageKey) } catch { /* ignore */ }
+      setProfile(emptyProfile); return
+    }
     if (initialProfile) return
     try {
       const raw = localStorage.getItem(storageKey)
       if (raw) setProfile({ ...emptyProfile, ...JSON.parse(raw) })
     } catch { /* browsing still works without storage */ }
-  }, [initialProfile])
+  }, [initialProfile, signedIn])
 
   const matches = useMemo(() => jobs.map(job => ({ job, ...scoreJob(profile.skills, job) }))
     .filter(item => item.job.skills.length)

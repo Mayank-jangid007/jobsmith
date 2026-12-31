@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm"
+import { redirect } from "next/navigation"
 import { getSessionSafe } from "../../auth"
 import { getDb } from "../../lib/db"
 import { profiles, users } from "../../lib/db/schema"
@@ -29,7 +30,9 @@ async function savedProfile(): Promise<{ signedIn: boolean; profile: CandidatePr
 }
 
 export default async function ProfilePage() {
-  const [{ signedIn, profile }, { jobs }] = await Promise.all([savedProfile(), currentJobs()])
+  const { signedIn, profile } = await savedProfile()
+  if (!signedIn) redirect("/signup?next=/profile")
+  const { jobs } = await currentJobs()
   return (
     <main className="wrap py-12">
       <p className="label">Resume profile</p>

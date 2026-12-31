@@ -22,7 +22,7 @@ export async function signUp(formData: FormData) {
   if (existing) redirect(`/signup?error=${encodeURIComponent("An account with this email already exists. Log in instead.")}`)
 
   await db.insert(users).values({ name: name.trim(), email, passwordHash: await hashPassword(password) })
-  await signIn("credentials", { email, password, redirectTo: "/dashboard" })
+  await signIn("credentials", { email, password, redirectTo: safeNext(formData) })
 }
 
 export async function logIn(formData: FormData) {
@@ -43,9 +43,14 @@ function pendingLink(formData: FormData) {
   return link === "google" || link === "github" ? link : null
 }
 
+function safeNext(formData: FormData) {
+  const next = String(formData.get("next") ?? "")
+  return ["/profile", "/dashboard", "/jobs"].includes(next) ? next : "/dashboard"
+}
+
 function afterLogin(formData: FormData) {
   const link = pendingLink(formData)
-  return link ? `/login?confirm=${link}` : "/dashboard"
+  return link ? `/login?confirm=${link}` : safeNext(formData)
 }
 
 export async function logInWith(provider: "google" | "github", formData: FormData) {

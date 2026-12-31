@@ -1,4 +1,5 @@
 import { desc, eq, sql } from "drizzle-orm"
+import { unstable_cache } from "next/cache"
 import type { Listing } from "@jobsmith/core"
 import { getSessionSafe } from "../../auth"
 import { snapshot } from "../../app/snapshot"
@@ -69,7 +70,7 @@ export async function activateDemo(userId: string) {
   return created?.end ?? null
 }
 
-function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
+function rowToListing(row: Omit<typeof jobsTable.$inferSelect, "description" | "active" | "lastSeenAt">): Listing {
   return {
     id: row.id, source: row.source as Listing["source"], externalId: row.externalId, slug: row.slug,
     company: row.company, title: row.title, location: row.location, remote: row.remote,
@@ -79,15 +80,28 @@ function rowToListing(row: typeof jobsTable.$inferSelect): Listing {
   }
 }
 
-export async function currentJobs() {
+// Jobs change once a day; cache 60s so landing/jobs/profile do not hit
+// Neon on every request. Queue paths still read the same cached list,
+// which is at most a minute stale.
+export const currentJobs = unstable_cache(loadCurrentJobs, ["current-jobs"], { revalidate: 60 })
+
+async function loadCurrentJobs() {
   const fallback: Listing[] = snapshot?.jobs ?? []
   const fromSnapshot = { jobs: fallback, origin: "snapshot" as const, refreshedAt: snapshot?.generatedAt ?? null, counts: snapshot?.counts ?? null, summary: summarizeListings(fallback) }
   const db = getDb()
   if (!db) return fromSnapshot
   try {
-    const rows = await db.select().from(jobsTable).where(eq(jobsTable.active, true))
-      .orderBy(desc(jobsTable.firstSeenAt), desc(jobsTable.postedAt)).limit(500)
-    const [refresh] = await db.select().from(refreshRuns).orderBy(desc(refreshRuns.createdAt)).limit(1)
+    const [rows, [refresh]] = await Promise.all([
+      db.select({ id: jobsTable.id, source: jobsTable.source, externalId: jobsTable.externalId,
+        slug: jobsTable.slug, company: jobsTable.company, title: jobsTable.title,
+        location: jobsTable.location, remote: jobsTable.remote, postedAt: jobsTable.postedAt,
+        applyUrl: jobsTable.applyUrl, linkType: jobsTable.linkType, skills: jobsTable.skills,
+        firstSeenAt: jobsTable.firstSeenAt })
+        .from(jobsTable).where(eq(jobsTable.active, true))
+        .orderBy(desc(jobsTable.firstSeenAt), desc(jobsTable.postedAt)).limit(500),
+      db.select({ createdAt: refreshRuns.createdAt, returned: refreshRuns.returned, eligible: refreshRuns.eligible, stored: refreshRuns.stored }).from(refreshRuns)
+        .orderBy(desc(refreshRuns.createdAt)).limit(1),
+    ])
     if (!rows.length) return fromSnapshot
     const merged = mergeStoredListings(rows.map(rowToListing), fallback)
     return {
@@ -98,7 +112,7 @@ export async function currentJobs() {
       // funnel describes only the snapshot and must not label these jobs.
       counts: null,
       summary: summarizeListings(merged),
-      refresh: refresh ?? null,
+      refresh: refresh ? { ...refresh, createdAt: refresh.createdAt?.toISOString() ?? null } : null,
     }
   } catch {
     return fromSnapshot

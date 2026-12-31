@@ -2,6 +2,7 @@ import Link from "next/link"
 import { snapshot } from "./snapshot"
 import { HeadcountCredit } from "./credits"
 import { getSessionSafe, signOut } from "../auth"
+import { LogoutButton } from "./logout-button"
 import "./globals.css"
 
 export const metadata = {
@@ -36,7 +37,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
                   <span className="hidden max-w-32 truncate sm:block">{session.user.name ?? session.user.email}</span>
                 </Link>
                 <form action={async () => { "use server"; await signOut({ redirectTo: "/" }) }}>
-                  <button className="text-neutral-400 hover:text-white" type="submit">Log out</button>
+                  <LogoutButton />
                 </form>
               </>
             ) : (

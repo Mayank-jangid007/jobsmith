@@ -129,7 +129,7 @@ export function Landing(p: LandingProps) {
           <p className="hero-sub">Upload your resume and see real openings from official company boards, scored against your skills — with the reason for every match. Approve a job and the Paid agent applies for you.</p>
           <Link href="/jobs" className="hero-search"><span>What job are you looking for?</span><span className="btn-dark">Search jobs</span></Link>
           <div className="hero-ctas">
-            <Link href="/profile" className="btn-dark big">Upload resume →</Link>
+            <Link href={p.signedIn ? "/profile" : "/signup?next=/profile"} className="btn-dark big">Upload resume →</Link>
             <Link href="/jobs" className="btn-light big">Browse {p.total} jobs, no login</Link>
           </div>
           <p className="hero-note">No portal passwords · No invented answers · Official forms only{p.refreshed ? ` · Refreshed ${p.refreshed}` : ""}</p>
@@ -236,7 +236,7 @@ export function Landing(p: LandingProps) {
           <h2>Your next job is already posted.</h2>
           <p className="hero-sub">{p.total} current openings from official boards. See which ones match your resume.</p>
           <div className="hero-ctas">
-            <Link href="/profile" className="btn-dark big">Build my profile</Link>
+            <Link href={p.signedIn ? "/profile" : "/signup?next=/profile"} className="btn-dark big">Build my profile</Link>
             <Link href="/jobs" className="btn-light big">See current jobs</Link>
           </div>
         </div>
