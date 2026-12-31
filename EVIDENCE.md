@@ -2048,3 +2048,25 @@ production build pass. Live refresh count recorded after deploy.
   Chromium unavailable on this machine (download failed), browser
   tests skip here as before - live proof is Mayank retrying the job.
 - Tests: typecheck pass, 233 total 165 pass 0 fail 68 skip, build pass.
+
+## 2026-12-31 - Bridge push failure fix (Muse, not Codex)
+- Live: Codex on the laptop finished a task ("Done. Result in
+  bridge/RESULT.md.") then "Push failed - check git credentials."
+  and stayed stuck; the result never reached the remote.
+- Root cause in bridge/start.sh: `git push --quiet 2>/dev/null`
+  swallowed the real error and printed a generic credentials
+  message for every failure, and it pushed without pulling first,
+  so any remote movement during the Codex run (main advanced many
+  commits that day) made the push reject as non-fast-forward.
+  The stuck commit was also never retried: push only ran inside
+  the new-task branch, and the task hash was already saved.
+- Fix: push_pending() fetches, reports ahead/behind, rebases onto
+  origin/<branch> before pushing (abort + preserve on conflict),
+  shows the real git stderr, and only suggests credentials when
+  git says authentication/permission/403/username. The watcher
+  retries a stuck local commit once per distinct HEAD on
+  startup/loop without re-running Codex. Pull/commit errors are
+  shown, not swallowed. Never force-push.
+- Verification: bash -n pass; simulated diverged remote in a temp
+  bare repo - local result commit rebased cleanly and pushed;
+  bad remote shows the real fetch error. Product code untouched.
