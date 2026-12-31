@@ -1952,3 +1952,12 @@ production build pass. Live refresh count recorded after deploy.
 - Refresh persist: upload ke turant baad unsaved draft browser me save,
   refresh par wahi resume restore (purana account resume nahi), status
   me "Restored your unsaved resume" aur Save button active.
+
+## 2026-12-31 - Task 94: emailAddress label bug, profile/resume first
+- Live failure: agent paused asking "emailAddress" though profile+resume
+  have the email. Root cause: key() lowercased camelCase field names to
+  "emailaddress", matching no profile rule. Fix: key() splits camelCase
+  and snake_case labels (emailAddress/phone_number/currentLocation),
+  rejoins LinkedIn/GitHub/WhatsApp; email/phone/name fall back to resume
+  text when profile field empty. Guess-required/missing still asks.
+- Tests: typecheck pass, 224 total 161 pass 0 fail 63 skip, build pass.

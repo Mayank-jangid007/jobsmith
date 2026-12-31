@@ -49,7 +49,14 @@ export type AnswerProvider = (
 >
 
 function key(text: string) {
-  return text.trim().replace(/\s+/g, " ").replace(/\s*\*$/, "").replace(/\?$/, "")
+  // Boards expose raw field names as labels ("emailAddress", "phone_number",
+  // "currentLocation"); split them or profile facts never match and the
+  // agent asks for data the profile/resume already gave.
+  return text.trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ").replace(/\s+/g, " ")
+    .replace(/\blinked in\b/gi, "LinkedIn").replace(/\bgit hub\b/gi, "GitHub")
+    .replace(/\bwhats app\b/gi, "WhatsApp").replace(/\s*\*$/, "").replace(/\?$/, "")
     .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "")
     .replace(/\s+in\s+(?:days?|months?|years?)\s*$/i, "").replace(/:$/, "").toLowerCase()
 }
@@ -284,11 +291,14 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/^(?:current |residence |home )?country(?: of residence)?$/.test(label)) known = /india|gurugram|gurgaon|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|jodhpur/i.test(profile.location??"") ? "India" : undefined
     else if (!otherPerson && /^(?:your )?first name$/.test(label)) known = profile.firstName ?? profile.fullName?.split(/\s+/)[0]
     else if (!otherPerson && /^(?:your )?(?:last name|surname|family name)$/.test(label)) known = profile.lastName ?? profile.fullName?.split(/\s+/).slice(1).join(" ")
-    else if (!otherPerson && /^(?:your )?(?:full name|name|candidate name|applicant name)$/.test(label)) known = profile.fullName
-    else if (!otherPerson && /^(?:your )?(?:e-?mail(?: address)?|contact e-?mail)$/.test(label)) known = profile.email
+    else if (!otherPerson && /^(?:your )?(?:full name|name|candidate name|applicant name)$/.test(label))
+      known = profile.fullName ?? resumeLines(profile)[0]?.match(/^[A-Z][a-z]+(?: [A-Z][a-z]+){1,3}$/)?.[0]
+    else if (!otherPerson && /^(?:your )?(?:e-?mail(?: address)?|contact e-?mail)$/.test(label))
+      known = profile.email ?? profile.resumeText?.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0]
     else if (/linkedin/.test(label) && !otherPerson) known = linkFor(profile,"linkedin.com")
     else if (/github/.test(label) && !otherPerson) known = linkFor(profile,"github.com")
-    else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label)) known = profile.phone
+    else if (!otherPerson && /^(?:your )?(?:phone(?: number)?|mobile(?: number)?|telephone|contact number|whatsapp(?: number)?)$/.test(label))
+      known = profile.phone ?? profile.resumeText?.match(/(?:\+91[\s-]?)?[6-9]\d{9}/)?.[0]
     else if (/^(?:current )?(?:location|city)$|^where (?:are you (?:currently )?(?:located|based)|do you (?:currently )?live)$/.test(label)) known = profile.location
     else if (startLabel(label)) known = profile.noticePeriod || profile.availability
     else if (/expected (?:salary|ctc|compensation)|(?:salary|ctc|compensation) expectation/.test(label)) known = profile.expectedCtc

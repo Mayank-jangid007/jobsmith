@@ -212,3 +212,21 @@ test("common profile fields answer without asking (Task 89)", async () => {
   assert.equal(await val("Veteran status",
     ["I am a veteran", "I am not a veteran", "Prefer not to say"]), "I am not a veteran")
 })
+
+test("raw field-name labels answer from profile/resume, ask only missing", async () => {
+  const rich = { ...profile, fullName: "Sam Example", phone: "9999999999",
+    location: "Gurugram, Haryana" }
+  for (const [text, value] of [["emailAddress", "a@example.test"], ["phoneNumber", "9999999999"],
+    ["fullName", "Sam Example"], ["currentLocation", "Gurugram, Haryana"]] as const)
+    assert.deepEqual(await answer(rich, [], job, { text }),
+      { kind: "answer", value, source: "profile" }, text)
+  // Profile field empty: resume text still answers before asking.
+  const resumeOnly = { userId: "a", skills: [], yearsExperience: 0,
+    resumeText: "Sam Example\nsam@example.test | 9876543210" }
+  assert.equal((await answer(resumeOnly, [], job, { text: "emailAddress" }) as { value?: string }).value,
+    "sam@example.test")
+  assert.equal((await answer(resumeOnly, [], job, { text: "phone_number" }) as { value?: string }).value,
+    "9876543210")
+  // Genuinely missing / guess-required still asks.
+  assert.equal((await answer(rich, [], job, { text: "Why this company?" })).kind, "input")
+})
