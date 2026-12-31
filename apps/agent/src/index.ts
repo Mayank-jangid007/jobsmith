@@ -546,6 +546,82 @@ export async function dismissOverlays(page: Page, deps: Dependencies): Promise<b
   return !!clicked
 }
 
+// Apply click-through (31 Dec 2026, Arbeitnow/Alassio screenshot):
+// the posting page's only route to the form is an "Apply Now" link
+// with an external-link icon - target=_blank to the company board.
+// The old hop did el.click(): restrictTabs() closes every extra tab
+// (one-tab rule) and window.open is nulled, so the new tab died
+// instantly, the agent stayed on the description page, clicked the
+// same button 3 hops, and paused "No application form was found"
+// with the form never opened. Fix: never let Apply open a tab.
+// An anchor/form GET target is followed by navigating THIS page to
+// its href; a JS button's window.open(url) is captured and followed
+// the same way. Only a plain in-page button (reveals a hidden form
+// or modal) is really clicked.
+export async function followApplyButton(page: Page): Promise<string> {
+  const found = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll(
+      "a, button, input[type=button], input[type=submit], [role=button], [data-href], [data-url]"))
+      .filter(el => {
+        const r = el.getBoundingClientRect(), style = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && style.display !== "none" &&
+          style.visibility !== "hidden" && Number(style.opacity) !== 0 &&
+          !el.closest("[hidden], [aria-hidden=true]") &&
+          !(el as HTMLButtonElement).disabled
+      })
+    const label = (el: Element) => (((el as HTMLElement).innerText ||
+        (el as HTMLInputElement).value || el.getAttribute("aria-label") ||
+        el.getAttribute("title") || el.textContent || "")
+      .replace(/\s+/g, " ").trim()
+      .replace(/^[\u2190-\u2bff\ufe0f\s]+|[\u2190-\u2bff\ufe0f\s]+$/g, ""))
+    const applyLabel = (text: string) =>
+      /^(?:i'?m interested|apply(?: now| again| today| here| externally| for this (?:job|role|position)| on (?:the )?(?:company|employer)(?:'s)? (?:site|website)| via [a-z][a-z .&-]{0,30})?|start (?:your )?application|begin application|continue application)$/i
+        .test(text) && !/linkedin|indeed|google|facebook|share|save|newsletter|subscribe/i.test(text)
+    const hrefOf = (el: Element) => {
+      const raw = (el as HTMLAnchorElement).href ||
+        el.getAttribute("data-href") || el.getAttribute("data-url") || ""
+      if (!/^https?:\/\//i.test(raw)) return ""
+      try {
+        const target = new URL(raw), here = new URL(location.href)
+        // Hash-only link reveals/scrolls to a form on this page: click it.
+        if (target.origin === here.origin && target.pathname === here.pathname &&
+            target.search === here.search) return ""
+        return target.href
+      } catch { return "" }
+    }
+    const ranked = els
+      .map(el => ({ el, text: label(el), href: hrefOf(el),
+        decoy: !!el.closest("footer, header, nav") }))
+      .filter(c => applyLabel(c.text) ||
+        (/\bapply\b/i.test(c.text) &&
+         !/linkedin|indeed|google|facebook|share|save|newsletter|subscribe/i.test(c.text) &&
+         /\/apply(?:\/|$|\?)|oneclick|application/i.test(c.href)))
+      .sort((a, b) => Number(a.decoy) - Number(b.decoy))
+    const pick = ranked[0]
+    if (!pick) return { label: "", href: "", opened: "" }
+    if (pick.href) return { label: pick.text, href: pick.href, opened: "" }
+    // GET form whose target=_blank would open the form in a new tab.
+    const form = (pick.el as HTMLButtonElement).form
+    if (form && /^get$/i.test(form.method) && /^https?:\/\//i.test(form.action) &&
+        form.action !== location.href)
+      return { label: pick.text, href: form.action, opened: "" }
+    // JS button: capture window.open(url) instead of letting the
+    // one-tab guard kill it, then follow that URL in this page.
+    let opened = ""
+    const original = window.open
+    window.open = ((url?: string | URL) => { opened = String(url ?? ""); return null }) as typeof window.open
+    try { (pick.el as HTMLElement).click() } finally { window.open = original }
+    return { label: pick.text, href: "", opened }
+  }).catch(() => ({ label: "", href: "", opened: "" }))
+  if (!found.label) return ""
+  const target = found.href ||
+    (found.opened ? new URL(found.opened, page.url()).href : "")
+  if (target && /^https?:\/\//i.test(target) && target !== page.url())
+    await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      .catch(() => {})
+  return found.label
+}
+
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies,
   stage = 1): Promise<Prepared> {
   // Boards intermittently fail the first navigation (net::ERR_FAILED from
@@ -583,6 +659,18 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     // Embedded iframe form will never appear in the main document;
     // stop polling and open the embed instead of waiting 30s.
     if (await page.evaluate(() => !!document.querySelector("iframe[src]")).catch(() => false)) break
+    // Posting page with an Apply Now button and no form yet: the form
+    // sits behind that button, it will not render here by waiting.
+    // Break to the click-through hop instead of polling 30s first
+    // (Arbeitnow/Alassio, 31 Dec 2026).
+    if (await page.evaluate(() => Array.from(document.querySelectorAll(
+        "a, button, [role=button]")).some(el => {
+          const r = el.getBoundingClientRect()
+          const text = ((el as HTMLElement).innerText || el.textContent || "")
+            .replace(/\s+/g, " ").trim()
+          return r.width > 0 && r.height > 0 &&
+            /^(?:apply(?: now| again| today| externally)?|i'?m interested|start (?:your )?application)[\s\u2190-\u2bff\ufe0f]*$/i.test(text)
+        })).catch(() => false)) break
     await page.waitForTimeout(1_000)
     await dismissOverlays(page, deps)
     initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
@@ -622,17 +710,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (let hop = 0; hop < 3 && initial.kind === "paused" &&
        /No application form|submit button|did not load/.test(initial.pending.text); hop++) {
     await dismissOverlays(page, deps)
-    const clicked = await page.evaluate(() => {
-      const els = Array.from(document.querySelectorAll("a, button, [role=button]"))
-        .filter(el => { const r = el.getBoundingClientRect()
-          return r.width > 0 && r.height > 0 })
-      const label = (el: Element) =>
-        ((el as HTMLElement).innerText || el.textContent || "").replace(/\s+/g, " ").trim()
-      const el = els.find(e => /^(?:i'?m interested|apply(?: now| again| for this (?:job|role|position))?|start (?:your )?application|begin application|continue application|apply externally)$/i.test(label(e)))
-        ?? els.find(e => /oneclick|\/apply(?:\/|$|\?)|application/i.test((e as HTMLAnchorElement).href ?? ""))
-      if (el) { (el as HTMLElement).click(); return label(el) || "apply link" }
-      return ""
-    }).catch(() => "")
+    const clicked = await followApplyButton(page)
     if (!clicked) break
     deps.onEvent?.("diagnostic", "Apply button followed",
       "Clicked \"" + clicked + "\" to reach the application form.")
@@ -1630,15 +1708,23 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
   let context: BrowserContext | undefined
   let pageRef: Page | undefined
   let shots = 0
+  let lastShotAt = 0
   const deps: Dependencies = { ...depsIn, onEvent: (step, label, detail, screenshot) => {
-    if (step === "screenshot" && screenshot) shots++
+    if (step === "screenshot" && screenshot) { shots++; lastShotAt = Date.now() }
     depsIn.onEvent?.(step, label, detail, screenshot)
   } }
   // Every outcome leaves screenshot proof: submitted, not submitted
   // (captcha/login/otp/question), failed and unconfirmed alike. Paths
   // that already shot the page (post-submit) are not shot twice.
   const finish = async (outcome: Outcome): Promise<Outcome> => {
-    if (!shots && pageRef) {
+    // Screenshot wherever the agent stops (31 Dec 2026: "jha bhi ruke
+    // wha ss ana chahiye"): a paused/failed/unconfirmed stop always
+    // shots the page it stopped on, even if an earlier stage already
+    // shot a different page. Only a shot taken seconds ago of this
+    // same stop (captcha/post-submit paths shot right before finish)
+    // is not duplicated.
+    const stopped = outcome.state !== "submitted"
+    if (pageRef && (stopped ? Date.now() - lastShotAt > 15_000 : !shots)) {
       const kind = outcome.state === "paused" ? outcome.pending.kind : outcome.state
       const label = outcome.state === "submitted" ? "Screenshot proof"
         : kind === "captcha" ? "Page where the agent stopped (CAPTCHA)"

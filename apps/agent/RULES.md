@@ -702,6 +702,14 @@ regression test:
   not the form on screen. When no application form is visible, follow
   Apply / Apply again / I'm interested / Start application (up to 3
   hops: description -> Apply again -> email+terms gate -> form).
+  Apply Now external links (target=_blank, Arbeitnow 31 Dec 2026)
+  are followed by navigating the agent's own tab to the href, and
+  a JS button's window.open(url) is captured and followed the same
+  way - clicking them opened a new tab the one-tab guard closed,
+  leaving the agent on the description page pausing "No application
+  form was found". Screenshot proof is taken at every stop
+  (paused/failed/unconfirmed), of the page the agent stopped on,
+  not only the first outcome shot of the run.
   Cookie/consent/newsletter overlays are dismissed at every stage
   (open, SPA poll, after Apply hop, before filling, before Next),
   matching by surrounding cookie/privacy text, not only container

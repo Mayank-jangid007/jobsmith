@@ -2021,3 +2021,30 @@ production build pass. Live refresh count recorded after deploy.
 - Regression tests: agent unapproved stop = exact reason + screenshot
   event (browser test, skips without Chromium); web unapprovedUrl.
 - Tests: typecheck pass, 231 total 165 pass 0 fail 66 skip, build pass.
+
+## 2026-12-31 - Task 98: Apply Now click-through opens the form, screenshot at every stop
+- Live: Arbeitnow/Alassio description page, agent paused "Review
+  the application page. No application form was found." Mayank:
+  form khulta hi Apply Now click karne par hai.
+- Root cause: Apply Now is an external target=_blank link. The hop
+  did el.click(); restrictTabs() closes every extra tab (one-tab
+  rule) and window.open is nulled, so the form tab died instantly,
+  the agent stayed on the description, clicked 3 hops, paused
+  no-form. Same for JS buttons calling window.open(formUrl).
+- Fix: followApplyButton() - anchor/data-href/GET-form target is
+  followed by navigating the agent's own tab to the href (hash-only
+  links still clicked, they reveal an in-page form); window.open
+  is captured during the click and followed in-tab; plain in-page
+  Apply/Apply again buttons still clicked. Label variants covered
+  (Apply Now with external icon, apply on company site, via X;
+  LinkedIn/Indeed/share/save excluded), footer/header/nav decoys
+  ranked last. Posting page with Apply button + no form breaks the
+  30s SPA poll straight into the hop. finish() now screenshots
+  every paused/failed/unconfirmed stop page (15s dedupe only for
+  the shot taken right before finish on captcha/post-submit paths).
+- Regression tests: Apply Now target=_blank followed in-tab to
+  form + submit + ss; window.open Apply button captured/followed;
+  no-form/no-Apply pause leaves screenshot of the stopped page.
+  Chromium unavailable on this machine (download failed), browser
+  tests skip here as before - live proof is Mayank retrying the job.
+- Tests: typecheck pass, 233 total 165 pass 0 fail 68 skip, build pass.

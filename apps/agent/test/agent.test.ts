@@ -1810,6 +1810,98 @@ test("newsletter email box ignored, Apply again followed to real form (Task 96)"
   assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join("\n"))
 })
 
+test("Apply Now target=_blank followed in same tab to the form (Task 98)", async t => {
+  if (!await hasBrowser(t)) return
+  // 31 Dec 2026 Arbeitnow/Alassio screenshot: long description page,
+  // only route to the form is an "Apply Now" external link
+  // (target=_blank) above Job recommendations + footer newsletter.
+  // Agent clicked it, the one-tab guard closed the new tab, agent
+  // stayed on the description and paused "No application form was
+  // found". The href must be followed in THIS tab.
+  const { deps, submissions } = customFixture(t, "")
+  const formUrl = "https://jobs.lever.co/fixture/123/application"
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => {
+      if (event.type() === "log") submissions.push(event.text()) })
+    if (req.url() === request.job.applyUrl)
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html>
+        <h1>Software Engineer</h1><p>Alassio recherche son prochain Software Engineer.</p>
+        <a href="${formUrl}" target="_blank" rel="noopener">Apply Now \u2197</a>
+        <button type="button">Share</button>
+        <footer><h2>LATEST JOBS</h2><p>Receive an email every week with new jobs.</p>
+        <form><input type="email"><button type="submit">Subscribe</button></form></footer>` })
+    if (req.url() === formUrl)
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html>
+        <form method="post">${standard}
+        <button type="submit">Submit application</button></form>
+        <script>document.forms[0].addEventListener("submit", event => {
+          event.preventDefault()
+          console.log(JSON.stringify([document.querySelector("#name").value,
+            document.querySelector("#email").value,
+            document.querySelector("#cv").files[0].name]))
+          document.body.textContent = "Application received!" })</script>` })
+    return route.abort()
+  }
+  const events: string[] = []
+  deps.onEvent = (step, label, detail, screenshot) =>
+    events.push(step + " " + label + " " + (detail ?? "") + (screenshot ? " [shot]" : ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions,
+    [JSON.stringify(["Sam Example", "sam@example.test", "resume.pdf"])])
+  assert.ok(events.some(e => e.includes("Apply button followed") && e.includes("Apply Now")),
+    events.join("\n"))
+  assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join("\n"))
+})
+
+test("Apply button window.open captured and followed, no-form pause shots page (Task 98)", async t => {
+  if (!await hasBrowser(t)) return
+  // JS Apply button that window.open()s the form: the one-tab guard
+  // nulls window.open, so the click did nothing and the agent paused
+  // no-form. Capture the URL and follow it in this tab.
+  const { deps, submissions } = customFixture(t, "")
+  const formUrl = "https://jobs.lever.co/fixture/123/application"
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.method() !== "GET") return route.abort()
+    req.frame().page().on("console", event => {
+      if (event.type() === "log") submissions.push(event.text()) })
+    if (req.url() === request.job.applyUrl)
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html>
+        <h1>Software Engineer</h1><p>Description only, form behind the button.</p>
+        <button type="button" onclick="window.open('${formUrl}', '_blank')">Apply now</button>` })
+    if (req.url() === formUrl)
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html>
+        <form method="post">${standard}
+        <button type="submit">Submit application</button></form>
+        <script>document.forms[0].addEventListener("submit", event => {
+          event.preventDefault()
+          console.log(JSON.stringify([document.querySelector("#name").value]))
+          document.body.textContent = "Application received!" })</script>` })
+    return route.abort()
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions, [JSON.stringify(["Sam Example"])])
+
+  // And where the agent truly stops with no form and no Apply route,
+  // the pause still leaves screenshot proof of that exact page.
+  const stuck = customFixture(t, `<!doctype html>
+    <h1>Software Engineer</h1><p>Applications by post only.</p>
+    <iframe src="https://example.test/widget"></iframe>`)
+  const events: string[] = []
+  stuck.deps.onEvent = (step, label, detail, screenshot) =>
+    events.push(step + " " + label + " " + (detail ?? "") + (screenshot ? " [shot]" : ""))
+  const paused = await apply(request, stuck.deps)
+  assert.equal(paused.state, "paused", JSON.stringify(paused))
+  assert.match(paused.state === "paused" ? paused.pending.text : "",
+    /No application form was found/)
+  assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]") &&
+    e.includes("No application form was found")), events.join("\n"))
+})
+
 test("cookie popup over email+terms gate dismissed, multi-step continues (Task 96)", async t => {
   if (!await hasBrowser(t)) return
   // 31 Dec 2026 screenshot: "You don't need to have an account" email
