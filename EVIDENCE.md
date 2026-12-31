@@ -2072,3 +2072,43 @@ production build pass. Live refresh count recorded after deploy.
   bad remote shows the real fetch error. Product code untouched.
 
 - Advance (31 Dec 2026): per-job tailored resume on agent server (pdf-lib, JD skills first, headline = role, no invented skills, Gemini reorder-only validated), prepared answers from profile evidence, Paid priority queue (priority column + claim order). Tests 236 total, 168 pass, 0 fail.
+
+## 2026-12-31 - Task 99: white blank screen, extension/bookmarklet missing under no-form pause
+- Live: Mayank - poori white blank screen, "Review the application
+  page. No application form was found.", aur neeche extension ya
+  drag bookmarklet bhi nahi aata. Extension alag se "installed but
+  not synced yet" bol raha tha.
+- Root causes (3, code-verified): (1) FilledFormLink (extension +
+  bookmarklet side by side) rendered ONLY inside a captcha/login
+  pause, so a review/no-form pause showed neither. (2) prefilled
+  was null for every non-known-board host, so company-site jobs
+  never got the pair at all, and the extension manifest only
+  matched known boards. (3) Extension sync read the bookmarklet
+  link from the tracker DOM - with no captcha card rendered there
+  was no link, so it never synced. Blank page: route guard aborted
+  every non-GET off known boards, so company-site SPAs that POST
+  to their own API to render stayed white blank; the screenshot
+  proof of that stop was itself a white image.
+- Fix: extension + drag bookmarklet side by side under EVERY
+  paused/failed/unconfirmed run; prefilled for any https official
+  form (filledFormHere only for known boards' in-tracker iframe);
+  queue API always returns autofillBookmarklet and the tracker
+  always renders the sync anchor; extension v1.1.0 matches
+  https://*/* but acts only on application-like pages and syncs
+  only on Jobsmith; instruction box also on review pauses.
+  Agent: same-site (registrable domain) writes allowed so SPAs
+  render, third-party writes still blocked; blank page reloads
+  once + Apply hop before pausing; proofShot stamps the exact
+  stop reason onto a blank page instead of sending a white
+  screenshot. Screenshot still at every stop.
+- Tests: on pre-Advance base typecheck pass, 234 total 166 pass
+  0 fail 68 skip, build pass. Rebased onto remote Advance head:
+  paid.test 34/34 + registrable test pass; full typecheck there
+  already fails in Advance files (advance.test.ts implicit any,
+  portals.ts Source type) before this change - not fixed here.
+  New: company-site prefilled pair, extension all-https +
+  applicationLike gate, registrableDomain co.in collisions.
+- Honest limit: Mayank must re-download/reload the extension
+  (v1.1.0) for the all-sites match; tracker sync then happens on
+  tracker open. Live proof is his next stopped run + official
+  form open. Deploy via Vercel/Railway auto-deploy after push.

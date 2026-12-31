@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, registrableDomain, type Application, type Dependencies } from "../src/index.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -1959,4 +1959,13 @@ test("cookie popup over email+terms gate dismissed, multi-step continues (Task 9
     ["COOKIE-DECLINE", JSON.stringify(["Sam Example", "resume.pdf"])])
   assert.ok(events.some(e => e.includes("Overlay dismissed")), events.join("\n"))
   assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join("\n"))
+})
+
+test("registrable domain: same-site API writes, no co.in collisions (Task 99)", () => {
+  assert.equal(registrableDomain("careers.example.com"), "example.com")
+  assert.equal(registrableDomain("api.careers.example.com"), "example.com")
+  assert.equal(registrableDomain("jobs.example.co.in"), "example.co.in")
+  assert.notEqual(registrableDomain("jobs.other.co.in"),
+    registrableDomain("jobs.example.co.in"))
+  assert.equal(registrableDomain("jobs.lever.co"), "lever.co")
 })

@@ -473,9 +473,16 @@ test("official form autofill bookmarklet fills a Lever fixture (Task 77)", async
   assert.equal("script" in lever, false)
   const leverScript = decodeURIComponent(lever.bookmarklet.slice("javascript:".length))
   assert.ok(!leverScript.includes("secret instruction"))
-  assert.equal(prefilledApplyUrl("https://evil.example/apply", profile), null)
+  assert.equal(lever.filledFormHere, true)
+  // Any https official form (company site included) gets the
+  // extension/bookmarklet pair; only known boards open filled
+  // inside Jobsmith (Task 99: non-board jobs showed neither).
+  const company = prefilledApplyUrl(
+    "https://careers.example.com/jobs/123/apply", profile, saved)!
+  assert.equal(company.board, "careers.example.com")
+  assert.equal(company.filledFormHere, false)
+  assert.ok(company.bookmarklet.startsWith("javascript:"))
   assert.equal(prefilledApplyUrl("http://jobs.lever.co/a/b/apply", profile), null)
-  assert.equal(prefilledApplyUrl("https://jobs.lever.co.evil.example/a/apply", profile), null)
   assert.equal(prefilledApplyUrl("not a url", profile), null)
 
   // Lever-shaped fixture in a minimal fake DOM (no Chromium on this
@@ -655,15 +662,16 @@ test("autofill extension: filled + submit on board origin (Task 92)", async () =
   // all_frames: fills the official embed iframe inside Jobsmith too,
   // where the board CAPTCHA hostname check passes and submit works.
   assert.equal(script.all_frames, true)
-  for (const host of ["lever.co", "greenhouse.io", "ashbyhq.com",
-    "workable.com", "smartrecruiters.com", "recruitee.com"])
-    assert.ok(script.matches.some((m: string) => m.includes(host)), host)
+  // Any https official form (Task 99); content script gates itself
+  // to application-like pages and syncs only on Jobsmith.
+  assert.ok(script.matches.includes("https://*/*"))
   assert.ok(script.matches.some((m: string) =>
     m.includes("jobsmith-roan.vercel.app")))
   const content = extensionFiles
     .find(f => f.name.endsWith("content.js"))!.content
   assert.match(content, /attachResume/)
   assert.match(content, /syncFromTracker/)
+  assert.match(content, /applicationLike/)
   assert.match(content, /never touches CAPTCHA|Never submits/)
   assert.ok(!/\.submit\(\)|requestSubmit/.test(content),
     "extension must never submit")

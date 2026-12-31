@@ -13,12 +13,11 @@
 // (from the autofill bookmarklet already on the page) + resume
 // (same-origin /api/paid/resume) into extension storage. No remote
 // code: fill logic is bundled here; only the owner's own data syncs.
-const BOARD_MATCHES = [
-  "https://*.lever.co/*", "https://*.greenhouse.io/*",
-  "https://*.ashbyhq.com/*", "https://*.workable.com/*",
-  "https://*.smartrecruiters.com/*", "https://*.recruitee.com/*",
-  "https://*.headcountlabs.com/*",
-]
+// Any https official form, not only known boards (31 Dec 2026:
+// company-site forms got no fill at all). The content script only
+// acts on pages that look like an application form, and only syncs
+// on Jobsmith itself.
+const BOARD_MATCHES = ["https://*/*"]
 const JOBSMITH_MATCHES = [
   "https://jobsmith-roan.vercel.app/*", "http://localhost/*",
 ]
@@ -26,7 +25,7 @@ const JOBSMITH_MATCHES = [
 const MANIFEST = JSON.stringify({
   manifest_version: 3,
   name: "Jobsmith Autofill",
-  version: "1.0.0",
+  version: "1.1.0",
   description:
     "Fills official job application forms with your Jobsmith profile " +
     "and resume. You solve the CAPTCHA and submit. Never submits itself.",
@@ -46,7 +45,16 @@ const CONTENT = `"use strict";
 // 2) On official board forms (tab or embed iframe): auto-fill fields
 //    + attach resume. Never submits, never touches CAPTCHA/OTP/
 //    password. User solves CAPTCHA and presses submit.
-var BOARD = /(^|\\.)(lever\\.co|greenhouse\\.io|ashbyhq\\.com|workable\\.com|smartrecruiters\\.com|recruitee\\.com|headcountlabs\\.com)$/i;
+var JOBSMITH = /(^|\\.)jobsmith-roan\\.vercel\\.app$/i.test(location.hostname)||
+  location.hostname==="localhost";
+function applicationLike(){
+  var controls=document.querySelectorAll("input,textarea,select");
+  if(controls.length<3)return false;
+  var email=document.querySelector('input[type="email"],input[name*="email" i],input[id*="email" i]');
+  var file=document.querySelector('input[type="file"]');
+  var text=(document.body?document.body.innerText:"").slice(0,8000);
+  return !!(email&&(file||/apply|application|resume|cover letter/i.test(text)));
+}
 function norm(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
 function banner(text){
   if(!document.body)return;
@@ -226,7 +234,8 @@ function fill(data,resume){
   var state=attachResume(resume);
   return {filled:filled,skipped:skipped,resume:state};
 }
-if(BOARD.test(location.hostname)){
+if(!JOBSMITH){
+  if(applicationLike()){
   chrome.storage.local.get(["jobsmithAutofill","jobsmithResume"],
     function(store){
       var data=store.jobsmithAutofill;
@@ -264,6 +273,7 @@ if(BOARD.test(location.hostname)){
         setTimeout(function(){observer.disconnect()},12000);
       }
     });
+  }
 }else{
   // Jobsmith tracker: sync now and when the tracker re-renders.
   var synced=false;

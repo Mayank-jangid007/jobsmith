@@ -12,7 +12,8 @@ interface Run {
   waitingAnswers?: { question: string; answer: string }[] | null
   waitingUntil?: string | null
   prefilled?: { url: string; board: string; fields: string[];
-    resumeFileName: string | null; bookmarklet: string } | null
+    resumeFileName: string | null; bookmarklet: string;
+    filledFormHere?: boolean } | null
   applyUrl: string
   proof?: { pending?: { options?: string[]; type?: string; questions?: { text: string; options?: string[]; type?: string }[] }; confirmation?: string; reason?: string } | null; createdAt?: string
   activity?: { at: string; step: string; label: string; detail?: string; screenshot?: string }[] | null
@@ -22,6 +23,7 @@ interface State {
   queueReady: boolean
   checkoutMode: "demo" | "razorpay" | "unavailable"
   totalJobs: number
+  autofillBookmarklet?: string | null
   runs: Run[]
   jobs: Listing[]
 }
@@ -59,24 +61,30 @@ function FilledFormLink({ run }: { run: Run }) {
   const prefilled = run.prefilled
   return (
     <div className="mt-2 rounded-lg border border-neutral-800 p-3">
-      <p className="text-sm font-semibold">Open the filled form here</p>
+      <p className="text-sm font-semibold">Apply yourself with filled fields</p>
       <p className="mt-1 text-sm text-neutral-300">
-        The official {prefilled.board} form opens inside Jobsmith with your
-        details filled ({prefilled.fields.join(", ")}, plus saved answers
-        where the question matches) and your resume
-        {prefilled.resumeFileName ? ` (${prefilled.resumeFileName})` : ""} attached.
-        Check every field, solve the CAPTCHA, then press the form's own
-        submit button. Nothing is submitted until you do.
+        {prefilled.filledFormHere
+          ? <>The official {prefilled.board} form opens inside Jobsmith with your
+            details filled ({prefilled.fields.join(", ")}, plus saved answers
+            where the question matches) and your resume
+            {prefilled.resumeFileName ? ` (${prefilled.resumeFileName})` : ""} attached.
+            Check every field, solve the CAPTCHA, then press the form's own
+            submit button. Nothing is submitted until you do.</>
+          : <>Open the official form ({prefilled.board}) in a new tab, then use
+            the extension or the drag bookmarklet below — your details
+            ({prefilled.fields.join(", ")}) fill there, where the CAPTCHA
+            opens and submit works.</>}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
+        {prefilled.filledFormHere && (
         <button type="button" className="secondary px-4 py-2"
           onClick={() => setOpen(value => !value)}>
-          {open ? "Close filled form" : "Open filled form"}</button>
+          {open ? "Close filled form" : "Open filled form"}</button>)}
         <a className="secondary px-4 py-2" href={prefilled.url}
           target="_blank" rel="noopener noreferrer">Open official form</a>
         <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
       </div>
-      {open && (
+      {open && prefilled.filledFormHere && (
         <iframe title={`Filled official form for ${run.company} ${run.title}`}
           src={`/api/paid/filled-form?runId=${encodeURIComponent(run.id)}`}
           sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals"
@@ -454,10 +462,15 @@ export function PaidPanel() {
                     <span className="break-all text-xs text-neutral-400">{run.applyUrl}</span>
                   </div>
                   )}
-                  <FilledFormLink run={run} />
                 </div>
                 )
               })()}
+              {/* Extension + drag bookmarklet side by side under EVERY
+                  stopped run (31 Dec 2026: they only rendered inside a
+                  captcha/login pause, so a no-form review pause showed
+                  neither and the extension never synced). */}
+              {["paused","failed","unconfirmed"].includes(run.status) &&
+                <FilledFormLink run={run} />}
               {active && state.queueReady && run.status === "paused" && ["otp","resume"].includes(run.stopReason ?? "") && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3">
                   <p className="text-sm text-amber-200">The agent stopped here: {run.pendingQuestion || run.stopReason}. Open the official form and complete this step, then tell us here and the agent will retry.</p>
@@ -544,7 +557,8 @@ export function PaidPanel() {
               {((["unconfirmed","failed"].includes(run.status) && !unapprovedUrl(run) && !run.proof?.pending?.questions?.length) ||
                 (run.status === "paused" && run.stopReason !== "question" &&
                  !run.proof?.pending?.questions?.length &&
-                 /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
+                 (/^Not submitted/i.test(run.pendingQuestion ?? "") ||
+                  run.stopReason === "review"))) && (
                 <div className="mt-3 flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-sm">
                     <span>Give the agent an instruction (for example: upload cover letter: …text…), then retry</span>
@@ -640,6 +654,14 @@ export function PaidPanel() {
       {(!active || !state.queueReady) && <ApprovalNotice result={approval} />}
       <div id="tracker" ref={tracker} className="panel p-6">
         <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
+        {/* Extension sync source: always present on the tracker so the
+            Jobsmith Autofill extension syncs profile + resume on open,
+            even when no run is paused on a CAPTCHA. */}
+        {state.autofillBookmarklet && (
+          <a aria-hidden="true" tabIndex={-1} className="hidden"
+            ref={el => { if (el) el.setAttribute("href", state.autofillBookmarklet!) }}
+            onClick={event => event.preventDefault()}>Jobsmith autofill sync</a>
+        )}
         {pending && <p className="mt-2 flex items-center gap-2 text-sm text-emerald-300" role="status"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Agent is working on your application(s) — this page updates automatically{lastChecked ? ` · last checked ${lastChecked.toLocaleTimeString("en-IN")}` : ""}.</p>}
         {!!groups.running.length && (<>
           <h3 className="mt-5 flex items-center gap-2 font-semibold text-emerald-300"><span className="inline-block size-2 animate-pulse rounded-full bg-emerald-400" />Running now · {groups.running.length}</h3>

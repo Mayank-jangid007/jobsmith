@@ -26,6 +26,11 @@ export interface PrefilledLink {
   url: string; board: string; fields: string[]
   resumeFileName: string | null
   bookmarklet: string
+  // True only for known boards whose form Jobsmith can open filled
+  // inside the tracker iframe. Extension + bookmarklet work on ANY
+  // https official form (company sites included, 31 Dec 2026: they
+  // vanished on non-board jobs because prefilled was null there).
+  filledFormHere: boolean
 }
 
 const BOARDS: { host: RegExp; board: string }[] = [
@@ -295,12 +300,12 @@ export function prefilledApplyUrl(applyUrl: string, profile: PrefillProfile,
   try { url = new URL(applyUrl) } catch { return null }
   if (url.protocol !== "https:") return null
   const board = BOARDS.find(b => b.host.test(url.hostname))
-  if (!board) return null
   const autofill = autofillScript(profile, saved)
   if (!autofill) return null
-  return { url: url.href, board: board.board, fields: autofill.fields,
+  return { url: url.href, board: board?.board ?? url.hostname,
+    fields: autofill.fields,
     resumeFileName: profile.resumeFileName?.trim() || null,
-    bookmarklet: autofill.bookmarklet }
+    bookmarklet: autofill.bookmarklet, filledFormHere: !!board }
 }
 
 // Owner-only resume download so the user can upload the exact file the

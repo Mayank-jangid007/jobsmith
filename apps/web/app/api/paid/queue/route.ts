@@ -7,7 +7,7 @@ import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
 import { ensureActivityColumn, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
-import { prefilledApplyUrl } from "../../../../lib/paid/prefill"
+import { autofillScript, prefilledApplyUrl } from "../../../../lib/paid/prefill"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
   try { return await loadQueue(request) }
@@ -33,13 +33,20 @@ async function loadQueue(request: Request) {
   const saved = await db.select({ question: savedAnswers.question, value: savedAnswers.value })
     .from(savedAnswers).where(eq(savedAnswers.userId, user.id))
     .orderBy(desc(savedAnswers.updatedAt))
+  // Extension sync source, independent of any run: the content script
+  // reads this bookmarklet's data on the tracker. It used to exist
+  // only inside a captcha pause card, so with no captcha run the
+  // extension never synced ("installed but not synced yet").
+  const autofillBookmarklet = profile ? autofillScript(
+    { ...profile, email: profile.email || user.email,
+      name: profile.name || user.name }, saved)?.bookmarklet ?? null : null
   const runs = rows.map(run => ({ ...run,
     prefilled: profile ? prefilledApplyUrl(run.applyUrl,
       { ...profile, email: profile.email || user.email, name: profile.name || user.name },
       saved) : null }))
-  if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
+  if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), autofillBookmarklet })
   const { jobs } = await currentJobs()
-  return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs })
+  return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs, autofillBookmarklet })
 }
 export function POST(request: Request) {
   return queueApproval(request, { currentUser, enqueueJobs })

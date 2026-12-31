@@ -450,13 +450,45 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
 // post-submit paths and an early captcha/login/question pause returned
 // before it. Full-page, quality-shrunk under the server 900k cap; a
 // shot that still cannot fit is reported, never silently dropped.
+// Registrable domain (eTLD+1, small suffix list): company-site SPAs
+// POST to their own API subdomains to render the form at all.
+// Blocking every non-GET off known boards left a white blank page
+// that never rendered (31 Dec 2026). Same-site writes are the site's
+// own rendering/draft traffic; third-party writes stay blocked and
+// the agent itself never submits before the submit boundary.
+export function registrableDomain(hostname: string): string {
+  const parts = hostname.toLowerCase().split(".").filter(Boolean)
+  if (parts.length <= 2) return parts.join(".")
+  const secondLevel = /^(co|com|org|net|ac|gov|edu)$/.test(parts[parts.length - 2]!)
+  return parts.slice(secondLevel && parts[parts.length - 1]!.length === 2 ? -3 : -2).join(".")
+}
+
 export async function proofShot(page: Page, deps: Dependencies, label: string, detail: string) {
+  // White blank page (31 Dec 2026): the screenshot proof itself was
+  // a blank white image, so the stop looked like nothing happened.
+  // If the page rendered nothing, stamp the exact stop reason onto
+  // the page before shooting - honest proof, never a white screen.
+  const blank = await page.evaluate(() =>
+    (document.body?.innerText ?? "").trim().length < 20 &&
+    !document.querySelector("input, textarea, select, button, a")).catch(() => false)
+  if (blank) await page.evaluate((text: string) => {
+    const box = document.createElement("div")
+    box.id = "jobsmith-blank-proof"
+    box.setAttribute("style", "position:fixed;inset:0;background:#111;color:#fff;" +
+      "font:20px/1.6 system-ui,sans-serif;padding:48px;z-index:2147483647")
+    box.textContent = text
+    document.body.appendChild(box)
+  }, "The application page opened blank (white screen) - nothing " +
+    "rendered here. Agent stopped. " + label + ": " + detail.slice(0, 300))
+    .catch(() => {})
   const height = await page.evaluate(async () => {
     window.scrollTo(0, 0)
     await new Promise(r => setTimeout(r, 250))
     window.scrollTo(0, document.body.scrollHeight)
     await new Promise(r => setTimeout(r, 250))
-    return document.body.scrollHeight
+    const height = document.body.scrollHeight
+    window.scrollTo(0, 0)
+    return height
   }).catch(() => 0)
   // Binary cap 450k => ~600k base64: comfortably under the server
   // 900k cap AND small enough that the event post does not time out
@@ -722,6 +754,34 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await page.waitForTimeout(1_000)
       await dismissOverlays(page, deps)
       initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    }
+  }
+  // White blank page: reload once and re-check before pausing
+  // no-form (SPA shell whose API was slow/blocked renders on retry).
+  if (stage === 1 && initial.kind === "paused" &&
+      /No application form|did not load/.test(initial.pending.text) &&
+      await page.evaluate(() =>
+        (document.body?.innerText ?? "").trim().length < 20).catch(() => false)) {
+    deps.onEvent?.("diagnostic", "Blank page reload",
+      "The page opened blank (white screen); reloading once.")
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {})
+    await page.waitForTimeout(3_000)
+    await dismissOverlays(page, deps)
+    url = new URL(page.url())
+    initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 15_000; w += 1_000) {
+      await page.waitForTimeout(1_000)
+      await dismissOverlays(page, deps)
+      initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    }
+    if (initial.kind === "paused" &&
+        /No application form|did not load/.test(initial.pending.text)) {
+      const clicked = await followApplyButton(page)
+      if (clicked) {
+        await page.waitForTimeout(3_000)
+        url = new URL(page.url())
+        initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+      }
     }
   }
   // Diagnostic thread event so a pause shows what the agent actually saw
@@ -1770,7 +1830,11 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       // posts the file to its S3 bucket before submit). Aborting that
       // POST left "Resume/CV is required" at submit despite the upload.
       const uploadSvc = isUploadService(target.hostname)
-      if (!sameBoard && !captchaSvc && !uploadSvc && req.method() !== "GET") return route.abort()
+      let frameHost = ""
+      try { frameHost = new URL(req.frame()?.url() ?? "").hostname } catch {}
+      const sameSite = !!frameHost &&
+        registrableDomain(frameHost) === registrableDomain(target.hostname)
+      if (!sameBoard && !sameSite && !captchaSvc && !uploadSvc && req.method() !== "GET") return route.abort()
       if (captchaSvc && req.method() !== "GET" && !attempted) {
         // invisible captcha token fetch is part of rendering; allow it
       }

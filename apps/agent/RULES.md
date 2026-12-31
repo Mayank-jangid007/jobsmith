@@ -294,6 +294,11 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   cannot be captured is reported as a diagnostic, never silent.
   (Live AiPrise captcha pause, 30 Dec 2026, reached the tracker as
   text + apply link only because shots existed only post-submit.)
+  A page that rendered blank (white screen) is reloaded once before
+  pausing, and its screenshot proof carries the exact stop reason
+  stamped on the blank page - never a plain white image. Same-site
+  (registrable domain) writes are allowed so company-site SPAs can
+  render their form; third-party writes stay blocked (Task 99).
   The server keeps only the latest screenshot in the thread.
   Delivery is part of proof: the child sends events as stderr lines and
   a screenshot line is ~800k, so the supervisor must buffer pipe chunks
