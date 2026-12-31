@@ -2070,3 +2070,22 @@ production build pass. Live refresh count recorded after deploy.
 - Verification: bash -n pass; simulated diverged remote in a temp
   bare repo - local result commit rebased cleanly and pushed;
   bad remote shows the real fetch error. Product code untouched.
+
+## 2026-12-31 — Internshala and Cutshort source preparation (partial)
+
+- Prompt — Fetch public listings, parse and deduplicate jobs, label sources,
+  handle blocks without login or bypass, wire refresh and verify with fixtures.
+- Model — GPT-6 Codex. Requested reasoning effort was medium.
+- Result — Added source types and display names plus offline normalization of
+  supplied schema.org JobPosting records. Synthetic fixtures cover relative
+  links, duplicates, malformed rows, off-site links and login paths. The
+  assumed record format and paths have not been verified against live pages.
+- Blocker — AGENTS.md rule 8 prohibits Internshala scraping and restricts
+  sources to official boards and approved APIs. No approved listing feed
+  was identified. Requested clarification. Live fetching, block handling
+  and CLI/cron integration remain pending.
+- Verification — Root TypeScript passed and 49 core, source and worker tests
+  passed. Full suite had 166 passes, 68 skips and one existing web failure.
+  Web typecheck, that test and build failed on missing dependencies including
+  drizzle-orm before and after edits. npm registry DNS failed and the
+  permission request to restore dependencies failed.

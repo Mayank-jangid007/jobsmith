@@ -1,6 +1,6 @@
 export type BoardSource = "greenhouse" | "lever" | "ashby" | "workable" | "smartrecruiters" | "recruitee"
 
-export type Source = BoardSource | "headcount" | "remote"
+export type Source = BoardSource | "headcount" | "remote" | "internshala" | "cutshort"
 
 export interface CompanySlug {
   source: BoardSource
