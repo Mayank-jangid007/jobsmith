@@ -65,11 +65,32 @@ export function lineBuffer(onLine: (line: string) => void) {
 
 // Events post in order; finish() drains before complete so the final
 // screenshot proof can never be overtaken by the completion post.
-export function eventPoster(post: (event: object) => Promise<unknown>) {
+// A failed post is RETRIED, never silently swallowed: the screenshot
+// event is the largest post (~600k base64), so it is the one most
+// likely to hit a transient timeout - and swallowing that failure is
+// exactly how a not-submitted run reached the tracker with its exact
+// reason but NO screenshot (31 Dec 2026). Screenshot posts get more
+// attempts than small events; a post that still fails is logged.
+export function eventPoster(post: (event: object) => Promise<unknown>,
+  log: (line: string) => void = console.log,
+  pause: (ms: number) => Promise<unknown> = sleep) {
   let chain: Promise<unknown> = Promise.resolve()
+  const send = async (event: object) => {
+    const step = (event as { step?: string }).step ?? "event"
+    const attempts = step === "screenshot" ? 4 : 3
+    for (let attempt = 1; ; attempt++) {
+      try { await post(event); return } catch {
+        if (attempt >= attempts) {
+          log(JSON.stringify({ event: "event-post-dropped", step, attempts }))
+          return
+        }
+        await pause(1_000 * attempt)
+      }
+    }
+  }
   return {
     push(event: object) {
-      chain = chain.then(() => post(event)).catch(() => {})
+      chain = chain.then(() => send(event))
     },
     async drain() { await chain },
   }

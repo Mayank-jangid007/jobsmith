@@ -1961,3 +1961,14 @@ production build pass. Live refresh count recorded after deploy.
   rejoins LinkedIn/GitHub/WhatsApp; email/phone/name fall back to resume
   text when profile field empty. Guess-required/missing still asks.
 - Tests: typecheck pass, 224 total 161 pass 0 fail 63 skip, build pass.
+
+## 2026-12-31 - Task 95: screenshot proof har outcome, ss missing fix
+- Live failure: not-submitted (board received no submit request) run
+  tracker par exact reason ke saath aaya, screenshot nahi dikha.
+  Root causes: eventPoster failed post silently swallow karta tha
+  (screenshot sabse bada post, timeout par gir jata tha); ss sirf
+  activity thread me buried tha. Fix: screenshot post 4 attempts
+  retry + dropped log, proofShot cap 620k->450k binary (~600k
+  base64) + clipped fallback, tracker paused/failed/unconfirmed
+  card par screenshot proof box upar.
+- Tests: typecheck pass, 225 total 162 pass 0 fail 63 skip, build pass.

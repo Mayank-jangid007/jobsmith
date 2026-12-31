@@ -389,6 +389,18 @@ export function PaidPanel() {
                     : <p className="mt-1 text-sm text-neutral-400">Confirmation screenshot is saved in the activity thread below.</p>}
                 </div>
               )}
+              {/* Screenshot proof up front for EVERY stopped outcome, not
+                  buried in the activity thread: a not-submitted run showed
+                  its exact reason but the user could not find the ss
+                  (31 Dec 2026). Captcha keeps its own box below. */}
+              {["paused","failed","unconfirmed"].includes(run.status) &&
+                run.stopReason !== "captcha" && !captchaBlocked(run) && latestScreenshot(run) && (
+                <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer" className="mt-3 block rounded-xl border border-neutral-700 p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={latestScreenshot(run)} alt="Screenshot of the board page where the agent stopped" className="w-full rounded-lg border border-neutral-800" />
+                  <span className="mt-1 block text-xs text-neutral-400">Screenshot proof — page where the agent stopped. Tap to open full size.</span>
+                </a>
+              )}
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
               {!!run.activity?.length && (
@@ -566,7 +578,7 @@ export function PaidPanel() {
             <h2 className="mt-2 text-2xl font-semibold">{active ? "Paid is active" : "Free plan"}</h2>
             <p className="mt-2 max-w-2xl leading-6 text-neutral-400">
               {active
-                ? `Approve up to 10 applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
+                ? `Approve up to 10 official-form applications per day.${state.entitlement.currentPeriodEnd ? ` Active until ${new Date(state.entitlement.currentPeriodEnd).toLocaleDateString("en-IN")}.` : ""}`
                 : "Free (₹0) includes matches, your tracker and a daily digest. Paid (₹299/month) adds up to 10 applications a day on official company forms with your approval and uploaded resume. The agent pauses for unknown questions, CAPTCHA, OTP or login and saves proof in your tracker."}
             </p>
             {state.entitlement.demo && <p className="mt-2 text-emerald-300">Demo payment (test mode) · ₹0 charged. Access ends early if test mode is disabled.</p>}
@@ -594,7 +606,7 @@ export function PaidPanel() {
       {active && state.queueReady && (
         <details className="panel p-6">
           <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs.length} of {state.totalJobs} jobs eligible</summary>
-          <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 jobs. Approval sends real applications with your saved resume.</p>
+          <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 official forms. Approval sends real applications with your saved resume.</p>
           <div className="mt-5 grid gap-3">
             {state.jobs.map(job => (
               <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
@@ -607,7 +619,7 @@ export function PaidPanel() {
                 <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
               </label>
             ))}
-            {!state.jobs.length && <p className="text-neutral-400">No jobs are available in the current refresh.</p>}
+            {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <ApprovalNotice result={approval} />

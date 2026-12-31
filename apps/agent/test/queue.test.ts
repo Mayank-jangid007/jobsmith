@@ -134,3 +134,19 @@ test("events post in order; screenshot proof is never overtaken", async () => {
   await poster.drain()
   assert.deepEqual(sent, ["agent-started", "check1", "check2", "screenshot"])
 })
+
+test("failed screenshot post retries, never silently dropped (Task 95)", async () => {
+  const { eventPoster } = await import("../src/queue-worker.ts")
+  let tries = 0
+  const sent: string[] = []
+  const poster = eventPoster(async event => {
+    const step = (event as { step: string }).step
+    if (step === "screenshot" && ++tries < 3) throw new Error("timeout")
+    sent.push(step)
+  }, () => {}, async () => {})
+  poster.push({ step: "check" })
+  poster.push({ step: "screenshot", screenshot: "data:image/jpeg;base64,AAAA" })
+  await poster.drain()
+  assert.equal(tries, 3)
+  assert.deepEqual(sent, ["check", "screenshot"])
+})
