@@ -286,7 +286,11 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - A screenshot proof is captured on EVERY outcome: submitted, not
   submitted (captcha/login/otp/question pause), failed and
   unconfirmed, plus while waiting for a tracker answer on the open
-  form. Full-page, shrunk under the server size cap; a shot that
+  form. Pre-browser stops too (unapproved URL, plan gate, duplicate):
+  the link is never visited, so the proof is a locally rendered stop
+  card with job, link host and exact reason, labelled as stopping
+  before opening anything - never a fake board page, and the tracker
+  asks for no answer/instruction on an unapproved link (31 Dec 2026). Full-page, shrunk under the server size cap; a shot that
   cannot be captured is reported as a diagnostic, never silent.
   (Live AiPrise captcha pause, 30 Dec 2026, reached the tracker as
   text + apply link only because shots existed only post-submit.)

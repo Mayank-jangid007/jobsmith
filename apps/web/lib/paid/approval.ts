@@ -84,6 +84,20 @@ export function captchaBlocked(run: {
   return texts.some(text => CAPTCHA_BLOCKED.test(text))
 }
 
+// Unapproved application URL (31 Dec 2026): the agent stopped before
+// opening the link because it is not an official ATS form it can apply
+// on. An instruction or retry can never change that link, so the
+// tracker must not ask for an answer - only the official-form link
+// (apply yourself) and remove make sense.
+export function unapprovedUrl(run: {
+  status: string; stopReason?: string | null; pendingQuestion?: string | null
+  proof?: { reason?: string } | null
+}) {
+  if (!["unconfirmed", "failed", "paused"].includes(run.status)) return false
+  return [run.stopReason ?? "", run.pendingQuestion ?? "", run.proof?.reason ?? ""]
+    .some(text => /unapproved application url/i.test(text))
+}
+
 // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
 // account before the application form. Ask the user which of the two
 // they want - login if they already have an account, signup if not -

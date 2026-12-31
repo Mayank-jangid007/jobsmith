@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, runProgress, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -397,8 +397,8 @@ export function PaidPanel() {
                 run.stopReason !== "captcha" && !captchaBlocked(run) && latestScreenshot(run) && (
                 <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer" className="mt-3 block rounded-xl border border-neutral-700 p-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={latestScreenshot(run)} alt="Screenshot of the board page where the agent stopped" className="w-full rounded-lg border border-neutral-800" />
-                  <span className="mt-1 block text-xs text-neutral-400">Screenshot proof — page where the agent stopped. Tap to open full size.</span>
+                  <img src={latestScreenshot(run)} alt="Screenshot proof of where the agent stopped" className="w-full rounded-lg border border-neutral-800" />
+                  <span className="mt-1 block text-xs text-neutral-400">Screenshot proof — where the agent stopped. Tap to open full size.</span>
                 </a>
               )}
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
@@ -424,6 +424,12 @@ export function PaidPanel() {
                 </ol>
               )}
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
+              {unapprovedUrl(run) && (
+                <div className="mt-3 rounded-xl border border-amber-400/50 p-3" role="alert">
+                  <p className="text-sm text-amber-100/90">No answer is needed here — an instruction cannot change this job&apos;s link. Apply yourself on the official form, or remove this job from the tracker.</p>
+                  <a className="secondary mt-2 inline-block px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
+                </div>
+              )}
               {((run.status === "paused" && (run.stopReason === "captcha" || run.stopReason === "login")) || captchaBlocked(run)) && (() => {
                 const notice = run.stopReason !== "login"
                   ? captchaNotice(run.company, run.title)
@@ -535,7 +541,7 @@ export function PaidPanel() {
                   answer: a dropdown question must show as the same
                   dropdown here, never beside a free-text instruction
                   (Robinhood live, 30 Dec 2026). */}
-              {((["unconfirmed","failed"].includes(run.status) && !run.proof?.pending?.questions?.length) ||
+              {((["unconfirmed","failed"].includes(run.status) && !unapprovedUrl(run) && !run.proof?.pending?.questions?.length) ||
                 (run.status === "paused" && run.stopReason !== "question" &&
                  !run.proof?.pending?.questions?.length &&
                  /^Not submitted/i.test(run.pendingQuestion ?? ""))) && (
@@ -559,7 +565,7 @@ export function PaidPanel() {
                     <button className="secondary px-4 py-2 disabled:opacity-60" disabled={busy} onClick={() => stopRun(run)}>Stop agent</button>
                   )}
                   <div className="flex items-center">
-                    {["failed","paused"].includes(run.status) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
+                    {["failed","paused"].includes(run.status) && !unapprovedUrl(run) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
                     <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
                       {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Remove from tracker"}
                     </button>

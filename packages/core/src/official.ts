@@ -88,3 +88,17 @@ export function agentDestination(job: Destination) {
 export function isAgentEligibleJob(job: Destination) {
   return agentDestination(job) !== null
 }
+
+// Exact reason a link is unapproved, for the tracker. "Unapproved
+// application URL." alone told the user nothing (31 Dec 2026): which
+// host, what kind of link, and that nothing was opened or submitted.
+export function unapprovedReason(job: Destination): string {
+  const url = URL.parse(job.applyUrl)
+  const host = url?.hostname ?? "an unreadable link"
+  const why = !url
+    ? "the link could not be read"
+    : url.protocol !== "https:"
+      ? "the link is not a secure https link"
+      : "the link carries embedded credentials"
+  return `Unapproved application URL — not submitted. The agent stopped before opening the link (${host}) because ${why}. Nothing was filled or submitted, and an instruction cannot change this link. Open the official form yourself from the tracker, or remove this job.`
+}

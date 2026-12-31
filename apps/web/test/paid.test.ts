@@ -341,6 +341,15 @@ test("old unconfirmed run with captcha error in thread shows apply-yourself", as
     activity: [{ label: "x", detail: "problem verifying this submission with CAPTCHA" }] }), false)
 })
 
+test("unapproved URL run asks for no answer or instruction", async () => {
+  const { unapprovedUrl } = await import("../lib/paid/approval.ts")
+  assert.equal(unapprovedUrl({ status: "failed",
+    proof: { reason: "Unapproved application URL — not submitted. The agent stopped before opening the link (careers.example.test)." } }), true)
+  assert.equal(unapprovedUrl({ status: "failed", proof: { reason: "Error opening form" } }), false)
+  assert.equal(unapprovedUrl({ status: "submitted",
+    proof: { reason: "Unapproved application URL" } }), false)
+})
+
 test("login/signup wall asks which one, password only on official form", async () => {
   const { loginNotice } = await import("../lib/paid/approval.ts")
   const { agentEmail, emailKindForOutcome } = await import("../lib/paid/email-rule.ts")

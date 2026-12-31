@@ -57,6 +57,23 @@ test("rejects credentials and insecure URLs before launch; company links are fol
   assert.equal(starts(), 0)
 })
 
+test("unapproved URL stop leaves screenshot proof and exact reason, link never opened", async t => {
+  if (!await hasBrowser(t)) return
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  const events: { step: string; label: string; detail?: string; screenshot?: string }[] = []
+  deps.onEvent = (step, label, detail, screenshot) => events.push({ step, label, detail, screenshot })
+  const proof = await apply({ ...request, job: { ...request.job,
+    applyUrl: "http://careers.example.test/jobs/123", linkType: "company-site" } }, deps)
+  assert.equal(proof.state, "failed")
+  assert.match(proof.reason, /Unapproved application URL — not submitted/)
+  assert.match(proof.reason, /careers\.example\.test/)
+  assert.match(proof.reason, /not a secure https link/)
+  const shot = events.find(e => e.step === "screenshot")
+  assert.ok(shot?.screenshot?.startsWith("data:image/jpeg;base64,"), "stop screenshot event")
+  assert.match(shot!.label, /stopped before opening the link/)
+})
+
 test("duplicate attempts never open a context or replace the original record", async t => {
   const { deps, tracker, starts } = setup(t)
   const id = tracker.claim(key)!

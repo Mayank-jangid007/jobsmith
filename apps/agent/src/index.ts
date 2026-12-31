@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
-import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core"
+import { agentDestination, planGate, unapprovedReason, type Job, type PlanGate } from "@jobsmith/core"
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
@@ -2239,10 +2239,58 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
   }
 }
 
+// Screenshot proof for stops BEFORE any board page opens (unapproved
+// URL, plan gate, duplicate): run()'s finish() shot never existed on
+// these paths, so the tracker showed the reason with no screenshot and
+// the user asked why (31 Dec 2026, "Unapproved application URL").
+// The unapproved link itself is never visited - that is the point of
+// the gate - so the proof is an honest stop card rendered locally:
+// job, company, link host and the exact reason, labelled as the agent
+// stopping before opening anything. Never a fake board page.
+export async function stopProofShot(request: Application, deps: Dependencies, reason: string) {
+  if (!deps.onEvent) return false
+  const esc = (text: string) => text.replace(/[&<>"]/g,
+    ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]!))
+  const host = URL.parse(request.job.applyUrl)?.hostname ?? request.job.applyUrl
+  let owned: Browser | undefined
+  let context: BrowserContext | undefined
+  try {
+    const browser = deps.getBrowser ? await deps.getBrowser()
+      : owned = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
+    context = await browser.newContext({ serviceWorkers: "block", offline: true })
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 900, height: 620 })
+    await page.setContent(`<!doctype html><html><body style="margin:0;font-family:system-ui,sans-serif;background:#0a0a0a;color:#e5e5e5;padding:48px">
+      <p style="color:#fbbf24;font-size:15px;letter-spacing:.08em;text-transform:uppercase">Agent stopped here — nothing submitted</p>
+      <h1 style="font-size:34px;margin:12px 0 6px">${esc(request.job.title)}</h1>
+      <p style="font-size:20px;color:#a3a3a3;margin:0 0 28px">${esc(request.job.company)} · ${esc(request.job.location)}</p>
+      <p style="font-size:19px;line-height:1.55;background:#171717;border:1px solid #404040;border-radius:14px;padding:22px">${esc(reason)}</p>
+      <p style="font-size:16px;color:#a3a3a3">Application link host: ${esc(host)}<br>
+      The agent did not open this link, fill anything, or submit anything.</p>
+      </body></html>`)
+    const shot = await page.screenshot({ type: "jpeg", quality: 55, scale: "css" })
+    deps.onEvent("screenshot", "Screenshot proof — agent stopped before opening the link",
+      reason.slice(0, 500), "data:image/jpeg;base64," + shot.toString("base64"))
+    return true
+  } catch {
+    deps.onEvent("diagnostic", "Screenshot proof unavailable",
+      "The agent stopped before opening the link and the stop-proof card could not be captured. Reason: " + reason.slice(0, 300))
+    return false
+  } finally {
+    await context?.close().catch(() => {})
+    await owned?.close().catch(() => {})
+  }
+}
+
 export async function apply(request: Application, deps: Dependencies): Promise<Proof> {
   const key = { userId: request.profile.userId, jobId: request.jobId }
   const { tracker } = deps
-  if (!key.userId.trim() || !key.jobId.trim()) return tracker.reject(key, "Missing user or canonical job ID.")
+  // Every stop leaves screenshot proof, including pre-browser rejects.
+  const reject = async (reason: string) => {
+    await stopProofShot(request, deps, reason)
+    return tracker.reject(key, reason)
+  }
+  if (!key.userId.trim() || !key.jobId.trim()) return reject("Missing user or canonical job ID.")
   let entitlement: Parameters<PlanGate>[0]
   try {
     entitlement = await deps.entitlement(key.userId)
@@ -2250,10 +2298,16 @@ export async function apply(request: Application, deps: Dependencies): Promise<P
     entitlement = null
   }
   const decision = planGate(entitlement, "autoApply")
-  if (!decision.allowed) return tracker.reject(key, decision.reason)
-  const url = officialBoard(request.job)?.url
-  if (!url) return tracker.reject(key, "Unapproved application URL.")
+  if (!decision.allowed) return reject(decision.reason)
+  // Every job is agent-eligible (31 Dec 2026): the web queue already
+  // accepts company-site/aggregator links via agentDestination, but
+  // the agent still gated on officialBoard only, so those queued jobs
+  // died here as "Unapproved application URL." with no screenshot.
+  // Follow the same destination the queue approved; only insecure or
+  // credential-carrying links stop here, with proof.
+  const url = agentDestination(request.job)?.url
+  if (!url) return reject(unapprovedReason(request.job))
   const id = tracker.claim(key)
-  if (!id) return tracker.reject(key, "Duplicate application blocked.")
+  if (!id) return reject("Duplicate application blocked.")
   return tracker.finish(id, await run(request, deps, url))
 }

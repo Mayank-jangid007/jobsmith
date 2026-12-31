@@ -1996,3 +1996,27 @@ production build pass. Live refresh count recorded after deploy.
   final submit + ss. Chromium unavailable on this machine (download
   failed), browser tests skip here as before.
 - Tests: typecheck pass, 227 total 162 pass 0 fail 65 skip, build pass.
+
+## 2026-12-31 - Task 97: Unapproved application URL stop - screenshot proof + exact reason
+- Live: run stopped with only "Unapproved application URL.", no
+  screenshot, and the tracker asked for an instruction/answer.
+- Root cause: web queue accepts every job via agentDestination
+  (company-site links followed), but agent apply() still gated on
+  officialBoard only, so queued company-link jobs died as Unapproved.
+  That reject also ran BEFORE run() opened any page, so
+  finish()/proofShot never existed on that path (same for plan gate
+  and duplicate), and failed status always showed the instruction
+  box, which can never fix a job link.
+- Fix: agent follows agentDestination like the queue (company links
+  opened and clicked through, login/captcha pause as before);
+  unapprovedReason() in core for the remaining insecure/credential
+  links (host + why, nothing filled
+  or submitted); stopProofShot() renders an honest local stop card
+  (job, company, link host, exact reason, "did not open this link")
+  and emits it as the screenshot event before every pre-browser
+  reject - the unapproved link itself is never visited. Tracker:
+  unapprovedUrl() hides instruction box + Retry, shows "no answer
+  needed" + Open official form. Screenshot caption generic.
+- Regression tests: agent unapproved stop = exact reason + screenshot
+  event (browser test, skips without Chromium); web unapprovedUrl.
+- Tests: typecheck pass, 231 total 165 pass 0 fail 66 skip, build pass.
