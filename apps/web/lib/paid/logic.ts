@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { officialBoard, planGate, type Job, type Listing } from "@jobsmith/core"
+import { agentDestination, planGate, type Job, type Listing } from "@jobsmith/core"
 
 export const PAID_PRICE_PAISE = 29900
 export const PAID_DAILY_CAP = 10
@@ -43,7 +43,7 @@ export function verifyRazorpayWebhook(rawBody: string, signature: string, secret
   return verifyHmacSha256(rawBody, signature, secret)
 }
 
-export { isOfficialBoardJob } from "@jobsmith/core"
+export { isOfficialBoardJob, isAgentEligibleJob, agentDestination } from "@jobsmith/core"
 
 export function jobKey(job: Pick<Listing, "company" | "title" | "location">) {
   return [job.company, job.title, job.location]
@@ -120,12 +120,12 @@ export function approvedJobs(jobIds: string[], available: Listing[]) {
   const rows = Array.from(new Set(jobIds), id => {
     const job = byId.get(id)
     if (!job) throw new QueueError("One or more selected jobs are no longer available")
-    const board = officialBoard(job)
-    if (!board) throw new QueueError("Paid applies only on official ATS forms")
+    const board = agentDestination(job)
+    if (!board) throw new QueueError("This job link cannot be opened by the agent")
     return {
       id: crypto.randomUUID(), jobKey: jobKey(job), jobId: job.id, source: board.source, slug: board.slug,
       externalId: job.externalId, company: job.company, title: job.title, location: job.location,
-      applyUrl: job.applyUrl, skills: job.skills,
+      applyUrl: board.url.toString(), skills: job.skills,
     }
   })
   // Different feeds can list the same form with different titles or IDs.

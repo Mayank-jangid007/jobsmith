@@ -264,9 +264,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
                         }} />
                       Select for Paid agent
                     </label>
-                  ) : (
-                    <span className="text-xs text-neutral-500">Paid agent: official-form jobs only</span>
-                  )}
+                  ) : null}
                   <a className="primary w-full sm:ml-auto sm:w-auto" href={job.applyUrl} target="_blank" rel="noopener noreferrer">
                     Apply on company site <span aria-hidden="true">↗</span>
                   </a>

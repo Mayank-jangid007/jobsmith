@@ -121,4 +121,4 @@ export const planGate: PlanGate = (entitlement, action) => {
   return { allowed, reason, capabilities }
 }
 
-export { classifyLink, officialBoard, isOfficialBoardJob } from "./official.ts"
+export { classifyLink, officialBoard, isOfficialBoardJob, agentDestination, isAgentEligibleJob } from "./official.ts"

@@ -83,10 +83,11 @@ test("matched-for-you keeps only overlapping jobs, best score first", () => {
   assert.deepEqual(matchedJobs(jobs, ["rust"]), [])
 })
 
-test("Paid agent selection is limited to official ATS forms", () => {
+test("Paid agent selection covers every job link", () => {
   assert.equal(agentEligible({ ...first, applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
-  assert.equal(agentEligible({ ...first, applyUrl: "https://example.com/jobs/1" }), false)
-  assert.equal(agentEligible({ ...first, source: "headcount", linkType: "login-wall", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), false)
+  assert.equal(agentEligible({ ...first, applyUrl: "https://example.com/jobs/1" }), true)
+  assert.equal(agentEligible({ ...first, source: "headcount", linkType: "login-wall", applyUrl: "https://www.linkedin.com/jobs/view/1" }), true)
+  assert.equal(agentEligible({ ...first, applyUrl: "http://example.com/jobs/1" }), false)
   assert.equal(agentEligible({ ...first, source: "headcount", linkType: "direct-ats", applyUrl: "https://boards.greenhouse.io/example/jobs/1" }), true)
 })
 

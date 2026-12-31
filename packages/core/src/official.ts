@@ -72,3 +72,19 @@ export function officialBoard(job: Destination) {
 export function isOfficialBoardJob(job: Destination) {
   return officialBoard(job) !== null
 }
+
+// Every job is agent-eligible (Mayank, 31 Dec 2026): official boards
+// keep their canonical form URL; company-site and aggregator links are
+// followed as-is and the agent clicks through to the real form,
+// pausing (never bypassing) on login walls and CAPTCHAs.
+export function agentDestination(job: Destination) {
+  const board = officialBoard(job)
+  if (board) return { source: board.source as string, slug: board.slug, url: board.url }
+  const url = URL.parse(job.applyUrl)
+  if (!url || url.protocol !== "https:" || url.username || url.password) return null
+  return { source: job.source as string, slug: job.slug, url }
+}
+
+export function isAgentEligibleJob(job: Destination) {
+  return agentDestination(job) !== null
+}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
-import { isLiveWaiting, isOfficialBoardJob, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
+import { isLiveWaiting, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
 import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
@@ -39,7 +39,7 @@ async function loadQueue(request: Request) {
       saved) : null }))
   if (new URL(request.url).searchParams.has("tracker")) return NextResponse.json({ runs, entitlement, queueReady: queueReady(), checkoutMode: checkoutMode() })
   const { jobs } = await currentJobs()
-  return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs: jobs.filter(isOfficialBoardJob) })
+  return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs })
 }
 export function POST(request: Request) {
   return queueApproval(request, { currentUser, enqueueJobs })

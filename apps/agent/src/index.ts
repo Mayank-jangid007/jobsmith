@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
-import { officialBoard, planGate, type Job, type PlanGate } from "@jobsmith/core"
+import { agentDestination, planGate, type Job, type PlanGate } from "@jobsmith/core"
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
@@ -2190,7 +2190,7 @@ export async function apply(request: Application, deps: Dependencies): Promise<P
   }
   const decision = planGate(entitlement, "autoApply")
   if (!decision.allowed) return tracker.reject(key, decision.reason)
-  const url = officialBoard(request.job)?.url
+  const url = agentDestination(request.job)?.url
   if (!url) return tracker.reject(key, "Unapproved application URL.")
   const id = tracker.claim(key)
   if (!id) return tracker.reject(key, "Duplicate application blocked.")

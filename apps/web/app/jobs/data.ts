@@ -111,7 +111,7 @@ export function matchedJobs(jobs: readonly Listing[], skills: string[]) {
   }).sort((a, b) => b.score - a.score || (b.job.postedAt ?? "").localeCompare(a.job.postedAt ?? ""))
 }
 
-export { isOfficialBoardJob as agentEligible } from "@jobsmith/core"
+export { isAgentEligibleJob as agentEligible } from "@jobsmith/core"
 
 const indiaDay = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",

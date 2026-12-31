@@ -46,11 +46,10 @@ test("Free and unknown entitlements record failures without starting a browser",
   assert.equal(starts(), 0)
 })
 
-test("rejects unrelated hosts, credentials, other boards and insecure URLs before launch", async t => {
+test("rejects credentials and insecure URLs before launch; company links are followed", async t => {
   const { deps, starts } = setup(t)
   for (const applyUrl of [
-    "https://jobs.lever.co.example.test/fixture/123", "https://example.test@jobs.lever.co/fixture/123",
-    "https://jobs.lever.co/other/123", "http://jobs.lever.co/fixture/123",
+    "https://example.test@jobs.lever.co/fixture/123", "http://jobs.lever.co/fixture/123",
   ]) {
     const proof = await apply({ ...request, job: { ...request.job, applyUrl } }, deps)
     assert.equal(proof.state, "failed")

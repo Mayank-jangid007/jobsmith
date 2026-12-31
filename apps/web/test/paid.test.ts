@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import test from "node:test"
 import {
-  headcountWindow, isPaidActive, isOfficialBoardJob, mergeListings, queueDecision, summarizeListings,
+  headcountWindow, isPaidActive, isOfficialBoardJob, isAgentEligibleJob, mergeListings, queueDecision, summarizeListings,
   validateWorkerOutcome, verifyRazorpayCheckout, verifyRazorpayWebhook,
 } from "../lib/paid/logic.ts"
 import type { Listing } from "@jobsmith/core"
@@ -44,7 +44,7 @@ test("queue enforces entitlement, daily cap and duplicates", () => {
   assert.equal(queueDecision({ entitled: true, requested: 3, usedToday: 8, alreadyQueued: 1 }).allowed, true)
 })
 
-test("only official ATS forms can enter Paid queue", () => {
+test("official board detection stays, but every job can enter Paid queue", () => {
   assert.equal(isOfficialBoardJob(job()), true)
   assert.equal(isOfficialBoardJob(job({ applyUrl: "https://acme.example/apply" })), false)
   // Headcount rows store slug "india"; a direct-ats link on an official
@@ -52,6 +52,8 @@ test("only official ATS forms can enter Paid queue", () => {
   assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats" })), true)
   assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "company-site" })), false)
   assert.equal(isOfficialBoardJob(job({ source: "headcount", slug: "india", linkType: "direct-ats", applyUrl: "https://acme.example/apply" })), false)
+  assert.equal(isAgentEligibleJob(job({ applyUrl: "https://acme.example/apply" })), true)
+  assert.equal(isAgentEligibleJob(job({ source: "headcount", slug: "india", linkType: "login-wall", applyUrl: "https://www.naukri.com/job/1" })), true)
 })
 
 test("refresh merge dedupes and prefers direct ATS", () => {
@@ -150,7 +152,7 @@ test("approval resolves only current server listings and never truncates a batch
   assert.equal(approvedJobs([feed.id, alias.id], [feed, alias]).length, 1)
   assert.deepEqual([runs[0]?.jobId, runs[0]?.source, runs[0]?.slug], [feed.id, "lever", "acme"])
   assert.throws(() => approvedJobs([feed.id, "missing"], [feed]), /no longer/)
-  assert.throws(() => approvedJobs([feed.id], [{ ...feed, linkType: "company-site" }]), /official/)
+  assert.equal(approvedJobs([feed.id], [{ ...feed, linkType: "company-site", applyUrl: "https://acme.example/careers/1" }]).length, 1)
   assert.throws(() => approvedJobs(Array(11).fill(feed.id), [feed]), /1 to 10/)
 })
 
