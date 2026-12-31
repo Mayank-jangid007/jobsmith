@@ -6,35 +6,100 @@ function decodePdfString(value: string) {
     .replace(/\\([0-7]{1,3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)))
 }
 
+// ASCII85 (Adobe variant, optional <~ ~> wrappers, z = four zero bytes).
+// Many resume generators (ReportLab etc.) emit [/ASCII85Decode /FlateDecode]
+// content streams; without this the text layer is unreadable.
+function decodeAscii85(data: Buffer): Buffer {
+  let text = data.toString("latin1").replace(/\s/g, "")
+  if (text.startsWith("<~")) text = text.slice(2)
+  if (text.endsWith("~>")) text = text.slice(0, -2)
+  const out: number[] = []
+  let group: number[] = []
+  const flush = (count: number) => {
+    const padded = [...group, ...Array(5 - group.length).fill(84)]
+    let value = 0
+    for (const digit of padded) value = value * 85 + digit
+    const bytes = [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]
+    out.push(...bytes.slice(0, count))
+    group = []
+  }
+  for (const char of text) {
+    if (char === "z" && group.length === 0) { out.push(0, 0, 0, 0); continue }
+    const digit = char.charCodeAt(0) - 33
+    if (digit < 0 || digit > 84) continue
+    group.push(digit)
+    if (group.length === 5) flush(4)
+  }
+  if (group.length > 1) flush(group.length - 1)
+  return Buffer.from(out)
+}
+
+function decodeStream(raw: Buffer): string {
+  const attempts: Array<() => Buffer> = [
+    () => inflateSync(raw),
+    () => inflateRawSync(raw),
+    () => inflateSync(decodeAscii85(raw)),
+    () => inflateRawSync(decodeAscii85(raw)),
+    () => decodeAscii85(raw),
+  ]
+  for (const attempt of attempts) {
+    try {
+      const text = attempt().toString("latin1")
+      if (text.includes("BT") && /(Tj|TJ)/.test(text)) return text
+    } catch { /* try next decoder */ }
+  }
+  return ""
+}
+
+// Pull the shown text out of one content stream, in drawing order.
+// T* / Td line moves become newlines so sections stay on their own lines.
+function textFromContentStream(content: string): string {
+  let out = ""
+  const token = /\((?:\\.|[^()\\])*\)\s*(?:Tj|'|")|\[[\s\S]*?\]\s*TJ|<([0-9A-Fa-f\s]+)>\s*Tj|\bT\*|\bT[dD]\b|\bET\b/g
+  for (const match of content.matchAll(token)) {
+    const piece = match[0]
+    if (piece === "T*" || piece === "Td" || piece === "TD" || piece === "ET") { out += "\n"; continue }
+    if (match[1] !== undefined) {
+      const bytes = Buffer.from(match[1].replace(/\s/g, ""), "hex")
+      out += bytes.toString("utf16le").replace(/\0/g, "")
+      continue
+    }
+    if (piece.startsWith("[")) {
+      // TJ array: strings with kerning numbers; a large negative number is a word gap.
+      for (const part of piece.matchAll(/\((?:\\.|[^()\\])*\)|(-?\d+(?:\.\d+)?)/g)) {
+        if (part[1] !== undefined) { if (Number(part[1]) < -200) out += " " }
+        else out += decodePdfString(part[0].slice(1, -1))
+      }
+      continue
+    }
+    out += decodePdfString(piece.slice(1, piece.lastIndexOf(")")))
+  }
+  return out
+}
+
 export function extractPdfText(buffer: Buffer) {
   const source = buffer.toString("latin1")
-  const chunks: string[] = []
-  const streamPattern = /stream\r?\n([\s\S]*?)\r?\nendstream/g
-  for (const match of source.matchAll(streamPattern)) {
-    const raw = Buffer.from(match[1] ?? "", "latin1")
-    let content = ""
-    for (const inflate of [inflateSync, inflateRawSync]) {
-      try { content = inflate(raw).toString("latin1"); break } catch { /* try next */ }
-    }
-    if (!content) content = match[1] ?? ""
-    for (const text of content.matchAll(/\((?:\\.|[^()\\])*\)\s*Tj/g)) {
-      chunks.push(decodePdfString(text[0].slice(1, text[0].lastIndexOf(")"))))
-    }
-    for (const array of content.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-      const parts = [...(array[1] ?? "").matchAll(/\((?:\\.|[^()\\])*\)/g)]
-        .map(part => decodePdfString(part[0].slice(1, -1)))
-      if (parts.length) chunks.push(parts.join(""))
-    }
-    for (const hex of content.matchAll(/<([0-9A-Fa-f\s]+)>\s*Tj/g)) {
-      const bytes = Buffer.from((hex[1] ?? "").replace(/\s/g, ""), "hex")
-      chunks.push(bytes.toString("utf16le").replace(/\0/g, ""))
+  const pages: string[] = []
+  // Walk streams by their declared /Length so binary font/image streams are
+  // never mistaken for text (that leak produced garbage summary fields).
+  const streamStart = /\/Length\s+(\d+)[^>]*>>\s*stream\r?\n/g
+  let matched = false
+  for (const match of source.matchAll(streamStart)) {
+    matched = true
+    const start = (match.index ?? 0) + match[0].length
+    const raw = Buffer.from(source.slice(start, start + Number(match[1])), "latin1")
+    const content = decodeStream(raw)
+    if (content) pages.push(textFromContentStream(content))
+  }
+  if (!matched) {
+    // No /Length dictionaries (small hand-made PDFs): fall back to scanning.
+    for (const match of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+      const content = decodeStream(Buffer.from(match[1] ?? "", "latin1"))
+      if (content) pages.push(textFromContentStream(content))
     }
   }
-  if (!chunks.length) {
-    chunks.push(...[...source.matchAll(/\((?:\\.|[^()\\]){2,}\)/g)]
-      .map(match => decodePdfString(match[0].slice(1, -1))))
-  }
-  return chunks.join("\n").replace(/\s+\n/g, "\n").trim()
+  return pages.join("\n").split("\n").map(line => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean).join("\n").trim()
 }
 
 export function extractDocxText(buffer: Buffer) {

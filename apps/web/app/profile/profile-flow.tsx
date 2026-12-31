@@ -46,6 +46,12 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
   const [manualSkills, setManualSkills] = useState("")
   const [status, setStatus] = useState(initialProfile ? "Loaded your saved profile." : "")
   const [busy, setBusy] = useState(false)
+  const [fileKey, setFileKey] = useState(0)
+  // Snapshot of the last saved profile: button reads Edit (light) while the
+  // form matches it, and Save profile (solid) as soon as anything changes.
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(
+    initialProfile ? JSON.stringify(initialProfile) : null)
+  const dirty = savedSnapshot === null || JSON.stringify(profile) !== savedSnapshot
 
   useEffect(() => {
     if (!signedIn) {
@@ -55,7 +61,10 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
     if (initialProfile) return
     try {
       const raw = localStorage.getItem(storageKey)
-      if (raw) setProfile({ ...emptyProfile, ...JSON.parse(raw) })
+      if (raw) {
+        const loaded = { ...emptyProfile, ...JSON.parse(raw) }
+        setProfile(loaded); setSavedSnapshot(JSON.stringify(loaded))
+      }
     } catch { /* browsing still works without storage */ }
   }, [initialProfile, signedIn])
 
@@ -87,7 +96,8 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         willingToRelocate: current.willingToRelocate, noticePeriod: current.noticePeriod,
         currentCtc: current.currentCtc, gender: current.gender,
         disabilityStatus: current.disabilityStatus, veteranStatus: current.veteranStatus }))
-      setStatus(`Parsed with ${data.parser === "local" ? "the built-in parser" : "Gemini + built-in parser"}. Check every field before saving.`)
+      setSavedSnapshot(null)
+      setStatus(`Parsed with ${data.parser === "local" ? "the built-in parser" : "Gemini + built-in parser"}. Check every field, then Save profile.`)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not parse resume")
     } finally { setBusy(false) }
@@ -97,6 +107,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
     setBusy(true)
     try { const { resumeData: _resumeData, ...localProfile } = profile; localStorage.setItem(storageKey, JSON.stringify(localProfile)) } catch { /* ignore */ }
     if (!signedIn) {
+      setSavedSnapshot(JSON.stringify(profile))
       setStatus("Saved profile details in this browser. Sign in and upload the file again to save your resume to your account.")
       setBusy(false); return
     }
@@ -107,10 +118,19 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sanitizeProfile(profile)),
       })
       const data = await response.json()
+      if (response.ok) setSavedSnapshot(JSON.stringify(profile))
       setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent."
         : `${data.error || "Could not save profile"}${data.detail ? ` (${data.detail})` : ""}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
     finally { setBusy(false) }
+  }
+
+  function clearAll() {
+    if (!window.confirm("Clear all profile details and the uploaded resume? You can then upload a new resume.")) return
+    setProfile(emptyProfile); setManualSkills(""); setSavedSnapshot(null)
+    setFileKey(key => key + 1)
+    try { localStorage.removeItem(storageKey) } catch { /* ignore */ }
+    setStatus("Cleared. Upload the correct resume, check the fields, then Save profile.")
   }
 
   const field = (label: string, key: keyof CandidateProfile, placeholder = "") => (
@@ -149,7 +169,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
           <label className="mt-5 flex cursor-pointer flex-col items-center rounded-xl border border-dashed border-neutral-700 px-5 py-8 text-center hover:border-neutral-400">
             <span className="font-medium">{busy ? "Reading…" : "Choose resume"}</span>
             <span className="mt-1 text-sm text-neutral-500">{profile.resumeFileName || "No file selected"}</span>
-            <input className="sr-only" type="file" accept=".pdf,.docx,.txt,.md" disabled={busy}
+            <input key={fileKey} className="sr-only" type="file" accept=".pdf,.docx,.txt,.md" disabled={busy}
               onChange={event => upload(event.target.files?.[0])} />
           </label>
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
@@ -159,10 +179,15 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
               update({ skills: splitList(manualSkills) }); setStatus("Skills added. Matches below are re-scored.")
             }}>Use these skills</button>
           </div>
+          {(profile.resumeFileName || profile.name || profile.skills.length > 0) && (
+            <button className="secondary mt-4 px-4 py-2 text-sm text-red-300" type="button" disabled={busy} onClick={clearAll}>
+              Clear all details
+            </button>
+          )}
           {status && <p className="mt-4 text-sm leading-6 text-emerald-300" role="status">{status}</p>}
         </section>
 
-        <section className="panel p-6">
+        <section className="panel p-6" id="profile-details">
           <p className="label">Step 2 · Check parsed details</p>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             {field("Name", "name")}{field("Headline", "headline", "Frontend Developer")}
@@ -221,8 +246,18 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
               ["I am a veteran", "I am not a veteran", "Prefer not to say"])}
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
-            <button className="primary px-5 py-3" type="button" disabled={busy} onClick={save}>
-              {signedIn ? "Save profile" : "Save in browser"}
+            {dirty ? (
+              <button className="primary px-5 py-3" type="button" disabled={busy} onClick={save}>
+                {busy ? "Saving…" : signedIn ? "Save profile" : "Save in browser"}
+              </button>
+            ) : (
+              <button className="secondary px-5 py-3 text-neutral-400" type="button"
+                onClick={() => document.getElementById("profile-details")?.scrollIntoView({ behavior: "smooth" })}>
+                ✓ Saved · Edit profile
+              </button>
+            )}
+            <button className="secondary px-5 py-3 text-red-300" type="button" disabled={busy} onClick={clearAll}>
+              Clear
             </button>
             {!signedIn && <Link className="secondary px-5 py-3" href="/login">Sign in to save to account</Link>}
             <Link className="primary px-5 py-3" href="/jobs">See matched jobs</Link>

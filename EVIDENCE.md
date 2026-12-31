@@ -1934,3 +1934,18 @@ production build pass. Live refresh count recorded after deploy.
   chhupa tha - ab extension box ke side by side (md:grid-cols-2)
   hamesha visible card: drag Jobsmith autofill + steps. Extension
   copy bhi new tab ke hisaab se. Filled form inside Jobsmith waisa hi.
+
+## 2026-12-31 — Profile parser + UI fix (Debug/Test)
+- Prompt: resume upload par sari fields correct bharein, Clear button,
+  save ke baad button Edit/light, change par Save active.
+- Root cause: PDF extractor ASCII85+Flate content streams decode nahi
+  karta tha aur binary font streams ko text samajh leta tha — summary
+  garbage, name "opensource". Fix: ASCII85 decoder, /Length se stream
+  walk, sirf BT/Tj content streams, T* line breaks.
+- Parser section-aware: summary/education/skills sections se, printed
+  skills pehle, links dedupe (gmail.com hata), experience date ranges se.
+  Real resume (Final + Intern PDF) par verify: name, headline, email,
+  phone, Gurugram Haryana, 1 year, 32 skills, 6 links sahi.
+- UI: Clear all details (confirm ke saath), saved state me light
+  "✓ Saved · Edit profile", koi change ho to solid Save profile.
+- Tests: 225 total, 162 pass, 63 skip, 0 fail. Typecheck + build pass.

@@ -62,7 +62,10 @@ const skillAliases: Record<string, string[]> = {
   "Vue": ["vue", "vue.js"], "Angular": ["angular"], "PHP": ["php", "laravel"],
   "Ruby": ["ruby", "rails"], "Django": ["django"], "Flask": ["flask"],
   "FastAPI": ["fastapi"], "Firebase": ["firebase"], "Supabase": ["supabase"],
-  "Vercel": ["vercel"], "Figma": ["figma"],
+  "Vercel": ["vercel"], "Figma": ["figma"], "Material UI": ["material ui", "mui"],
+  "WebSockets": ["websockets", "websocket"], "JWT": ["jwt"], "OAuth 2.0": ["oauth 2.0", "oauth"],
+  "OpenAI API": ["openai api", "openai"], "Razorpay": ["razorpay"], "GSAP": ["gsap"],
+  "Cloudflare": ["cloudflare"],
 }
 
 export function canonicalSkill(value: string) {
@@ -129,26 +132,72 @@ export function ensureBase64ResumeData(value: unknown): string | undefined {
   } catch { return undefined }
 }
 
+const sectionHeadings = /^(professional summary|summary|profile summary|objective|technical skills|skills|core skills|experience|work experience|professional experience|employment history|projects|education|certifications?|achievements?|languages|interests)$/i
+
+function sectionLines(lines: string[], names: RegExp): string[] {
+  const out: string[] = []
+  let inside = false
+  for (const line of lines) {
+    if (sectionHeadings.test(line.trim())) { inside = names.test(line.trim()); continue }
+    if (inside) out.push(line)
+  }
+  return out
+}
+
+// Union of MM/YYYY - MM/YYYY|Present ranges in the experience section,
+// in years rounded to the nearest half. Only ranges actually printed.
+function experienceYears(lines: string[]): number | null {
+  const months = new Set<number>()
+  const now = new Date()
+  for (const line of sectionLines(lines, /experience|employment/i)) {
+    for (const match of line.matchAll(/(\d{1,2})\/(\d{4})\s*(?:[-\u2013\u2014\u0001]\s*)?(?:(\d{1,2})\/(\d{4})|(present|current))/gi)) {
+      const from = Number(match[2]) * 12 + Number(match[1]) - 1
+      const to = match[5] ? now.getFullYear() * 12 + now.getMonth()
+        : Number(match[4]) * 12 + Number(match[3]) - 1
+      for (let month = from; month <= Math.min(to, from + 600); month++) months.add(month)
+    }
+  }
+  if (!months.size) return null
+  return Math.max(0.5, Math.round(months.size / 6) / 2)
+}
+
 export function parseResumeText(text: string, fileName = ""): CandidateProfile {
   const clean = stripNullBytes(text).replace(/\r/g, "").replace(/[ \t]+/g, " ").trim()
   const lines = clean.split("\n").map(line => line.trim()).filter(Boolean)
   const email = firstMatch(clean, /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
   const phone = firstMatch(clean, /(\+?91[\s-]?[6-9]\d{9}|\b[6-9]\d{9}\b)/)
-  const links = [...new Set((clean.match(/(?:https?:\/\/|www\.)[^\s),]+|(?:github|linkedin)\.com\/[^\s),]+/gi) ?? [])
-    .map(link => link.replace(/[.;]+$/, "")))].slice(0, 8)
+  const linkSeen = new Set<string>()
+  const links = (clean.match(/(?:https?:\/\/|www\.)[^\s),|]+|(?:github|linkedin)\.com\/[^\s),|]+|\b(?:[a-z0-9-]+\.)+(?:in|io|dev|app|com|co)(?:\/[^\s),|]*)?/gi) ?? [])
+    .map(link => link.replace(/[.;]+$/, ""))
+    .filter(link => {
+      const key = link.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, "")
+      if (linkSeen.has(key) || key.includes("@") || /^(gmail|yahoo|outlook|hotmail)\.com$/.test(key) || email.toLowerCase().endsWith("@" + key) || /\.(js|ts|tsx|json|md|pdf)$/i.test(key)) return false
+      linkSeen.add(key); return true
+    }).slice(0, 10)
   const years = clean.match(/(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:experience|exp)/i)
-  const headline = lines.find(line =>
-    /(developer|engineer|designer|analyst|intern|full[ -]?stack|front[ -]?end|back[ -]?end)/i.test(line) && line.length <= 90,
-  ) ?? ""
-  const nameCandidate = lines.find(line =>
-    line.length >= 3 && line.length <= 45 && /^[A-Za-z][A-Za-z .'-]+$/.test(line) &&
+  const nameCandidate = lines.slice(0, 3).find(line =>
+    /^[A-Za-z][A-Za-z .'-]{2,44}$/.test(line) && line.trim().split(/\s+/).length <= 4 &&
     !/(resume|curriculum|developer|engineer|skills|experience|education|profile|summary)/i.test(line),
   ) ?? ""
-  const education = lines.find(line =>
-    /(b\.?tech|b\.?e\.?|bca|mca|bachelor|master|university|institute|college)/i.test(line),
+  const headline = lines.slice(0, 6).find(line =>
+    line !== nameCandidate && line.length <= 70 &&
+    /(developer|engineer|designer|analyst|intern|full[ -]?stack|front[ -]?end|back[ -]?end)/i.test(line) &&
+    !/@|\d{5,}|\|/.test(line),
   ) ?? ""
-  const location = firstMatch(clean, /\b(Bengaluru|Bangalore|Gurugram|Gurgaon|Delhi|Noida|Mumbai|Pune|Hyderabad|Chennai|Kolkata|Ahmedabad|Jaipur|Jodhpur|Remote)(?:,\s*India)?\b/i)
-  const summaryLine = lines.find(line => line.length >= 70 && line.length <= 320) ?? ""
+  const summarySection = sectionLines(lines, /summary|objective/i).join(" ").replace(/\s+/g, " ").trim()
+  const summary = (summarySection || lines.find(line => line.length >= 70 && line.length <= 320) || "").slice(0, 600)
+  const educationSection = sectionLines(lines, /education/i)
+  const education = (educationSection.filter(line => !/^\d{4}\s*[-\u2013]?\s*\d{4}$/.test(line)).slice(0, 2).join(", ") ||
+    lines.find(line => /(b\.?tech|b\.?e\.?|bca|mca|bachelor|master|university|institute|college)/i.test(line)) || "").slice(0, 300)
+  const locationMatch = clean.match(/\b(Bengaluru|Bangalore|Gurugram|Gurgaon|Delhi|Noida|Mumbai|Pune|Hyderabad|Chennai|Kolkata|Ahmedabad|Jaipur|Jodhpur|Remote)(?:,\s*([A-Za-z ]+?))?(?=\s*(?:\(|\||\n|$))/i)
+  const location = locationMatch ? [locationMatch[1], locationMatch[2]?.trim()].filter(Boolean).join(", ") : ""
+  // Skills printed in the skills section first (exact resume wording),
+  // then anything else the alias scan finds in the whole text.
+  const printedSkills = sectionLines(lines, /skills/i)
+    .flatMap(line => line.replace(/^[^:]{0,30}:/, "").split(/[,;|]/))
+    .map(item => item.replace(/\([^)]*\)/g, "").trim())
+    .filter(item => item.length >= 2 && item.length <= 40)
+  const skills = uniqueSkills([...printedSkills, ...extractSkills(clean)]).slice(0, 40)
   return {
     ...emptyProfile,
     name: nameCandidate,
@@ -156,10 +205,10 @@ export function parseResumeText(text: string, fileName = ""): CandidateProfile {
     email,
     phone,
     location,
-    yearsExperience: years ? Number(years[1]) : null,
-    skills: extractSkills(clean),
+    yearsExperience: years ? Number(years[1]) : experienceYears(lines),
+    skills,
     links,
-    summary: summaryLine,
+    summary,
     education,
     resumeFileName: fileName,
     resumeText: clean.slice(0, 60000),
