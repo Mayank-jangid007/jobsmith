@@ -150,8 +150,8 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
           = (now() AT TIME ZONE 'Asia/Kolkata')::date
       ), inserted AS (
         INSERT INTO application_run
-          (id, "userId", "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills)
-        SELECT id, ${userId}, "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills
+          (id, "userId", "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills, priority)
+        SELECT id, ${userId}, "jobKey", "jobId", source, slug, "externalId", company, title, location, "applyUrl", skills, 10
         FROM fresh WHERE ${entitlement.demo ? 9999 : PAID_DAILY_CAP} >= (SELECT used + fresh FROM counts)
         ON CONFLICT DO NOTHING RETURNING id, "jobId", company, title, location, "applyUrl", status
       )

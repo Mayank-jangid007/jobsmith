@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
-import { paidAnswerProvider } from "@jobsmith/answers"
+import { paidAnswerProvider, preparedAnswers } from "@jobsmith/answers"
+import { tailoredResumePdf } from "./tailor.ts"
 import { paidResumeProvider } from "@jobsmith/resume"
 import { apply, type Dependencies } from "./index.ts"
 
@@ -35,7 +36,20 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
   const resumeBytes = profile.resumeData
     ? Buffer.from(profile.resumeData.replace(/^data:[^;]+;base64,/, ""), "base64")
     : Buffer.alloc(0)
-  const resume = resumeBytes.length
+  // Advance: per-job tailored resume built on this agent server
+  // (JD skills first, headline = role, no invented skills). Any
+  // failure falls back to the original uploaded resume.
+  let tailored: Uint8Array | null = null
+  try {
+    if (profile.name || profile.skills?.length)
+      tailored = await tailoredResumePdf(profile, run)
+  } catch { tailored = null }
+  const resume = tailored?.length
+    ? paidResumeProvider({ userId: run.userId, file: {
+        name: "Mayank_Jangid_Resume.pdf", mediaType: "application/pdf",
+        bytes: Buffer.from(tailored),
+      } })
+    : resumeBytes.length
     ? paidResumeProvider({ userId: run.userId, file: {
         name: (profile.resumeFileName || "resume.pdf").replace(/[/\\]/g, "-"),
         mediaType: profile.resumeMediaType || "application/pdf",
@@ -71,7 +85,7 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
       targetRoles: profile.targetRoles ?? [], preferredCities: profile.preferredCities ?? [],
       workMode: profile.workMode || undefined,
     },
-    saved: claimed.savedAnswers ?? [],
+    saved: [...(claimed.savedAnswers ?? []), ...preparedAnswers(profile).map(a => ({ userId: run.userId, ...a }))],
   }, {
     tracker, ...offline, askUser,
     onEvent: (step, label, detail, screenshot) =>

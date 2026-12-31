@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { and, asc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm"
 import { nextUserJob, secretMatches } from "../../../../lib/paid/logic"
 import { cleanActiveRunIds, LEASE_STALE_MS } from "../../../../lib/paid/lease"
 import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers } from "../../../../lib/paid/server"
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
     .where(and(eq(runs.status, "queued"), eq(subscriptions.plan, "paid"), eq(subscriptions.status, "active"),
       or(ne(subscriptions.provider, "demo"), demoPaymentReady() ? gt(subscriptions.currentPeriodEnd, new Date()) : undefined),
       or(isNull(subscriptions.currentPeriodEnd), gt(subscriptions.currentPeriodEnd, new Date()))))
-    .orderBy(asc(runs.createdAt), asc(runs.id))
+    .orderBy(desc(runs.priority), asc(runs.createdAt), asc(runs.id))
   const run = nextUserJob(queued, [...busy.map((row: { userId: string }) => row.userId), ...(body.busy ?? [])])
   if (run) {
     const entitlement = await entitlementFor(run.userId)

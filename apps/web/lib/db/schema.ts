@@ -121,6 +121,7 @@ export const applicationRuns = pgTable("application_run", {
   location: text("location").notNull(), applyUrl: text("applyUrl").notNull(),
   skills: jsonb("skills").$type<string[]>().notNull().default([]),
   status: text("status").notNull().default("queued"),
+  priority: integer("priority").notNull().default(0),
   stopReason: text("stopReason"), pendingQuestion: text("pendingQuestion"),
   proof: jsonb("proof").$type<Record<string, unknown> | null>(),
   activity: jsonb("activity").$type<ActivityEvent[]>().notNull().default([]),
