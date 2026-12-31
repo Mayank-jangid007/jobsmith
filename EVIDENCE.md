@@ -1949,3 +1949,6 @@ production build pass. Live refresh count recorded after deploy.
 - UI: Clear all details (confirm ke saath), saved state me light
   "✓ Saved · Edit profile", koi change ho to solid Save profile.
 - Tests: 225 total, 162 pass, 63 skip, 0 fail. Typecheck + build pass.
+- Refresh persist: upload ke turant baad unsaved draft browser me save,
+  refresh par wahi resume restore (purana account resume nahi), status
+  me "Restored your unsaved resume" aur Save button active.

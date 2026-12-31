@@ -39,6 +39,12 @@ function splitLinks(links: string[]) {
 
 const storageKey = "jobsmith.profile.v1"
 
+// Compare/save snapshots without the resume file bytes.
+function snapshotOf(value: CandidateProfile) {
+  const { resumeData: _resumeData, ...rest } = value
+  return JSON.stringify(rest)
+}
+
 export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
   jobs: Listing[]; initialNow: number; signedIn: boolean; initialProfile: CandidateProfile | null
 }) {
@@ -50,20 +56,23 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
   // Snapshot of the last saved profile: button reads Edit (light) while the
   // form matches it, and Save profile (solid) as soon as anything changes.
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(
-    initialProfile ? JSON.stringify(initialProfile) : null)
-  const dirty = savedSnapshot === null || JSON.stringify(profile) !== savedSnapshot
+    initialProfile ? snapshotOf(initialProfile) : null)
+  const dirty = savedSnapshot === null || snapshotOf(profile) !== savedSnapshot
 
   useEffect(() => {
     if (!signedIn) {
       try { localStorage.removeItem(storageKey) } catch { /* ignore */ }
       setProfile(emptyProfile); return
     }
-    if (initialProfile) return
     try {
       const raw = localStorage.getItem(storageKey)
       if (raw) {
         const loaded = { ...emptyProfile, ...JSON.parse(raw) }
-        setProfile(loaded); setSavedSnapshot(JSON.stringify(loaded))
+        setProfile(loaded)
+        if (!initialProfile) setSavedSnapshot(snapshotOf(loaded))
+        else if (snapshotOf(loaded) !== snapshotOf(initialProfile)) {
+          setStatus("Restored your unsaved resume from this browser. Check the fields, then Save profile.")
+        }
       }
     } catch { /* browsing still works without storage */ }
   }, [initialProfile, signedIn])
@@ -88,15 +97,22 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
       const response = await fetch("/api/profile/parse", { method: "POST", body: form })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Could not parse resume")
-      setProfile(current => ({ ...current, ...data.profile,
-        targetRoles: current.targetRoles, preferredCities: current.preferredCities,
-        workMode: current.workMode, expectedCtc: current.expectedCtc,
-        availability: current.availability, workAuthorization: current.workAuthorization,
-        sponsorshipRequired: current.sponsorshipRequired,
-        willingToRelocate: current.willingToRelocate, noticePeriod: current.noticePeriod,
-        currentCtc: current.currentCtc, gender: current.gender,
-        disabilityStatus: current.disabilityStatus, veteranStatus: current.veteranStatus }))
-      setSavedSnapshot(null)
+      const next: CandidateProfile = { ...profile, ...data.profile,
+        targetRoles: profile.targetRoles, preferredCities: profile.preferredCities,
+        workMode: profile.workMode, expectedCtc: profile.expectedCtc,
+        availability: profile.availability, workAuthorization: profile.workAuthorization,
+        sponsorshipRequired: profile.sponsorshipRequired,
+        willingToRelocate: profile.willingToRelocate, noticePeriod: profile.noticePeriod,
+        currentCtc: profile.currentCtc, gender: profile.gender,
+        disabilityStatus: profile.disabilityStatus, veteranStatus: profile.veteranStatus }
+      setProfile(next)
+      // Persist the unsaved draft so a refresh keeps this resume, not the
+      // older account one. Resume bytes ride along when they fit storage.
+      try { localStorage.setItem(storageKey, JSON.stringify(next)) }
+      catch {
+        try { const { resumeData: _d, ...rest } = next; localStorage.setItem(storageKey, JSON.stringify(rest)) } catch { /* ignore */ }
+      }
+      setSavedSnapshot(initialProfile ? snapshotOf(initialProfile) : null)
       setStatus(`Parsed with ${data.parser === "local" ? "the built-in parser" : "Gemini + built-in parser"}. Check every field, then Save profile.`)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not parse resume")
@@ -107,7 +123,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
     setBusy(true)
     try { const { resumeData: _resumeData, ...localProfile } = profile; localStorage.setItem(storageKey, JSON.stringify(localProfile)) } catch { /* ignore */ }
     if (!signedIn) {
-      setSavedSnapshot(JSON.stringify(profile))
+      setSavedSnapshot(snapshotOf(profile))
       setStatus("Saved profile details in this browser. Sign in and upload the file again to save your resume to your account.")
       setBusy(false); return
     }
@@ -118,7 +134,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sanitizeProfile(profile)),
       })
       const data = await response.json()
-      if (response.ok) setSavedSnapshot(JSON.stringify(profile))
+      if (response.ok) setSavedSnapshot(snapshotOf(profile))
       setStatus(response.ok ? "Profile saved to your account. Matched jobs are re-scored — open See matched jobs and review jobs for the Paid agent."
         : `${data.error || "Could not save profile"}${data.detail ? ` (${data.detail})` : ""}. Your copy is saved in this browser.`)
     } catch { setStatus("Could not reach profile storage. Your copy is saved in this browser.") }
