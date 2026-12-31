@@ -550,6 +550,8 @@ for (const [description, kind, extra] of [
       e.screenshot.length < 900_000), "screenshot proof for " + description)
     if (kind === "question") assert.deepEqual(proof.pending, {
       kind: "question", text: "Preferred shift?", options: ["Day", "Night"],
+      type: "select-one",
+      questions: [{ text: "Preferred shift?", options: ["Day", "Night"], type: "select-one" }],
     })
     assert.deepEqual(tracker.history(key), [proof])
     assert.deepEqual(submissions, [])
@@ -735,7 +737,8 @@ test("controlled local multipart form pauses, resumes and records the confirmati
   const form = { ...request, profile: { ...request.profile, phone: "5550100" }, saved: [] }
   const paused = await apply(form, deps)
   assert.equal(paused.state, "paused")
-  assert.deepEqual(paused.pending, { kind: "question", text: "Preferred shift?" })
+  assert.deepEqual(paused.pending, { kind: "question", text: "Preferred shift?", type: "text",
+    questions: [{ text: "Preferred shift?", type: "text" }] })
   assert.equal(posts.length, 0)
   const proof = await apply({ ...form, saved: [{ userId: key.userId, question: paused.pending.text, value: "Day" }] }, deps)
   assert.equal(proof.state, "submitted")
@@ -802,7 +805,8 @@ test("controlled queue goes from matched resume through a question to one confir
   await cycle()
   assert.equal(posts.length, 0)
   const question = "Preferred shift?"
-  const paused = { state: "paused", pending: { kind: "question", text: question, options: ["Day", "Night"] } }
+  const paused = { state: "paused", pending: { kind: "question", text: question, options: ["Day", "Night"],
+    type: "select-one", questions: [{ text: question, options: ["Day", "Night"], type: "select-one" }] } }
   assert.deepEqual(history, [paused])
   const answer = screeningAnswer({ status: "paused", stopReason: "question", pendingQuestion: question, proof: history[0] }, question, "Night")
   assert.ok(answer)
@@ -827,7 +831,8 @@ test("closed Yes/No combobox does not inherit phone-country options", async t =>
       <input role="combobox" aria-haspopup="listbox" required></label>`)
   const proof = await apply(request, deps)
   assert.equal(proof.state, "paused")
-  assert.deepEqual(proof.pending, { kind: "question", text: "Do you have relatives here?" })
+  assert.deepEqual(proof.pending, { kind: "question", text: "Do you have relatives here?",
+    type: "combobox", questions: [{ text: "Do you have relatives here?", type: "combobox" }] })
   assert.deepEqual(submissions, [])
 })
 
@@ -880,6 +885,7 @@ test("Select... placeholder combobox asks exact question with exact options (Tas
   const proof = await apply(request, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
   assert.deepEqual(asked, [{ text: "Are you legally authorized to work in the US?",
+    type: "combobox",
     options: ["Yes, I am authorized", "No, I need sponsorship"] }])
   assert.deepEqual(submissions, ["No, I need sponsorship"])
 })
@@ -1736,7 +1742,7 @@ test("captcha appears: agent stops at once, screenshot proof, nothing submitted 
   assert.ok(Date.now() - started < 20_000, "agent must stop, not hold the page open")
   assert.equal(proof.state, "paused", JSON.stringify(proof))
   assert.equal(proof.state === "paused" && proof.pending.kind, "captcha")
-  assert.match(proof.state === "paused" ? proof.pending.text : "", /Open the official form/)
+  assert.match(proof.state === "paused" ? proof.pending.text : "", /Complete the CAPTCHA on the company board/)
   assert.equal(submissions.length, 0)
   assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join(" | "))
   assert.ok(!events.some(e => e.startsWith("takeover ")), events.join(" | "))

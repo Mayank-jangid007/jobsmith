@@ -829,7 +829,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (const { field, i } of order) {
     if (only && !only.has(i)) continue
     const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
-    if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
+    // A conditional field appearing mid-fill (sponsorship Yes reveals
+    // visa type) is not a pause: keep filling planned fields and let
+    // the conditional scan below collect it into the one question batch.
+    if (check.kind === "paused" && !(check.pending.kind === "question" &&
+        !initial.form.fields.some(f => f.text === check.pending.text)))
+      return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     // The DOM shifts while filling (intl-tel-input removes its search
     // box after a country pick, resume parsing inserts controls), so
@@ -1149,10 +1154,23 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // value parts that are board options are picked one by one. A
       // single pick on a select-three field fails board validation.
       const parts = value.split(",").map(s => s.trim()).filter(Boolean)
-      const multi = parts.length > 1 &&
-        (!field.options?.length || parts.filter(part =>
-          field.options!.some(o => norm(o) === norm(part))).length >= 2)
-      if (multi) {
+      // A comma inside ONE board option ("No, I need sponsorship") is
+      // not a multi-select: when the whole value is itself an option,
+      // or options are unknown (closed combobox), pick the whole value
+      // first. Splitting it picked fragments and left the field blank
+      // at pre-submit verify (Robinhood-shaped fixture, Task 86).
+      // Closed comboboxes carry no options in inspect(): read this
+      // field's own menu before deciding, so "React, Node.js" (skills
+      // multi) and "No, I need sponsorship" (one option) split right.
+      const boardOptions = field.options?.length ? field.options
+        : parts.length > 1 ? await readComboboxOptions(field) : []
+      const wholeIsOption = boardOptions.some(o => norm(o) === norm(value))
+      const multi = parts.length > 1 && !wholeIsOption &&
+        (boardOptions.length
+          ? parts.filter(part =>
+              boardOptions.some(o => norm(o) === norm(part))).length >= 2
+          : true)
+      const pickMulti = async () => {
         // Skills multi-select: pick each provided skill; boards that lack
         // one skill option must not lose the rest. Zero picked = failure.
         let pickedCount = 0
@@ -1161,8 +1179,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         deps.onEvent?.("diagnostic", "Multi-select check",
           field.text + ": picked " + pickedCount + " of " + parts.length +
           ", selected \"" + (await selectedText()) + "\"")
-        if (!pickedCount) throw new Error("no combobox option matched: " + field.text)
-      } else if (!await pickOne(value)) {
+        return pickedCount
+      }
+      if (multi) {
+        if (!await pickMulti()) throw new Error("no combobox option matched: " + field.text)
+      } else if (!await pickOne(value) &&
+          // Options were unknown, so whole-value was a guess: a real
+          // multi-select (skills) still gets its per-part picks.
+          !(parts.length > 1 && await pickMulti())) {
         // Never fall back to the first option or blind Enter: a wrong
         // country/city is worse than an exact failure the user can retry.
         throw new Error("combobox option not selected: " + field.text)
@@ -1317,7 +1341,31 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     const now = await page.evaluate(inspect, { url: page.url(), allowCaptcha: false })
       .catch(() => null)
     if (now?.kind !== "ready") break
-    const fresh = now.form.fields.filter((f, at) => f.required && !now.values[at] &&
+    // Also catch a field that was in the first scan hidden/optional and
+    // only became required after an earlier answer (visa type): it is
+    // already in initial.form, so the new-field filter alone missed it
+    // and the pre-submit inspect paused on it instead of asking once.
+    const emptyShown = (at: number) => !now.values[at] ||
+      /^(?:choose|select|please select|select\.\.\.)$/i.test(now.values[at]!.trim())
+    const becameRequired = now.form.fields.filter((f, at) => f.required && emptyShown(at) &&
+      initial.form.fields.some((old, i) => old.text === f.text && old.type === f.type &&
+        !values[i] && !unknownIdx.includes(i)))
+    for (const field of becameRequired) {
+      const at = initial.form.fields.findIndex(old => old.text === field.text && old.type === field.type)
+      initial.form.fields[at] = { ...initial.form.fields[at]!, required: true,
+        ...(field.options && { options: field.options }) }
+      const question = { text: field.text, ...(field.options && { options: field.options }) }
+      const answer = await deps.answer(profile, personal, job, question)
+      if (answer.kind === "answer" && answer.value.trim() &&
+          (!field.options || field.options.includes(answer.value))) {
+        values[at] = normalizeFieldValue(field.type, answer.value)
+        sources[at] = answer.source === "saved" ? "your saved answer" : "your profile"
+        await fillIndices(new Set([at]))
+      } else {
+        unknowns.push({ ...question, type: field.type }); unknownIdx.push(at)
+      }
+    }
+    const fresh = now.form.fields.filter((f, at) => f.required && emptyShown(at) &&
       !initial.form.fields.some(old => old.text === f.text && old.type === f.type))
     if (!fresh.length) break
     const fillNow: number[] = []

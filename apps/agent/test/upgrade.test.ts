@@ -62,8 +62,12 @@ test("widget zoo + dry-run with real browser", async (t) => {
   try { ({ chromium } = await import("playwright")); }
   catch { return t.skip("playwright unavailable"); }
   let browser;
-  try { browser = await chromium.launch(); }
-  catch { return t.skip("chromium not installed"); }
+  try { browser = await chromium.launch({
+    executablePath: process.env.TEST_CHROMIUM_EXECUTABLE || undefined }); }
+  catch (error) {
+    if (process.env.GITHUB_ACTIONS === "true" || process.env.REQUIRE_PLAYWRIGHT === "true") throw error;
+    return t.skip("chromium not installed");
+  }
   const { scanPage } = await import("../src/scan/scan.ts");
   const { installDryRunGuard } = await import("../src/state/jobState.ts");
   const page = await browser.newPage();

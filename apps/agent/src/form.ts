@@ -365,8 +365,15 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Board validation errors render inside the label after a failed
     // submit; keeping them renamed the field ("Expected salaryPlease
     // enter a valid number") and the resubmit paused as a new question.
+    // React-select's chosen value / placeholder inside the container is
+    // the ANSWER, not the question: keeping it renamed the field to
+    // "No, I need sponsorship" after a correct pick, so pre-submit
+    // verify could not find the question and paused forever.
     copy.querySelectorAll("style, script, input, textarea, select, svg, " +
-      '[role="alert"], [class*="error" i], [class*="invalid" i]').forEach(child => child.remove())
+      '[role="alert"], [class*="error" i], [class*="invalid" i], ' +
+      "[class*='singleValue' i], [class*='single-value' i], " +
+      "[class*='multiValue' i], [class*='multi-value' i], " +
+      "[class*='placeholder' i]").forEach(child => child.remove())
     return copy.textContent ?? undefined
   }
   for (const [index, control] of controls.entries()) {
@@ -443,6 +450,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
         let prevEl = node?.previousElementSibling
         for (let hops = 0; hops < 3 && prevEl; hops++) {
           if (prevEl.querySelector("input, textarea, select")) break
+          // React-select's single-value/placeholder sibling is the
+          // chosen answer, never the question (see textOf above).
+          if (prevEl.matches("[class*='singleValue' i], [class*='single-value' i], " +
+              "[class*='multiValue' i], [class*='multi-value' i], [class*='placeholder' i]")) {
+            prevEl = prevEl.previousElementSibling; continue
+          }
           const prev = stripWeak(clean(textOf(prevEl)))
           if (prev && prev.length >= 3 && prev.length <= 200) return prev
           prevEl = prevEl.previousElementSibling
