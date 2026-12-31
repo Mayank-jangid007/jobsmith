@@ -2015,8 +2015,9 @@ production build pass. Live refresh count recorded after deploy.
   (job, company, link host, exact reason, "did not open this link")
   and emits it as the screenshot event before every pre-browser
   reject - the unapproved link itself is never visited. Tracker:
-  unapprovedUrl() hides instruction box + Retry, shows "no answer
-  needed" + Open official form. Screenshot caption generic.
+  unapprovedUrl() hides instruction box, shows "no answer needed"
+  + Open official form; Retry stays so old stuck entries re-run
+  through the now-followed link. Screenshot caption generic.
 - Regression tests: agent unapproved stop = exact reason + screenshot
   event (browser test, skips without Chromium); web unapprovedUrl.
 - Tests: typecheck pass, 231 total 165 pass 0 fail 66 skip, build pass.

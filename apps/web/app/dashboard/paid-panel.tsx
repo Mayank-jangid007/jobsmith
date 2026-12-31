@@ -426,7 +426,7 @@ export function PaidPanel() {
               {(run.stopReason || run.proof?.reason) && <p className="mt-2 text-sm text-amber-300">{run.pendingQuestion || run.stopReason || run.proof?.reason}</p>}
               {unapprovedUrl(run) && (
                 <div className="mt-3 rounded-xl border border-amber-400/50 p-3" role="alert">
-                  <p className="text-sm text-amber-100/90">No answer is needed here — an instruction cannot change this job&apos;s link. Apply yourself on the official form, or remove this job from the tracker.</p>
+                  <p className="text-sm text-amber-100/90">No answer is needed here — an instruction cannot change this job&apos;s link. Press Retry agent below and it will open this link and apply, or apply yourself on the official form.</p>
                   <a className="secondary mt-2 inline-block px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
                 </div>
               )}
@@ -565,7 +565,7 @@ export function PaidPanel() {
                     <button className="secondary px-4 py-2 disabled:opacity-60" disabled={busy} onClick={() => stopRun(run)}>Stop agent</button>
                   )}
                   <div className="flex items-center">
-                    {["failed","paused"].includes(run.status) && !unapprovedUrl(run) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
+                    {["failed","paused"].includes(run.status) && !["captcha","login"].includes(run.stopReason ?? "") && <button className="mr-4 text-sm text-emerald-300 underline disabled:opacity-60" disabled={busy} onClick={() => retryRun(run)}>Retry agent</button>}
                     <button className="text-sm text-red-300 underline disabled:opacity-60" disabled={busy} onClick={() => removeRun(run)}>
                       {confirmRemove === run.id ? "Confirm remove — delete this entry" : "Remove from tracker"}
                     </button>
