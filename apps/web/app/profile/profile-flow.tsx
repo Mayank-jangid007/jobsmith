@@ -9,6 +9,34 @@ import {
   emptyProfile, sanitizeProfile, scoreJob, splitList, type CandidateProfile,
 } from "../../lib/profile/profile"
 
+
+// Raw text is kept locally so trailing commas/spaces survive typing;
+// the profile only receives the split list.
+function ListInput({ label, value, placeholder, onChange }: {
+  label: string; value: string[]; placeholder?: string; onChange: (next: string[]) => void
+}) {
+  const [raw, setRaw] = useState(value.join(", "))
+  const joined = value.join(", ")
+  useEffect(() => {
+    // Sync only when the list changed outside this input (resume parse / load).
+    if (splitList(raw).join(", ") !== joined) setRaw(joined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined])
+  return (
+    <label className="text-sm text-neutral-300">{label}
+      <input className="field" value={raw} placeholder={placeholder}
+        onChange={event => { setRaw(event.target.value); onChange(splitList(event.target.value)) }} />
+    </label>
+  )
+}
+
+function splitLinks(links: string[]) {
+  const github = links.find(l => /github\.com/i.test(l)) ?? ""
+  const linkedin = links.find(l => /linkedin\.com/i.test(l)) ?? ""
+  const other = links.filter(l => l !== github && l !== linkedin)
+  return { github, linkedin, other }
+}
+
 const storageKey = "jobsmith.profile.v1"
 
 export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
@@ -91,12 +119,15 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         onChange={event => update({ [key]: event.target.value } as Partial<CandidateProfile>)} />
     </label>
   )
-  const listField = (label: string, key: "skills" | "links" | "targetRoles" | "preferredCities", placeholder = "") => (
-    <label className="text-sm text-neutral-300">{label}
-      <input className="field" value={profile[key].join(", ")} placeholder={placeholder}
-        onChange={event => update({ [key]: splitList(event.target.value) })} />
-    </label>
+  const listField = (label: string, key: "skills" | "targetRoles" | "preferredCities", placeholder = "") => (
+    <ListInput key={key} label={label} value={profile[key]} placeholder={placeholder}
+      onChange={next => update({ [key]: next })} />
   )
+  const linkParts = splitLinks(profile.links)
+  const setLinkPart = (part: "github" | "linkedin" | "other", value: string | string[]) => {
+    const next = { ...linkParts, [part]: value }
+    update({ links: [next.github, next.linkedin, ...next.other].map(l => l.trim()).filter(Boolean) })
+  }
 
   const selectField = (label: string, key: keyof CandidateProfile, options: string[]) => (
     <label className="text-sm text-neutral-300">{label}
@@ -145,7 +176,19 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
           </div>
           <div className="mt-4 grid gap-4">
             {listField("Skills", "skills", "React, TypeScript, Node.js")}
-            {listField("Links", "links", "github.com/you, linkedin.com/in/you")}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="text-sm text-neutral-300">GitHub
+                <input className="field" value={linkParts.github} placeholder="github.com/you"
+                  onChange={event => setLinkPart("github", event.target.value)} />
+              </label>
+              <label className="text-sm text-neutral-300">LinkedIn
+                <input className="field" value={linkParts.linkedin} placeholder="linkedin.com/in/you"
+                  onChange={event => setLinkPart("linkedin", event.target.value)} />
+              </label>
+            </div>
+            <ListInput label="Portfolio / project links" value={linkParts.other}
+              placeholder="splitza.in, your-project.vercel.app"
+              onChange={next => setLinkPart("other", next)} />
             {field("Education", "education")}
             <label className="text-sm text-neutral-300">Summary
               <textarea className="field h-28 py-3" value={profile.summary}
