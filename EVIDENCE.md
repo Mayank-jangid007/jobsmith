@@ -1972,3 +1972,27 @@ production build pass. Live refresh count recorded after deploy.
   base64) + clipped fallback, tracker paused/failed/unconfirmed
   card par screenshot proof box upar.
 - Tests: typecheck pass, 225 total 162 pass 0 fail 63 skip, build pass.
+
+## 2026-12-31 - Task 96: edge cases - newsletter decoy, Apply again, cookie overlay, multi-step gate
+- Live screenshots (Mayank): (1) footer "LATEST JOBS" newsletter email
+  box filled, "Invalid email address", real form behind "Apply again"
+  above; (2) description page + Apply again; (3) email+terms gate
+  covered by "Your Cookie Choices" ACCEPT/DECLINE popup, agent stalled.
+- Root causes: newsletter form scored as application (only email
+  input); Apply again not in click-through wording, one hop only;
+  cookie dismissal ran once at open and required cookie/consent
+  class/id on the container; Continue type=submit could score as
+  final submit; hidden form could be picked over the visible step.
+- Fix: non-application form filter (newsletter/subscribe/job-alert/
+  search wording or Subscribe button, no resume file), decoy controls
+  skipped in synthetic forms, hidden forms score -50, synthetic form
+  needs a visible email control, Apply/Apply again/I'm interested/
+  Start application click-through loop (3 hops) with overlay dismissal
+  each hop, dismissOverlays() by surrounding cookie/privacy text
+  (Decline > Close > Accept) at open/poll/hop/fill/Next, Next/Continue
+  excluded from submit scoring, Subscribe excluded from submit pool.
+- Regression tests: newsletter ignored + Apply again followed + ss;
+  cookie popup over email+terms gate declined, Continue multi-step,
+  final submit + ss. Chromium unavailable on this machine (download
+  failed), browser tests skip here as before.
+- Tests: typecheck pass, 227 total 162 pass 0 fail 65 skip, build pass.

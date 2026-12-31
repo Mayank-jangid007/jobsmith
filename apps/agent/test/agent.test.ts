@@ -1747,3 +1747,107 @@ test("captcha appears: agent stops at once, screenshot proof, nothing submitted 
   assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join(" | "))
   assert.ok(!events.some(e => e.startsWith("takeover ")), events.join(" | "))
 })
+
+test("newsletter email box ignored, Apply again followed to real form (Task 96)", async t => {
+  if (!await hasBrowser(t)) return
+  // 31 Dec 2026 screenshots: description page, "Apply again" button,
+  // footer "LATEST JOBS / Receive an email every week" + Subscribe.
+  // Agent filled the newsletter box ("Invalid email address") instead
+  // of following Apply again to the real form above.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <h1>Software Engineer</h1><p>Build products with us.</p>
+    <button id="again" type="button">Apply again</button>
+    <form id="app" method="post" style="display:none">${standard}
+      <button type="submit">Submit application</button></form>
+    <footer><h2>LATEST JOBS</h2>
+      <p>Receive an email every week with new jobs.</p>
+      <form id="news"><input id="news-email" type="email">
+      <button type="submit">Subscribe</button></form>
+      <p>By subscribing, you agree to our privacy policy and Terms</p>
+    </footer>
+    <script>
+      document.querySelector("#again").onclick = () => {
+        document.querySelector("#app").style.display = "block"
+        document.querySelector("#again").remove()
+      }
+      document.querySelector("#news").addEventListener("submit", event => {
+        event.preventDefault(); console.log("NEWSLETTER-SUBMITTED") })
+      document.querySelector("#app").addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#email").value,
+          document.querySelector("#news-email").value,
+          document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail, screenshot) =>
+    events.push(step + " " + label + " " + (detail ?? "") + (screenshot ? " [shot]" : ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions,
+    [JSON.stringify(["Sam Example", "sam@example.test", "", "resume.pdf"])])
+  assert.ok(events.some(e => e.includes("Apply button followed") && e.includes("Apply again")),
+    events.join("\n"))
+  assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join("\n"))
+})
+
+test("cookie popup over email+terms gate dismissed, multi-step continues (Task 96)", async t => {
+  if (!await hasBrowser(t)) return
+  // 31 Dec 2026 screenshot: "You don't need to have an account" email
+  // gate + "I agree with the terms and conditions" checkbox, covered
+  // by a "Your Cookie Choices" ACCEPT/DECLINE popup whose container
+  // has no cookie class/id. Agent stalled behind it. Continue is
+  // type=submit (multi-step), not the final submit.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <div id="gate">
+      <h1>You don't need to have an account</h1>
+      <form method="post">
+        <label>Email Address *<input id="email" type="email" required></label>
+        <label><input id="terms" type="checkbox" required>
+          I agree with the terms and conditions *</label>
+        <button type="submit" id="cont">Continue</button>
+      </form>
+    </div>
+    <form id="app" method="post" style="display:none">
+      <label>Full name *<input id="name" required></label>
+      <label>Resume<input id="cv" type="file" required></label>
+      <button type="submit">Submit application</button>
+    </form>
+    <div id="popup" style="position:fixed;inset:0;background:#fff;z-index:9">
+      <p>Your Cookie Choices. We use cookies to ensure the fast, reliable
+      and secure operation of this website. Click "Accept" to agree to
+      the related personal data processing activities.</p>
+      <button id="accept">ACCEPT</button><button id="decline">DECLINE</button>
+    </div>
+    <script>
+      const close = choice => () => {
+        console.log("COOKIE-" + choice)
+        document.querySelector("#popup").remove() }
+      document.querySelector("#accept").onclick = close("ACCEPT")
+      document.querySelector("#decline").onclick = close("DECLINE")
+      document.querySelector("#gate form").addEventListener("submit", event => {
+        event.preventDefault()
+        if (!document.querySelector("#email").value ||
+            !document.querySelector("#terms").checked) return
+        document.querySelector("#gate").style.display = "none"
+        document.querySelector("#app").style.display = "block"
+      })
+      document.querySelector("#app").addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([document.querySelector("#name").value,
+          document.querySelector("#cv").files[0].name]))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const events: string[] = []
+  deps.onEvent = (step, label, detail, screenshot) =>
+    events.push(step + " " + label + " " + (detail ?? "") + (screenshot ? " [shot]" : ""))
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(submissions,
+    ["COOKIE-DECLINE", JSON.stringify(["Sam Example", "resume.pdf"])])
+  assert.ok(events.some(e => e.includes("Overlay dismissed")), events.join("\n"))
+  assert.ok(events.some(e => e.startsWith("screenshot ") && e.includes("[shot]")), events.join("\n"))
+})

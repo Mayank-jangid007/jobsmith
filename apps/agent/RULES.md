@@ -689,3 +689,18 @@ regression test:
   resume file cannot travel in a URL and the user uploads it there
   (exact saved resume downloadable owner-only). Live takeover stays
   the fallback.
+- Decoy boxes + Apply again + overlays (Task 96, Mayank screenshots
+  31 Dec 2026): newsletter/job-alert/search forms ("LATEST JOBS -
+  Receive an email every week" + Subscribe) are never the application
+  and their email box is never filled, even when it is the only email
+  input on the page; footer/header/nav subscribe controls are decoys
+  in synthetic body-wide forms too. A hidden (display:none) form is
+  not the form on screen. When no application form is visible, follow
+  Apply / Apply again / I'm interested / Start application (up to 3
+  hops: description -> Apply again -> email+terms gate -> form).
+  Cookie/consent/newsletter overlays are dismissed at every stage
+  (open, SPA poll, after Apply hop, before filling, before Next),
+  matching by surrounding cookie/privacy text, not only container
+  class/id; Decline/Reject first, then Close, then Accept. Multi-step
+  Next/Continue (even type=submit) is never the final submit.
+  Every outcome still leaves screenshot proof.

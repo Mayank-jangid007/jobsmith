@@ -218,7 +218,36 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   // Lever/Greenhouse pages carry extra forms (search, LinkedIn apply, EEO).
   // Pick the application form: the one with an email/resume field and the
   // most controls, instead of requiring exactly one form on the page.
+  // Newsletter / job-alert / search boxes are NOT the application
+  // (31 Dec 2026 screenshot: "LATEST JOBS - Receive an email every
+  // week" + Subscribe in the footer was picked as the form because it
+  // held the only email input, the agent typed the candidate email
+  // there and the board said "Invalid email address" - while the real
+  // form sat behind an "Apply again" button above). A form whose own
+  // wording/button says subscribe/newsletter/job alerts/search, with
+  // no resume file and no name field, can never be the application.
+  const nonApplication = (candidate: HTMLFormElement) => {
+    const text = (candidate.textContent ?? "").replace(/\s+/g, " ")
+    const identity = candidate.id + " " + candidate.className + " " +
+      (candidate.getAttribute("action") ?? "")
+    const buttons = Array.from(candidate.querySelectorAll("button, input[type=submit]"))
+      .map(el => ((el as HTMLElement).innerText || (el as HTMLInputElement).value || "").trim())
+    const decoy = /newsletter|subscribe|job alerts?|latest jobs|email (?:me|alerts)|search jobs/i
+      .test(text + " " + identity) ||
+      buttons.some(b => /^(?:subscribe|sign up for (?:job )?alerts|search)$/i.test(b))
+    const real = !!candidate.querySelector('input[type="file"]') ||
+      /application-form|apply/i.test(identity)
+    return decoy && !real
+  }
   const score = (candidate: HTMLFormElement) => {
+    if (nonApplication(candidate)) return -100
+    // A display:none form is not the form on screen: boards keep the
+    // real application hidden behind Apply/Apply again, and keep the
+    // previous step's form hidden in a multi-step flow. Picking the
+    // hidden one planned a resume upload into an invisible form
+    // instead of following the Apply button (Task 96).
+    const rect = candidate.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return -50
     const controls = Array.from(candidate.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]"))
     let points = Math.min(controls.length, 8)
     if (candidate.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]')) points += 6
@@ -232,12 +261,19 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   // divs with no <form> element at all, so document.forms is empty even
   // though a live form is on screen. Fall back to the page itself when it
   // clearly holds an application (email + resume/name controls).
-  const pageControls = document.querySelectorAll("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]")
+  const decoyBox = (el: Element) => !!el.closest(
+    "footer, header, nav, [class*='newsletter' i], [id*='newsletter' i], " +
+    "[class*='subscribe' i], [id*='subscribe' i], [class*='job-alert' i], [id*='job-alert' i]")
+  const pageControls = Array.from(document.querySelectorAll(
+    "input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=checkbox], [role=switch]"))
+    .filter(el => !decoyBox(el))
   const ashbyLike = /ashbyhq\.com$/i.test(location.hostname) ||
     !!document.querySelector('[class*="ashby" i], [data-testid*="application" i]')
   if ((!form || score(form) < 6) && pageControls.length >= 3 &&
-      document.querySelector('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]') &&
-      (ashbyLike || document.querySelector('input[type="file"]'))) {
+      pageControls.some(el => { const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 &&
+          el.matches('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="email" i], input[aria-label*="email" i]') }) &&
+      (ashbyLike || pageControls.some(el => el.matches('input[type="file"]')))) {
     form = document.body as unknown as HTMLFormElement
   }
   if (!form || (form !== (document.body as unknown) && (score(form) < 6 ||
@@ -277,7 +313,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // never ours; an unowned button beside the form can be (Lever).
     if (!synthetic && owner && owner !== form) return []
     const text = submitText(el)
-    if (/linkedin|indeed|google|facebook|search|save|draft|sign in|log in/i.test(text)) return []
+    if (/linkedin|indeed|google|facebook|search|save|draft|sign in|log in|subscribe|newsletter|job alerts?/i.test(text)) return []
+    // Multi-step Next/Continue (often type=submit) is never the final
+    // submit: clicking it as submit ended email-gate steps as a fake
+    // submission attempt. It is handled as nextStep below.
+    if (/^(?:next|continue|save (?:and|&) continue|continue application|continue to (?:next step|application)|next step|proceed|proceed to apply)$/i.test(text)) return []
     // A plain link only counts with submit identity or a same-page
     // target; an "Apply" nav link to another page is not a submitter.
     const identity = [el.id, el.className, el.getAttribute("data-qa"),
@@ -288,7 +328,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       if (!samePage && !/submit/i.test(identity)) return []
     }
     let points = 0
-    if (/^(?:submit(?: (?:your |my )?application)?|apply(?: now| for this (?:job|role|position))?|send(?: (?:my|your))? application|complete application|finish application|submit application now)$/i.test(text)) points += 100
+    if (/^(?:submit(?: (?:your |my )?application)?|apply(?: now| again| for this (?:job|role|position))?|send(?: (?:my|your))? application|complete application|finish application|submit application now)$/i.test(text)) points += 100
     else if (/submit (?:your |my )?application/i.test(text)) points += 80
     else if (/\bsubmit\b/i.test(text)) points += 60
     else if (/apply (?:now|for this)/i.test(text)) points += 50
@@ -315,7 +355,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   const nextStep = !submit && pool.some(el => visibleEl(el) &&
     !((el as HTMLButtonElement).form && !synthetic &&
       (el as HTMLButtonElement).form !== form) &&
-    /^(?:next|continue|save and continue|continue application|next step|proceed)$/i
+    /^(?:next|continue|save (?:and|&) continue|continue application|continue to (?:next step|application)|next step|proceed|proceed to apply)$/i
       .test(submitText(el)))
   if (!submit && expected.values)
     return review(nextStep
@@ -408,6 +448,10 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
            .test((control.name||"")+" "+control.id+" "+
              (control.getAttribute("aria-label")??"")))) continue
     if (control.getAttribute("role")==="combobox" || control.getAttribute("aria-haspopup")==="listbox") type="combobox"
+    // Newsletter/subscribe/search decoy controls are never application
+    // fields, even inside a synthetic body-wide form (footer email box).
+    if (synthetic && decoyBox(control)) continue
+    if (type === "search") continue
     // Controls in other forms (search, LinkedIn apply) are not ours.
     if (!synthetic && !custom && control.form !== form) continue
     if (!synthetic && custom && !form.contains(control)) continue

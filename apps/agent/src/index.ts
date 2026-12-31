@@ -496,6 +496,56 @@ type Prepared =
       fillAnswered: (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
         Promise<number[] | null> }
 
+// Overlay dismissal (31 Dec 2026 screenshots): a cookie popup
+// ("Your Cookie Choices... ACCEPT / DECLINE") rendered over the
+// email+terms gate, and newsletter popups do the same - the agent
+// could not click the button underneath and stalled. The old code
+// ran once at page open and only matched containers whose class/id
+// said cookie/consent; this popup's container did not. Now: any
+// visible Accept/Decline/Reject button whose surrounding box talks
+// about cookies/consent/privacy counts, preference is Decline/Reject
+// then Close then Accept, and dismissal runs at every stage (open,
+// after Apply click-through, before filling, before Next) because
+// banners often appear seconds late or after a step change.
+// Never clicks a button inside the application form itself, and
+// never an "I agree" terms checkbox/button of the application.
+export async function dismissOverlays(page: Page, deps: Dependencies): Promise<boolean> {
+  const clicked = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll("button, a, [role=button]"))
+      .filter(el => { const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && !el.closest("form") })
+    const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim()
+    const banner = (el: Element) => {
+      if (el.closest('[class*="cookie" i], [id*="cookie" i], [class*="consent" i], ' +
+          '[id*="consent" i], [aria-label*="cookie" i], [class*="gdpr" i], [id*="gdpr" i]'))
+        return true
+      let node: Element | null = el
+      for (let depth = 0; depth < 5 && node?.parentElement; depth++) {
+        node = node.parentElement
+        const box = (node.textContent ?? "").replace(/\s+/g, " ")
+        if (box.length <= 1200 && /cookie|consent|privacy (?:policy|statement|choices)|we use cookies/i.test(box))
+          return true
+      }
+      return false
+    }
+    const pick = els.find(el => banner(el) &&
+        /^(?:reject(?: all)?|decline(?: all)?|only necessary|necessary only|essential only)$/i.test(text(el)))
+      ?? els.find(el => banner(el) && /^(?:close|dismiss|×|x|no thanks)$/i.test(text(el)))
+      ?? els.find(el => banner(el) &&
+        /^(?:accept(?: all)?(?: cookies)?|allow(?: all)?(?: cookies)?|got it|ok|agree)$/i.test(text(el)))
+      // Newsletter/job-alert popup covering the form: close it only.
+      ?? els.find(el => /^(?:close|dismiss|×|x|no thanks)$/i.test(text(el)) &&
+        !!el.closest('[class*="newsletter" i], [id*="newsletter" i], [class*="subscribe" i], ' +
+          '[id*="subscribe" i], [class*="popup" i], [class*="modal" i]') &&
+        /newsletter|subscribe|job alerts?/i.test(el.closest("div")?.textContent ?? ""))
+    if (pick) { (pick as HTMLElement).click(); return text(pick) }
+    return ""
+  }).catch(() => "")
+  if (clicked) deps.onEvent?.("diagnostic", "Overlay dismissed",
+    "Clicked \"" + clicked + "\" on a cookie/newsletter overlay covering the form.")
+  return !!clicked
+}
+
 async function prepare(page: Page, url: URL, request: Application, deps: Dependencies,
   stage = 1): Promise<Prepared> {
   // Boards intermittently fail the first navigation (net::ERR_FAILED from
@@ -519,23 +569,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Emit immediately: the SPA wait below can take ~30s, and emitting only
   // after it made the thread look like the pause came 1s after opening.
   deps.onEvent?.("form-opened", stage > 1 ? "Form step " + stage + " opened" : "Form opened", url.hostname)
-  // Cookie/consent banner overlaying the form intercepts fill clicks.
-  // Prefer Reject/Decline, then Close, then Accept-cookies only.
-  await page.evaluate(() => {
-    const els = Array.from(document.querySelectorAll("button, a, [role=button]"))
-      .filter(el => { const r = el.getBoundingClientRect()
-        return r.width > 0 && r.height > 0 })
-    const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim()
-    const banner = (el: Element) => !!el.closest(
-      '[class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i], [aria-label*="cookie" i]')
-    const pick = els.find(el => banner(el) && /^(?:reject(?: all)?|decline|only necessary|necessary only)$/i.test(text(el)))
-      ?? els.find(el => banner(el) && /^(?:close|dismiss|×|x)$/i.test(text(el)))
-      ?? els.find(el => banner(el) && /^(?:accept(?: all)?(?: cookies)?|allow(?: all)?(?: cookies)?|got it|i agree)$/i.test(text(el)))
-    if (pick) (pick as HTMLElement).click()
-    return !!pick
-  }).then(clicked => { if (clicked)
-    deps.onEvent?.("diagnostic", "Cookie banner dismissed", "form was covered by a consent banner") })
-    .catch(() => {})
+  await dismissOverlays(page, deps)
   // SPA boards (Greenhouse/Lever/Ashby/Headcount) render the form after load.
   // Poll the real inspection instead of one-shot selector waits: a selector
   // can match a shell/search control long before the application renders,
@@ -550,6 +584,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     // stop polling and open the embed instead of waiting 30s.
     if (await page.evaluate(() => !!document.querySelector("iframe[src]")).catch(() => false)) break
     await page.waitForTimeout(1_000)
+    await dismissOverlays(page, deps)
     initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
   }
   if (initial.kind === "paused" && /No application form|did not load/.test(initial.pending.text)) {
@@ -578,21 +613,37 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       }
     }
   }
-  if (initial.kind === "paused" && /No application form|submit button|did not load/.test(initial.pending.text)) {
-    // SmartRecruiters/Workable posting pages: form is behind I'm interested/Apply.
+  // Posting page before the form: the application sits behind an
+  // Apply / Apply again / I'm interested / Start application button
+  // (31 Dec 2026 screenshot: job description + "Apply again", footer
+  // newsletter box below - the agent must follow Apply again, never
+  // fill the newsletter email). Loop: description -> Apply again ->
+  // email+terms gate -> form can take more than one click-through.
+  for (let hop = 0; hop < 3 && initial.kind === "paused" &&
+       /No application form|submit button|did not load/.test(initial.pending.text); hop++) {
+    await dismissOverlays(page, deps)
     const clicked = await page.evaluate(() => {
-      const els = Array.from(document.querySelectorAll("a, button"))
-      const el = els.find(e => /^(i'?m interested|apply( now| for this job)?|apply for this (job|role|position))$/i.test((e.textContent ?? "").trim()))
-        ?? els.find(e => /oneclick|\/apply|application/i.test((e as HTMLAnchorElement).href ?? ""))
-      if (el) { (el as HTMLElement).click(); return true } return false
-    }).catch(() => false)
-    if (clicked) {
-      await page.waitForTimeout(3_000)
-      url = new URL(page.url())
+      const els = Array.from(document.querySelectorAll("a, button, [role=button]"))
+        .filter(el => { const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 })
+      const label = (el: Element) =>
+        ((el as HTMLElement).innerText || el.textContent || "").replace(/\s+/g, " ").trim()
+      const el = els.find(e => /^(?:i'?m interested|apply(?: now| again| for this (?:job|role|position))?|start (?:your )?application|begin application|continue application|apply externally)$/i.test(label(e)))
+        ?? els.find(e => /oneclick|\/apply(?:\/|$|\?)|application/i.test((e as HTMLAnchorElement).href ?? ""))
+      if (el) { (el as HTMLElement).click(); return label(el) || "apply link" }
+      return ""
+    }).catch(() => "")
+    if (!clicked) break
+    deps.onEvent?.("diagnostic", "Apply button followed",
+      "Clicked \"" + clicked + "\" to reach the application form.")
+    await page.waitForTimeout(3_000)
+    await dismissOverlays(page, deps)
+    url = new URL(page.url())
+    initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 20_000; w += 1_000) {
+      await page.waitForTimeout(1_000)
+      await dismissOverlays(page, deps)
       initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
-      for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" && transient.test(initial.pending.text) && w < 20_000; w += 1_000) {
-        await page.waitForTimeout(1_000); initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
-      }
     }
   }
   // Diagnostic thread event so a pause shows what the agent actually saw
@@ -832,6 +883,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     deferredIdx.push(i); deferredAsk.push(q)
   }
   const fillIndices = async (only: Set<number> | null): Promise<FillResult | null> => {
+  await dismissOverlays(page, deps)
   const order = initial.form.fields.map((field, i) => ({ field, i }))
     .sort((a, b) => Number(b.field.type === "file") - Number(a.field.type === "file"))
   for (const { field, i } of order) {
@@ -1537,12 +1589,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (stage >= 6) return { state: "paused", pending: { kind: "review",
       text: "This multi-step form did not reach a final submit step after " +
         stage + " steps. Nothing was submitted." } } as const
+    await dismissOverlays(page, deps)
     const clicked = await page.evaluate(() => {
       const els = Array.from(document.querySelectorAll(
         "button, input[type=button], input[type=submit], [role=button], a"))
         .filter(el => { const r = el.getBoundingClientRect()
           return r.width > 0 && r.height > 0 })
-      const el = els.find(e => /^(?:next|continue|save and continue|continue application|next step|proceed)$/i
+      const el = els.find(e => /^(?:next|continue|save (?:and|&) continue|continue application|continue to (?:next step|application)|next step|proceed|proceed to apply)$/i
         .test(((e as HTMLElement).innerText || (e as HTMLInputElement).value ||
           e.textContent || "").replace(/\s+/g, " ").trim()))
       if (el) { (el as HTMLElement).click(); return true }
