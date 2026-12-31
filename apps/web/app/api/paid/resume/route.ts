@@ -1,17 +1,26 @@
 import { NextResponse } from "next/server"
-import { eq } from "drizzle-orm"
-import { currentUser, profiles } from "../../../../lib/paid/server"
+import { and, eq } from "drizzle-orm"
+import { applicationRuns, currentUser, jobsTable, profiles } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { resumeDownload } from "../../../../lib/paid/prefill"
+import {
+  ensureTailoredResumeColumns, tailoredFileName, tailoredResumePdf,
+} from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 
-// Owner-only download of the exact saved resume, so the user can upload
-// it on the prefilled official form (a file cannot travel in a URL).
-export async function GET() {
+// Owner-only resume download.
+// With ?runId= (tracker stopped-run button): the TAILORED resume for
+// that run's job, generated once and stored on the run row — never
+// the original upload (31 Dec 2026).
+// Without runId: exact saved resume, used by the autofill extension
+// sync (a file cannot travel in a URL).
+export async function GET(request: Request) {
   const user = await currentUser()
   if (!user) return NextResponse.json({ error: "Sign in first" }, { status: 401 })
   const db = getDb()
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
+  const runId = new URL(request.url).searchParams.get("runId")
+  if (runId) return tailoredDownload(db, user, runId)
   const [profile] = await db.select({ resumeFileName: profiles.resumeFileName,
     resumeData: profiles.resumeData, resumeMediaType: profiles.resumeMediaType })
     .from(profiles).where(eq(profiles.userId, user.id)).limit(1)
@@ -19,9 +28,66 @@ export async function GET() {
   if (!file) return NextResponse.json(
     { error: "No saved resume on your profile. Upload it on the official form." },
     { status: 404 })
-  return new NextResponse(new Uint8Array(file.bytes), { headers: {
-    "content-type": file.mediaType,
-    "content-disposition": `attachment; filename="${file.fileName}"`,
+  return pdfResponse(file.bytes, file.fileName, file.mediaType)
+}
+
+function pdfResponse(bytes: Uint8Array, fileName: string,
+  mediaType = "application/pdf") {
+  return new NextResponse(new Uint8Array(bytes), { headers: {
+    "content-type": mediaType,
+    "content-disposition": `attachment; filename="${fileName}"`,
     "cache-control": "private, no-store",
   } })
+}
+
+async function tailoredDownload(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  user: { id: string; name?: string | null; email?: string | null },
+  runId: string) {
+  await ensureTailoredResumeColumns(db)
+  const [run] = await db.select({
+    id: applicationRuns.id, jobId: applicationRuns.jobId,
+    company: applicationRuns.company, title: applicationRuns.title,
+    skills: applicationRuns.skills,
+    tailoredResumeData: applicationRuns.tailoredResumeData,
+    tailoredResumeFileName: applicationRuns.tailoredResumeFileName,
+  }).from(applicationRuns)
+    .where(and(eq(applicationRuns.id, runId),
+      eq(applicationRuns.userId, user.id))).limit(1)
+  if (!run) return NextResponse.json(
+    { error: "Application not found." }, { status: 404 })
+  if (run.tailoredResumeData) {
+    const bytes = Buffer.from(run.tailoredResumeData, "base64")
+    if (bytes.length) return pdfResponse(bytes,
+      run.tailoredResumeFileName || "Resume.pdf")
+  }
+  const [profile] = await db.select({
+    name: profiles.name, email: profiles.email, phone: profiles.phone,
+    location: profiles.location, skills: profiles.skills,
+    links: profiles.links, summary: profiles.summary,
+    education: profiles.education,
+    yearsExperience: profiles.yearsExperience,
+    resumeText: profiles.resumeText,
+  }).from(profiles).where(eq(profiles.userId, user.id)).limit(1)
+  if (!profile || (!profile.name && !profile.skills?.length))
+    return NextResponse.json(
+      { error: "Save your profile first so the tailored resume can be built." },
+      { status: 404 })
+  const [job] = await db.select({ description: jobsTable.description })
+    .from(jobsTable).where(eq(jobsTable.id, run.jobId)).limit(1)
+    .catch(() => [undefined])
+  const tailorProfile = { ...profile,
+    name: profile.name || user.name, email: profile.email || user.email }
+  const tailorJob = { title: run.title, company: run.company,
+    skills: run.skills, description: job?.description ?? "" }
+  const bytes = await tailoredResumePdf(tailorProfile, tailorJob)
+  const fileName = tailoredFileName(tailorProfile, tailorJob)
+  // Store on the run so every later download is this exact tailored
+  // file. A store failure still returns the generated PDF.
+  await db.update(applicationRuns).set({
+    tailoredResumeData: Buffer.from(bytes).toString("base64"),
+    tailoredResumeFileName: fileName,
+  }).where(and(eq(applicationRuns.id, run.id),
+    eq(applicationRuns.userId, user.id))).catch(() => undefined)
+  return pdfResponse(bytes, fileName)
 }

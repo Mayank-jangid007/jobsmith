@@ -689,3 +689,20 @@ test("autofill extension: filled + submit on board origin (Task 92)", async () =
   assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50)
   assert.equal(zip.readUInt16LE(zip.length - 22 + 10), 3)
 })
+
+test("tailored resume download is per-job, JD skills first, real PDF", async () => {
+  const { orderSkills, tailoredFileName, tailoredResumePdf } =
+    await import("../lib/paid/tailored-resume.ts")
+  const profile = { name: "Mayank Jangid", email: "m@example.com",
+    skills: ["CSS", "React", "Node.js", "Python"],
+    summary: "Full stack developer.", education: "BCA" }
+  const job = { title: "Frontend Developer", company: "Hevo Data",
+    skills: ["React"], description: "We use Node.js daily." }
+  assert.deepEqual(orderSkills(profile.skills, job),
+    ["React", "Node.js", "CSS", "Python"])
+  assert.equal(tailoredFileName(profile, job),
+    "Mayank_Jangid_Resume_Hevo_Data.pdf")
+  const bytes = await tailoredResumePdf(profile, job)
+  assert.equal(Buffer.from(bytes.slice(0, 4)).toString(), "%PDF")
+  assert.ok(bytes.length > 500)
+})

@@ -7,6 +7,7 @@ import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 import { ensureWaitingColumns } from "../../../../lib/paid/activity"
+import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({})) as { workerId?: string; busy?: string[]; activeRunIds?: unknown; heartbeatOnly?: boolean }
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
+  await ensureTailoredResumeColumns(db)
   const workerId = String(body.workerId || "agent").slice(0, 80)
   const runs = applicationRuns
   // Lease renewal: the supervisor reports every run it is actively working

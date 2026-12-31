@@ -2112,3 +2112,15 @@ production build pass. Live refresh count recorded after deploy.
   (v1.1.0) for the all-sites match; tracker sync then happens on
   tracker open. Live proof is his next stopped run + official
   form open. Deploy via Vercel/Railway auto-deploy after push.
+
+## 31 Dec 2026 — Tailored resume download on stopped runs
+- Prompt: tracker captcha/stopped run par extension/bookmarklet ke
+  saath resume download bhi; download tailored resume hi ho us job
+  ke liye, original uploaded wala nahi; har run ke liye tailored
+  PDF generate/store karke wahi download do.
+- Result: "Download tailored resume" button in FilledFormLink ->
+  /api/paid/resume?runId= generates per-run tailored PDF (JD skills
+  first, headline = role, profile skills only) once, stores base64
+  + filename on application_run (migration 0009 + self-heal), later
+  downloads return stored file. Tracker poll strips PDF bytes.
+  No-runId path unchanged for extension sync.

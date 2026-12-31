@@ -8,6 +8,7 @@ import { checkoutMode, queueReady } from "../../../../lib/paid/readiness"
 import { ensureActivityColumn, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 import { autofillScript, prefilledApplyUrl } from "../../../../lib/paid/prefill"
+import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function GET(request: Request) {
   try { return await loadQueue(request) }
@@ -21,6 +22,7 @@ async function loadQueue(request: Request) {
   await ensureActivityColumn(db)
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
+  await ensureTailoredResumeColumns(db)
   const rows = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   // Filled-form autofill per run: owner's own profile + saved answers
   // as a bookmarklet for the official form (boards ignore URL
@@ -40,7 +42,8 @@ async function loadQueue(request: Request) {
   const autofillBookmarklet = profile ? autofillScript(
     { ...profile, email: profile.email || user.email,
       name: profile.name || user.name }, saved)?.bookmarklet ?? null : null
-  const runs = rows.map(run => ({ ...run,
+  // Strip the stored tailored PDF bytes: tracker polls must stay light.
+  const runs = rows.map(({ tailoredResumeData: _tailored, ...run }) => ({ ...run,
     prefilled: profile ? prefilledApplyUrl(run.applyUrl,
       { ...profile, email: profile.email || user.email, name: profile.name || user.name },
       saved) : null }))

@@ -4,6 +4,7 @@ import { applicationRuns, currentUser, profiles, savedAnswers }
   from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { autofillScript, resumeDownload } from "../../../../lib/paid/prefill"
+import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 import { filledFormCsp, framingAllowed, officialFormUrl,
   rewriteOfficialHtml } from "../../../../lib/paid/filled-form"
 export const runtime = "nodejs"
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
   const db = getDb()
   if (!db) return NextResponse.json(
     { error: "Database is not configured" }, { status: 503 })
+  await ensureTailoredResumeColumns(db)
   const runId = new URL(request.url).searchParams.get("runId") ?? ""
   const [run] = await db.select().from(applicationRuns)
     .where(and(eq(applicationRuns.id, runId),

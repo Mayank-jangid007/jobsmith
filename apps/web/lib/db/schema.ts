@@ -136,6 +136,11 @@ export const applicationRuns = pgTable("application_run", {
   waitingQuestion: jsonb("waitingQuestion").$type<{ text: string; options?: string[]; type?: string }[] | null>(),
   waitingAnswers: jsonb("waitingAnswers").$type<{ question: string; answer: string }[] | null>(),
   waitingUntil: timestamp("waitingUntil", { mode: "date" }),
+  // Tailored resume PDF for THIS run's job (base64), generated once
+  // and stored so the tracker download is the tailored file, never
+  // the original upload. Stripped from tracker poll responses.
+  tailoredResumeData: text("tailoredResumeData"),
+  tailoredResumeFileName: text("tailoredResumeFileName"),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 }, table => [

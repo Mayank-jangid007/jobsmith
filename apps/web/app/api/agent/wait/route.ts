@@ -5,6 +5,7 @@ import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { appendActivity, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { emailKindForOutcome, ensurePauseNotifiedColumn, notifyAgentEmail } from "../../../../lib/paid/notify"
+import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 
 // True resume-from-question (Mayank, 30 Dec 2026): the agent does NOT
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
+  await ensureTailoredResumeColumns(db)
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
   if (!runId || !workerId) return NextResponse.json({ error: "Valid runId and workerId are required" }, { status: 400 })

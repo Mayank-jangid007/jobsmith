@@ -66,8 +66,8 @@ function FilledFormLink({ run }: { run: Run }) {
         {prefilled.filledFormHere
           ? <>The official {prefilled.board} form opens inside Jobsmith with your
             details filled ({prefilled.fields.join(", ")}, plus saved answers
-            where the question matches) and your resume
-            {prefilled.resumeFileName ? ` (${prefilled.resumeFileName})` : ""} attached.
+            where the question matches). Download the tailored resume for
+            this job below and attach it on the form.
             Check every field, solve the CAPTCHA, then press the form's own
             submit button. Nothing is submitted until you do.</>
           : <>Open the official form ({prefilled.board}) in a new tab, then use
@@ -82,7 +82,7 @@ function FilledFormLink({ run }: { run: Run }) {
           {open ? "Close filled form" : "Open filled form"}</button>)}
         <a className="secondary px-4 py-2" href={prefilled.url}
           target="_blank" rel="noopener noreferrer">Open official form</a>
-        <a className="secondary px-4 py-2" href="/api/paid/resume">Download resume</a>
+        <a className="secondary px-4 py-2" href={`/api/paid/resume?runId=${encodeURIComponent(run.id)}`}>Download tailored resume</a>
       </div>
       {open && prefilled.filledFormHere && (
         <iframe title={`Filled official form for ${run.company} ${run.title}`}
@@ -127,8 +127,8 @@ function FilledFormLink({ run }: { run: Run }) {
             <li>On that empty form, click the <strong>Jobsmith autofill</strong>{" "}
               bookmark. Only then do the fields fill. A box on the form
               lists exactly what it filled — check every field.</li>
-            <li>Download your resume above and upload{" "}
-              {prefilled.resumeFileName ?? "it"} on that form yourself.</li>
+            <li>Download the tailored resume for this job above and
+              upload it on that form yourself.</li>
             <li>Solve the CAPTCHA and submit yourself. Autofill never submits.</li>
           </ol>
         </div>

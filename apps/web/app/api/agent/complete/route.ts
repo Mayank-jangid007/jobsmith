@@ -5,12 +5,14 @@ import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { emailKindForOutcome, ensurePauseNotifiedColumn, notifyAgentEmail } from "../../../../lib/paid/notify"
 import { appendActivity, ensureWaitingColumns } from "../../../../lib/paid/activity"
+import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   const db = getDb(); if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   await ensurePauseNotifiedColumn(db)
   await ensureWaitingColumns(db)
+  await ensureTailoredResumeColumns(db)
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   const runId = String(body.runId ?? ""), workerId = String(body.workerId ?? "")
   const outcome = validateWorkerOutcome(body.outcome)
