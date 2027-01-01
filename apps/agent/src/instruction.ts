@@ -11,6 +11,8 @@ export interface ParsedInstruction {
   raw: string
   gridClicks: { row: number; column: number }[]
   dontClickVerify: boolean
+  clickVerify: boolean
+  retry: boolean
   screenshotAgain: boolean
   mentionsCaptcha: boolean
 }
@@ -37,8 +39,13 @@ export function parseInstruction(raw: string): ParsedInstruction {
   return {
     raw,
     gridClicks,
-    dontClickVerify: /(?:don'?t|do not|never|mat|nahi|nhi)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
+    dontClickVerify: /(?:don'?t|do not|never|mat|nahi|nhi|bina)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
       || /verify\s+(?:mat|nahi|nhi|don'?t|do not)/.test(text),
+    // Verify tabhi click hoga jab user khud bole "click verify";
+    // "dont click verify" hamesha jeetega. Apne se kabhi nahi.
+    clickVerify: !/(?:don'?t|do not|never|mat|nahi|nhi|bina)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
+      && /(?:click|press|dabao|dabana)\s+(?:the\s+)?verify/.test(text),
+    retry: /\bretry\b|phir se (?:try|karo)|dobara (?:try|karo)/.test(text),
     screenshotAgain: /screenshot|ss\s+(?:bhejo|again|wapas)|photo\s+(?:bhejo|again)/.test(text),
     mentionsCaptcha: /captcha|verify|grid|row|column/.test(text),
   }
@@ -59,6 +66,9 @@ export function instructionNote(p: ParsedInstruction): string {
       `row ${g.row} column ${g.column}`).join(", ")
       + " — click these tiles yourself on the official form; the agent does not solve CAPTCHAs.")
   if (p.dontClickVerify) parts.push("Verify was NOT clicked, as you said.")
+  else if (p.clickVerify) parts.push("You said click Verify — that happens only on your word, never on the agent's own.")
+  else parts.push("Verify is never clicked unless you say so.")
+  if (p.retry) parts.push("Retry will run as you said.")
   if (p.screenshotAgain) parts.push("Fresh screenshot attached, as you asked.")
   return parts.join(" ")
 }

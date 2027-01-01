@@ -102,3 +102,13 @@ test("instruction: grid positions, dont click verify, screenshot again", async (
   assert.match(instructionNote(p), /Verify was NOT clicked/)
   assert.match(instructionNote(p), /row 3 column 3/)
 })
+
+test("instruction rules: verify only when user says, retry, screenshot", async () => {
+  const { parseInstruction } = await import("../src/instruction.ts")
+  assert.equal(parseInstruction("click verify").clickVerify, true)
+  assert.equal(parseInstruction("dont click verify").clickVerify, false)
+  assert.equal(parseInstruction("send screenshot").clickVerify, false)
+  assert.equal(parseInstruction("retry karo").retry, true)
+  assert.equal(parseInstruction("screenshot bhejo bina verify").screenshotAgain, true)
+  assert.equal(parseInstruction("screenshot bhejo bina verify").clickVerify, false)
+})
