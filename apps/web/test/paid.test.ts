@@ -395,12 +395,12 @@ test("login/signup wall asks which one, password only on official form", async (
   assert.match(mail.html, /https:\/\/jobs\.example\.com\/acme\/1\/application/)
   assert.doesNotMatch(mail.html, /agent will resume/)
   // Login/captcha pauses are not resumable (session does not transfer);
-  // an OTP also stays on the official form.
+  // OTP/security-code resumes via the tracker code field.
   const paused = (kind: string) => ({ status: "paused", stopReason: kind,
     proof: { state: "paused", pending: { kind, text: "wall" } } })
   assert.equal(pausedResume(paused("login")), false)
   assert.equal(pausedResume(paused("captcha")), false)
-  assert.equal(pausedResume(paused("otp")), false)
+  assert.equal(pausedResume(paused("otp")), true)
   assert.equal(pausedResume(paused("resume")), true)
 })
 
@@ -805,14 +805,24 @@ test("tailored resume edits original PDF same template, words only", async () =>
   assert.match(text, /Lucky Institute of Professional Studies/)
 })
 
-test("legacy security-code questions cannot be registered or saved as screening answers", async () => {
+test("tracker security-code field is allowed once; other protected questions blocked", async () => {
   const { screeningAnswer, screeningAnswers } = await import("../lib/paid/logic.ts")
-  for (const text of ["Security code from your email", "Verification code", "OTP", "Password", "CAPTCHA", "Code"]) {
-    const question = { text, type: text === "Code" ? "security-code" : "text" }
+  for (const text of ["Verification code", "OTP", "Password", "CAPTCHA"]) {
+    const question = { text, type: "text" }
     const proof = { state: "paused", pending: { kind: "question", ...question, questions: [question] } }
     const run = { status: "paused", stopReason: "question", pendingQuestion: text, proof }
     assert.equal(validateWorkerOutcome(proof), null)
     assert.equal(screeningAnswer(run, text, "test"), null)
     assert.equal(screeningAnswers(run, [{ question: text, answer: "test" }]), null)
   }
+  // Mayank's tracker code field: type security-code is the one
+  // explicit exception (filled once on the same page, never saved).
+  const question = { text: "Security code from your email", type: "security-code" }
+  const proof = { state: "paused", pending: { kind: "question", ...question, questions: [question] } }
+  const run = { status: "paused", stopReason: "question",
+    pendingQuestion: question.text, proof }
+  assert.notEqual(validateWorkerOutcome(proof), null)
+  assert.deepEqual(screeningAnswers(run,
+    [{ question: question.text, answer: "ABCD1234" }]),
+    [{ question: question.text, answer: "ABCD1234" }])
 })

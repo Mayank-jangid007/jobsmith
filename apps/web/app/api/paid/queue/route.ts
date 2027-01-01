@@ -103,8 +103,6 @@ async function resumeApplication(request: Request) {
       .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
     if (!run || !["unconfirmed", "failed", "paused"].includes(run.status))
       return NextResponse.json({ error: "Only unconfirmed, failed or paused applications can retry with an instruction." }, { status: 409 })
-    if (run.stopReason === "otp")
-      return NextResponse.json({ error: "Complete verification on the official form." }, { status: 409 })
     await db.execute(sql`
       INSERT INTO saved_answer (id, "userId", question, value)
       VALUES (${crypto.randomUUID()}, ${user.id}, ${"Instruction: " + run.company + " — " + run.title}, ${instruction})
@@ -153,6 +151,8 @@ async function resumeApplication(request: Request) {
       RETURNING "userId"`)
     if (!delivered.rows.length) return NextResponse.json({ error: "This question has already changed." }, { status: 409 })
     for (const pair of pairs) {
+      // A security code is used once, never stored as a saved answer.
+      if (/security code/i.test(pair.question)) continue
       await db.execute(sql`
         INSERT INTO saved_answer (id, "userId", question, value)
         VALUES (${crypto.randomUUID()}, ${user.id}, ${pair.question}, ${pair.answer})
@@ -173,6 +173,7 @@ async function resumeApplication(request: Request) {
     RETURNING "userId"`)
   if (!resumed.rows.length) return NextResponse.json({ error: "This question has already changed." }, { status: 409 })
   for (const pair of pairs) {
+    if (/security code/i.test(pair.question)) continue
     await db.execute(sql`
       INSERT INTO saved_answer (id, "userId", question, value)
       VALUES (${crypto.randomUUID()}, ${user.id}, ${pair.question}, ${pair.answer})

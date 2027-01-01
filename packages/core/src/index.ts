@@ -125,6 +125,10 @@ export { classifyLink, officialBoard, isOfficialBoardJob, agentDestination, isAg
 
 // Shared by form mapping and the tracker API, including legacy live waits.
 export function protectedQuestion(text: string, type = "") {
+  // The tracker security-code field (Mayank, 1 Jan 2027) is the one
+  // explicit exception: the user types the emailed code there, the
+  // agent fills it once on the same page, it is never saved.
+  if (type === "security-code") return false
   return /password|passcode|(?:^|[^a-z])otp(?:[^a-z]|$)|one[-_ ]?time|(?:security|verification|authentication)[-_ ]?code|captcha/i
     .test(type + " " + text)
 }

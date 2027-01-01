@@ -16,6 +16,7 @@ export interface ApplicationProfile extends Profile {
   workAuthorization?: string
   sponsorshipRequired?: string
   willingToRelocate?: string
+  passportStatus?: string
   noticePeriod?: string
   currentCtc?: string
   gender?: string
@@ -54,11 +55,14 @@ function key(text: string) {
   // agent asks for data the profile/resume already gave.
   return text.trim()
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ").replace(/[₹$€£]/g, " ").replace(/\s+/g, " ")
+    .replace(/[_-]+/g, " ").replace(/[₹$€£]/g, " ")
+    // Zoho "-None-" placeholder rides into the label ("First Name
+    // -None-", "Passport Status -None-") and no profile fact matched.
+    .replace(/\bnone\b/gi, " ").replace(/\s+/g, " ")
     .replace(/\blinked in\b/gi, "LinkedIn").replace(/\bgit hub\b/gi, "GitHub")
     .replace(/\bwhats app\b/gi, "WhatsApp").replace(/\s*\*$/, "").replace(/\?$/, "")
     .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "")
-    .replace(/\s+in\s+(?:days?|months?|years?)\s*$/i, "").replace(/:$/, "").toLowerCase()
+    .replace(/\s+in\s+(?:days?|months?|years?)\s*$/i, "").replace(/:$/, "").trim().toLowerCase()
 }
 
 // The unit a question asks in ("(in days)", "in months") is stripped from
@@ -366,6 +370,10 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
       known = [...new Set(picks)].slice(0, 3).join(", ") || undefined
     }
     else if (/sponsor(?:ship)?|visa support|work permit/.test(label) && profile.sponsorshipRequired) known = profile.sponsorshipRequired
+    // Willing to Work Abroad is the relocate fact the profile holds
+    // (Mayank: profile me Yes hai, phir bhi dropdown -None- raha).
+    else if (/willing to work (?:abroad|overseas)|work abroad|overseas/.test(label) && profile.willingToRelocate) known = profile.willingToRelocate
+    else if (/passport/.test(label) && profile.passportStatus) known = profile.passportStatus
     else if (/relocat/.test(label) && profile.willingToRelocate) known = profile.willingToRelocate
     else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label) && profile.currentCtc) known = profile.currentCtc
     else if (/gender/.test(label) && profile.gender) known = profile.gender

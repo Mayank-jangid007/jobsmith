@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  geminiStuckInstruction, stuckPrompt, validateStuckInstruction,
+  geminiStuckInstruction, stuckPrompt, validateFieldLabel, validateStuckInstruction,
 } from "../src/stuck.ts"
 
 const labels = ["Accept all cookies", "Apply now", "Verify", "Submit application"]
@@ -54,4 +54,14 @@ test("gemini stuck: screenshot + redacted text sent, instruction validated", asy
   assert.match(body, /image\/jpeg/)
   assert.doesNotMatch(body, /a@b\.com|8875705668/)
   delete process.env.GEMINI_API_KEY
+})
+
+test("field label recovery: Gemini may only pick an exact visible candidate", () => {
+  const candidates = ["First Name", "Willing to Work Abroad", "Passport Status"]
+  assert.equal(validateFieldLabel({ label: "Passport Status" }, candidates), "Passport Status")
+  assert.equal(validateFieldLabel({ label: "passport status" }, candidates), "Passport Status")
+  assert.equal(validateFieldLabel({ label: "Invented Label" }, candidates), null)
+  assert.equal(validateFieldLabel({ label: "rec-form_696108000000063542" },
+    ["rec-form_696108000000063542"]), null)
+  assert.equal(validateFieldLabel({ label: "" }, candidates), null)
 })

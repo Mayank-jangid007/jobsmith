@@ -237,3 +237,16 @@ test("raw field-name labels answer from profile/resume, ask only missing", async
   // Genuinely missing / guess-required still asks.
   assert.equal((await answer(rich, [], job, { text: "Why this company?" })).kind, "input")
 })
+
+test("Zoho labels: -None- stripped, abroad from relocate, passport status", async () => {
+  const rich = { ...profile, firstName: "Mayank", willingToRelocate: "Yes",
+    passportStatus: "Yes" }
+  assert.deepEqual(await answer(rich, [], job, { text: "First Name -None-" }),
+    { kind: "answer", value: "Mayank", source: "profile" })
+  assert.deepEqual(await answer(rich, [], job,
+    { text: "Willing to Work Abroad -None-", options: ["Yes", "No"] }),
+    { kind: "answer", value: "Yes", source: "profile" })
+  assert.deepEqual(await answer(rich, [], job,
+    { text: "Passport Status -None-", options: ["Have Passport", "No Passport"] }),
+    { kind: "answer", value: "Have Passport", source: "profile" })
+})

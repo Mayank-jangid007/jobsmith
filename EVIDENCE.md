@@ -2353,3 +2353,30 @@ production build pass. Live refresh count recorded after deploy.
   running the browser outside the sandbox and staging in the main
   checkout. Used a separate local clone for single-commit delivery.
   No live Neon migration, Gemini seed, Railway deploy or employer run.
+
+## 1 Jan 2027 — Zoho validation questions + tracker security-code field restored
+
+- Prompt — Zoho form again asked "rec-form_696108000000063542",
+  "Board message" x2; Willing dropdown did not select from profile
+  Yes; First Name empty; salary/mobile format invalid; terms
+  unticked. Fill everything from profile, Gemini screenshot help
+  when the agent cannot understand a field, and restore the tracker
+  security-code field Codex removed. One commit.
+- Model and reasoning — Muse (subagent), high.
+- Result — validationErrors now resolves table-row/nearby labels and
+  never emits internal ids or "Board message" questions (standalone
+  messages must name their field); refill matches by control name.
+  Answer key strips Zoho "-None-"; Willing to Work Abroad answers
+  from profile willingToRelocate; Passport Status from profile
+  passportStatus or saved answer; salary "25000/month" and mobile
+  +91/0 formats normalize to plain numbers. Garbage/internal field
+  labels send screenshot + visible label candidates to Gemini, which
+  may only pick one exact candidate; the answer still comes from
+  profile/saved data. Tracker security-code field restored end to
+  end (panel input, same-page fill + submit, instruction field on
+  the run, code used once and never saved as an answer).
+- Checks — typecheck pass, build pass, full suite 281 tests /
+  209 pass / 0 fail / 72 skip (Chromium missing on this machine, so
+  browser fixtures including the new Zoho validation and
+  security-code tests skipped; download failed). Live Zoho form and
+  live security-code run still need Railway/Vercel deploy verify.

@@ -170,9 +170,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Greenhouse emailed security code (1 Jan 2027 screenshot): the
     // board says "enter the 8-character code to confirm you're a
     // human" - that is a security-code step, NOT a CAPTCHA. Name it
-    // exactly and leave it to the user on the official form.
+    // exactly so the tracker shows a code field, never a CAPTCHA box.
     return pause({ kind: "otp", text:
-      "The board sent a security code to your email. Enter it only on the official form. Never send a code to Jobsmith. Nothing is submitted until the code is entered." })
+      "The board sent a security code to your email. Enter that code in the tracker field and the agent will fill it on this same page and submit. Nothing is submitted until the code is entered." })
   }
   if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
     // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
@@ -729,7 +729,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
         control.getAttribute("aria-checked") === "true" ? option : "")
       continue
     }
-    const field: Field = { index, type, required, id: control.id || undefined,
+    const field: Field = { index, type, required, name: control.name || undefined, id: control.id || undefined,
       ...(custom && { custom: true }),
       ...(type === "file" && control.getAttribute("accept") &&
         { accept: control.getAttribute("accept")! }),
@@ -1066,16 +1066,53 @@ export function validationErrors(): FieldError[] {
     // empty or flagged, so a correctly filled field is not "fixed".
     if (!flagged && el.value) continue
     const labelEl = el.id ? document.querySelector(`label[for=${JSON.stringify(el.id)}]`) : null
+    // Zoho Recruit again (1 Jan 2027, 4 PM screenshot): the error
+    // label fell back to the internal control name
+    // "rec-form_696108000000063542" and the tracker asked that id as
+    // a question. An internal id is never a label: read the table
+    // row / nearby label text exactly like inspect() does.
+    const internalId = (v: string) =>
+      /(?:rec[_-]?form|field|input|question|answer|form)[_-]?\d{4,}|\d{6,}|[0-9a-f]{8}-[0-9a-f]{4}/i.test(v)
+    const rowLabel = (() => {
+      const row = el.closest("tr")
+      if (!row) return ""
+      const cell = el.closest("td, th")
+      const cells = Array.from(row.querySelectorAll(":scope > td, :scope > th"))
+      const before = cell ? cells.slice(0, cells.indexOf(cell as HTMLTableCellElement)) : cells
+      for (const candidate of [...before].reverse()) {
+        if (candidate.querySelector("input, textarea, select")) continue
+        const value = clean(candidate.textContent ?? "").replace(/[✱*]+\s*$/, "").trim()
+        if (/[a-z]/i.test(value) && value.length <= 120 && !internalId(value)) return value
+      }
+      return ""
+    })()
+    const nearLabel = (() => {
+      let node: Element | null = el
+      for (let depth = 0; depth < 5 && node?.parentElement; depth++) {
+        node = node.parentElement
+        const found = node.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend")
+        const value = clean(found?.textContent ?? "").replace(/[✱*]+\s*$/, "").trim()
+        if (/[a-z]/i.test(value) && value.length <= 120 && !internalId(value)) return value
+        const prev = node.previousElementSibling
+        if (prev && !prev.querySelector("input, textarea, select")) {
+          const pv = clean(prev.textContent ?? "").replace(/[✱*]+\s*$/, "").trim()
+          if (/[a-z]/i.test(pv) && pv.length >= 3 && pv.length <= 120 && !internalId(pv)) return pv
+        }
+      }
+      return ""
+    })()
     // Greenhouse file labels read "Attach"; the id names the field, and
     // the board message itself ("Resume/CV is required", "Cover Letter
     // is required") identifies it when the container holds several
     // controls (file + textarea + buttons) and the climb above stops.
     const idLabel = /cover/i.test(el.id) ? "Cover Letter"
       : /resume|cv/i.test(el.id) ? "Resume/CV" : ""
-    const label = idLabel || clean(labelEl?.textContent ?? "") ||
+    const rawLabel = idLabel || clean(labelEl?.textContent ?? "") ||
       clean(el.closest("label")?.textContent ?? "") ||
-      clean(el.getAttribute("aria-label") ?? "") ||
-      clean(el.placeholder ?? "") || clean(el.name ?? "") || type || "field"
+      clean(el.getAttribute("aria-label") ?? "") || rowLabel || nearLabel ||
+      clean(el.placeholder ?? "")
+    const label = (rawLabel && !internalId(rawLabel) ? rawLabel : "") ||
+      rowLabel || nearLabel || type || "field"
     const message = (messages[0] ?? el.validationMessage ?? "This field is required or invalid.").slice(0, 200)
     // The error div often sits inside the wrapping label, so the label
     // text carries the message too ("Expected salaryPlease enter...").
@@ -1102,12 +1139,21 @@ export function validationErrors(): FieldError[] {
       const label = clean(match[1]!)
       const key = label + "|" + text
       if (!seen.has(key)) { seen.add(key); out.push({ label, message: text.slice(0, 200) }) }
-    } else if (/required|invalid|please (?:enter|select|complete|correct|fix)|missing|must be|failed|error|captcha|security code|verification code|not submitted|unable to submit/i.test(text)) {
-      // Banner/toast anywhere on the page (top of form, sticky bar):
-      // the Tailscale screenshot showed the form bottom with no error,
-      // so a top banner was exactly what the proof missed.
-      const key = "board|" + text
-      if (!seen.has(key)) { seen.add(key); out.push({ label: "Board message", message: text.slice(0, 200) }) }
+    } else {
+      // "First Name cannot be empty" / "Please enter a valid Mobile"
+      // / "Please accept Terms & Conditions" name their field: use
+      // that name. Anything else is a banner the per-control pass
+      // already covers - it must never become a tracker question
+      // called "Board message" (Zoho live, 1 Jan 2027 4 PM).
+      const named = text.match(/^(.{2,60}?)\s+(?:cannot be empty|is required|is invalid)\.?$/i)?.[1] ??
+        text.match(/^please (?:enter|select|provide) (?:a |an |the |your )?(.{2,60}?)(?:\.|$)/i)?.[1] ??
+        (/please accept/i.test(text) ? "Terms & Conditions" : undefined)
+      const label = named ? clean(named).replace(/[✱*]+\s*$/, "").trim() : ""
+      if (label && /[a-z]/i.test(label) &&
+          !/(?:rec[_-]?form|field|input)[_-]?\d{4,}|\d{6,}/i.test(label)) {
+        const key = label + "|" + text
+        if (!seen.has(key)) { seen.add(key); out.push({ label, message: text.slice(0, 200) }) }
+      }
     }
     if (out.length >= 10) break
   }
@@ -1220,4 +1266,49 @@ export function captchaChallengeView(center: boolean): {
     viewportWidth, viewportHeight,
     fullyVisible: r.left >= 0 && r.top >= 0 &&
       r.right <= viewportWidth && r.bottom <= viewportHeight }
+}
+// Fill an emailed security/verification code on the SAME page the
+// board is showing (Greenhouse 8 single-character boxes, 1 Jan 2027),
+// serialized by Playwright: self-contained. Handles the split-box
+// design (one maxlength=1 input per character), a single code input,
+// and autocomplete="one-time-code". The code comes from the user via
+// the tracker field; the agent never reads mail and never stores it.
+// Returns how many boxes were filled (0 = no code field found).
+export function enterSecurityCode(code: string): number {
+  const clean = code.replace(/[^A-Za-z0-9]/g, "")
+  if (!clean) return 0
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el)
+    return r.width > 0 && r.height > 0 && st.display !== "none" &&
+      st.visibility !== "hidden" && !(el as HTMLInputElement).disabled
+  }
+  const setValue = (el: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(el), "value")?.set
+    if (setter) setter.call(el, value); else el.value = value
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+    el.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+  const inputs = Array.from(document.querySelectorAll("input"))
+    .filter(el => shown(el) &&
+      !/hidden|checkbox|radio|file|submit|button|password/i.test(el.type))
+  // Split boxes: several maxlength=1 inputs in a row.
+  const boxes = inputs.filter(el => el.maxLength === 1)
+  if (boxes.length >= 4) {
+    let filled = 0
+    boxes.slice(0, clean.length).forEach((box, i) => {
+      box.focus(); setValue(box, clean[i]!); filled++
+    })
+    return filled
+  }
+  const single = inputs.find(el =>
+    el.autocomplete === "one-time-code" ||
+    /otp|security.?code|verification.?code|one.?time/i.test(
+      el.name + " " + el.id + " " + (el.getAttribute("aria-label") ?? "") +
+      " " + (el.placeholder ?? ""))) ??
+    // The only empty text box left on a code-prompt page is the code box.
+    (inputs.length === 1 ? inputs[0] : undefined)
+  if (!single) return 0
+  single.focus(); setValue(single, clean)
+  return 1
 }

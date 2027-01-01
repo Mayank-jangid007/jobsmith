@@ -7,8 +7,8 @@ import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/
 import type { ResumeProvider } from "@jobsmith/resume"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
 import { instructionNote, latestInstruction, interpretInstruction } from "./instruction.ts"
-import { captchaChallengeView, captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
-import { stuckRecovery } from "./stuck.ts"
+import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
+import { fieldLabelRecovery, stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -96,13 +96,15 @@ export function normalizeFieldValue(type: string, value: string, label = ""): st
     const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
     if (lpa) return String(Math.round(Number(lpa[1]) * 100000))
     const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
-    if (n && /[₹$]|rs\.?|inr|per month|\/month/i.test(v)) return n[0]
+    // "25000/month" (Zoho screenshot) is not a valid salary either.
+    if (n && /[₹$]|rs\.?|inr|per month|\/month|\bpm\b/i.test(v)) return n[0]
   }
   // Mobile with separate country-code selector (Zoho flag +91):
   // "+91 8875705668" read invalid; the box wants the 10-digit number.
   if (type === "tel" || /mobile|phone/i.test(label)) {
     const digits = v.replace(/\D/g, "")
     if (/^91[6-9]\d{9}$/.test(digits)) return digits.slice(2)
+    if (/^0[6-9]\d{9}$/.test(digits)) return digits.slice(1)
     if (/^[6-9]\d{9}$/.test(digits)) return digits
   }
   if (type === "range" || type === "number") {
@@ -989,12 +991,29 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // match a saved answer against; trusting one filled a guess and
       // died bare. Ask it exactly (with board options) instead.
       const weakLabel = /^(?:select|choose|please select|please choose)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
-        .test(field.text.trim())
-      let answer = weakLabel ? { kind: "input" as const }
-        : await deps.answer(profile, personal, job, question)
+        .test(field.text.trim()) ||
+        /(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(field.text) ||
+        /^board message$/i.test(field.text.trim())
+      // Samajh na aaye to Gemini screenshot se field pehchane, phir
+      // jawab profile/saved se bhare (Mayank, 1 Jan 2027). Label
+      // garbage ho to pehle recovery, warna normal flow.
+      if (weakLabel && field.required) {
+        const recovered = await fieldLabelRecovery(page, {
+          jobTitle: job.title, company: job.company ?? "",
+          fieldType: field.type, options: field.options,
+          onEvent: deps.onEvent }).catch(() => null)
+        if (recovered) field.text = recovered
+      }
+      const stillWeak = /^(?:select|choose|please select|please choose)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
+        .test(field.text.trim()) ||
+        /(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(field.text)
+      let answer = stillWeak ? { kind: "input" as const }
+        : await deps.answer(profile, personal, job,
+            { text: field.text, ...(field.options && { options: field.options }) })
       let viaGemini = false
-      if (!weakLabel && (answer.kind === "input" || !answer.value.trim()) && field.required) {
-        const g = await geminiAnswer(profile, personal, job, { ...question, type: field.type }, deps)
+      if (!stillWeak && (answer.kind === "input" || !answer.value.trim()) && field.required) {
+        const g = await geminiAnswer(profile, personal, job,
+          { text: field.text, ...(field.options && { options: field.options }), type: field.type }, deps)
         if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
       const optionOk = !field.options || field.type === "combobox" ||
@@ -2126,7 +2145,17 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         if (max && Number(v) > Number(max[1]!.replace(/,/g, ""))) v = max[1]!.replace(/,/g, "")
       }
       if (type === "url" && v && !/^https?:\/\//i.test(v)) v = "https://" + v
-      if (type === "tel") v = v.replace(/[^\d+]/g, "")
+      if (type === "tel") {
+        const digits = v.replace(/\D/g, "")
+        v = /^91[6-9]\d{9}$/.test(digits) ? digits.slice(2)
+          : /^0[6-9]\d{9}$/.test(digits) ? digits.slice(1) : digits
+      }
+      if (/salary|ctc|compensation/i.test(message) || /valid (?:salary|number|amount)/i.test(message)) {
+        const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+        const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
+        if (lpa) v = String(Math.round(Number(lpa[1]) * 100000))
+        else if (n && /[₹$]|rs\.?|inr|per month|\/month/i.test(v)) v = n[0]
+      }
       if (type === "email") v = v.toLowerCase()
       const maxChars = message.match(/at most\s*(\d+)\s*characters/i)
       if (maxChars) v = v.slice(0, Number(maxChars[1]))
@@ -2135,14 +2164,21 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     const refilledOnce = new Set<string>()
     const askedPostSubmit = new Set<string>()
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
+    let codeAsked = false
+    let codeEntered = false
     submitLoop:
     for (let attempt = 0; attempt < 5; attempt++) {
-      deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
+      deps.onEvent?.("submitting", codeEntered ? "Submitting with your security code"
+        : attempt ? "Resubmitting after fixing field errors" : "Submitting application")
       capturingSubmit = true
-      const result = await page.evaluate(inspect, {
-        url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
-        allowCaptcha: false,
-      })
+      // After the user-entered security code was filled on this same
+      // page, only the confirmation wait runs again - never
+      // re-inspect (code boxes would pause as OTP), never refill.
+      const result = codeEntered ? { kind: "codeSubmitted" as const }
+        : await page.evaluate(inspect, {
+          url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
+          allowCaptcha: false,
+        })
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       if (result.kind === "readyToSubmit") {
         // REAL trusted click, not synthetic el.click(): Lever's JS
@@ -2277,6 +2313,53 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         }
         await page.waitForTimeout(500)
       }
+      // Emailed security code (Greenhouse 8 boxes): keep THIS page
+      // open, ask for the code in the tracker, fill the boxes here
+      // and submit again - the form never restarts and the resume is
+      // never re-uploaded. The code is used once, never stored.
+      if (!confirmation && codePrompt && !codeAsked && deps.askUser) {
+        codeAsked = true
+        await proofShot(page, deps,
+          "Security code screenshot — enter the code from your email",
+          "The board emailed a security code; enter it in the tracker field.")
+        deps.onEvent?.("waiting",
+          "Waiting for your security code — the form is open on this page",
+          "The board sent a security code to your email (check spam too). " +
+          "Enter it in the tracker field; the agent will fill it on this same page and submit. " +
+          "This is a security code step, not a CAPTCHA.")
+        let pairs: { question: string; answer: string }[] | null = null
+        try {
+          pairs = await deps.askUser([{ text: "Security code from your email",
+            type: "security-code" }])
+        } catch { pairs = null }
+        const code = pairs?.[0]?.answer?.trim() ?? ""
+        if (code) {
+          const filled = await page.evaluate(enterSecurityCode, code).catch(() => 0)
+          if (filled > 0) {
+            deps.onEvent?.("answered", "Security code received — filling it on this page",
+              "Filled " + filled + " code box" + (filled === 1 ? "" : "es") + " and submitting.")
+            const submit = page.locator(
+              "button[type=submit], input[type=submit], button").filter(
+              { hasText: /submit|verify|confirm|continue/i }).first()
+            await submit.click({ timeout: 5_000 }).catch(async () => {
+              await page.evaluate(() => {
+                const el = Array.from(document.querySelectorAll(
+                  "button, input[type=submit]")).find(e =>
+                  /submit|verify|confirm|continue/i.test(
+                    (e as HTMLElement).innerText || (e as HTMLInputElement).value || ""))
+                ;(el as HTMLElement | undefined)?.click()
+              }).catch(() => {})
+            })
+            codePrompt = false
+            captchaError = null
+            codeEntered = true
+            await page.waitForTimeout(1_000)
+            continue
+          }
+          deps.onEvent?.("diagnostic", "Security code field not found",
+            "The code could not be filled on this page; pausing with the exact reason.")
+        }
+      }
       // Board said not-submitted but pointed at no field the agent could
       // read (Greenhouse react-select dropdowns, Robinhood live 30 Dec
       // 2026): rescan the still-open form for required fields showing
@@ -2332,10 +2415,18 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       for (const error of fieldErrors) {
         const i = prepared.form.fields.findIndex(f =>
           (error.id && f.id === error.id) ||
+          (error.name && f.name === error.name) ||
           normField(f.text) === normField(error.label) ||
           normField(error.label).includes(normField(f.text)) ||
           normField(f.text).includes(normField(error.label)))
-        if (i < 0) { unfixable.push({ text: error.label.replace(/\*+$/, "").trim() }); continue }
+        if (i < 0) {
+          // Internal ids / "Board message" are never tracker questions.
+          const label = error.label.replace(/\*+$/, "").trim()
+          if (!/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(label) &&
+              !/^board message$/i.test(label))
+            unfixable.push({ text: label })
+          continue
+        }
         const field = prepared.form.fields[i]!
         const planned = prepared.values[i]!
         if (!planned) {
@@ -2449,9 +2540,9 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       // user with the exact truth instead of a generic unconfirmed.
       deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
         "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
-      await shotEvent("Security code screenshot — finish on the official form", finalPath)
+      await shotEvent("Security code screenshot — enter the code from your email", finalPath)
       return await finish({ state: "paused", pending: { kind: "otp", text:
-        "Board sent a security code to your email after submit. The application is not submitted until that code is entered. Complete this step only on the official form. Never send a code to Jobsmith." } } as const)
+        "Board sent a security code to your email after submit. The application is not submitted until that code is entered. Press Retry agent and enter the new code in the tracker field when asked (check spam too), or enter the code on the official form and submit there." } } as const)
     }
     if (!confirmation && captchaError) {
       // Definite not-submitted: the board rejected the submit on its

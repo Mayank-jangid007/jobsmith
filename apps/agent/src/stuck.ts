@@ -199,3 +199,110 @@ export async function stuckRecovery(page: Page, input: {
     "\" click karne ko kaha, agent ne wahi click kiya.")
   return true
 }
+
+// Field-label recovery (Mayank, 1 Jan 2027): "samajh nahi aa raha
+// to Gemini screenshot se form bharne me madad kare". When a field's
+// label is garbage/internal ("rec-form_6961...", "Board message",
+// "Select...") the screenshot + visible label candidates go to
+// Gemini, which may ONLY pick one exact candidate label visible on
+// the page. The picked label then goes through the normal profile /
+// saved-answer provider - Gemini never invents the answer itself.
+export function validateFieldLabel(raw: unknown,
+  candidates: readonly string[]): string | null {
+  if (!raw || typeof raw !== "object") return null
+  const wanted = typeof (raw as { label?: unknown }).label === "string"
+    ? ((raw as { label: string }).label).trim() : ""
+  if (!wanted) return null
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  const hit = candidates.find(c => c === wanted) ??
+    candidates.find(c => norm(c) === norm(wanted))
+  if (!hit) return null
+  if (/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(hit)) return null
+  if (/captcha|password|otp|security code|verification code/i.test(hit)) return null
+  return hit
+}
+
+export async function geminiFieldLabel(input: {
+  jobTitle: string; company: string; fieldType: string
+  options?: readonly string[]; candidates: readonly string[]
+  pageText: string; screenshotJpeg: Buffer
+}, fetchFn: typeof fetch = fetch): Promise<string | null> {
+  const key = process.env.GEMINI_API_KEY
+  if (!key || !input.candidates.length) return null
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const text = input.pageText
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
+    .slice(0, 6000)
+  const prompt = [
+    "You are helping an automated agent applying to a job on a company board.",
+    `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
+    `One form field (type ${input.fieldType}` +
+      (input.options?.length ? `, options ${JSON.stringify(input.options)}` : "") +
+      ") has an unreadable internal label, so the agent cannot tell what it asks.",
+    "The attached screenshot and page text show the form. Which visible label belongs to that field?",
+    'Reply ONLY JSON {"label":string}. label must be EXACTLY one of the candidate labels below, copied verbatim. Never invent a label. If unsure, reply {"label":""}.',
+    `CANDIDATE LABELS: ${JSON.stringify(input.candidates)}`,
+    `PAGE TEXT: ${text}`,
+  ].join("\n")
+  try {
+    const res = await fetchFn(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [
+          { text: prompt },
+          { inline_data: { mime_type: "image/jpeg",
+              data: input.screenshotJpeg.toString("base64") } },
+        ] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+        signal: AbortSignal.timeout(25_000),
+      })
+    if (!res.ok) return null
+    const data = await res.json() as
+      { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+    const raw = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
+    return validateFieldLabel(JSON.parse(raw), input.candidates)
+  } catch { return null }
+}
+
+// Collect visible label-like texts, screenshot to Gemini, return the
+// exact candidate label it picked (tracker gets the same screenshot).
+export async function fieldLabelRecovery(page: Page, input: {
+  jobTitle: string; company: string; fieldType: string
+  options?: readonly string[]
+  onEvent?: (step: string, label: string, detail: string, screenshot?: string) => void
+  ask?: typeof geminiFieldLabel
+}): Promise<string | null> {
+  const seen = await page.evaluate(() => {
+    const texts = Array.from(document.querySelectorAll(
+      "label, legend, td, th, [class*='label' i], h1, h2, h3, h4"))
+      .filter(el => { const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && s.display !== "none" &&
+          s.visibility !== "hidden" && !el.querySelector("input, textarea, select") })
+      .map(el => (el.textContent ?? "").replace(/\s+/g, " ")
+        .replace(/[✱*]+\s*$/, "").trim())
+      .filter(t => /[a-z]/i.test(t) && t.length >= 3 && t.length <= 80 &&
+        !/(?:rec[_-]?form|field|input)[_-]?\d{4,}|\d{6,}/i.test(t))
+    return { candidates: [...new Set(texts)].slice(0, 80),
+      text: (document.body?.innerText ?? "").slice(0, 8000) }
+  }).catch(() => null)
+  if (!seen?.candidates.length) return null
+  if (/complete the captcha|solve the captcha/i.test(seen.text)) return null
+  let shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+    .catch(() => null)
+  if (shot && shot.length > 450_000)
+    shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" })
+      .catch(() => null)
+  if (!shot) return null
+  input.onEvent?.("screenshot", "Field samajh nahi aaya — Gemini screenshot dekh raha hai",
+    "Ek field ka label padh nahi paya, isliye ye screenshot Gemini ko bheja gaya hai; Gemini batayega ye field kya puch raha hai, phir jawab profile se bharega.",
+    "data:image/jpeg;base64," + shot.toString("base64"))
+  const label = await (input.ask ?? geminiFieldLabel)({
+    jobTitle: input.jobTitle, company: input.company,
+    fieldType: input.fieldType, options: input.options,
+    candidates: seen.candidates, pageText: seen.text, screenshotJpeg: shot })
+  if (label) input.onEvent?.("diagnostic", "Gemini ne field pehchana",
+    "Gemini screenshot dekh kar bola ye field \"" + label + "\" hai; jawab profile/saved answers se bharega.")
+  return label
+}

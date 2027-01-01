@@ -334,11 +334,11 @@ export function captchaResume(run: { status: string; stopReason: string | null; 
     proof?.state === "paused" && proof.pending.kind === "captcha"
 }
 
-// Credentials and challenges belong to the user's own browser session.
+// Pauses the user clears and the agent can then retry (otp/resume).
 export function pausedResume(run: { status: string; stopReason: string | null; proof: unknown }) {
   const proof = validateWorkerOutcome(run.proof)
   return run.status === "paused" &&
-    run.stopReason === "resume" &&
+    ["otp", "resume"].includes(run.stopReason ?? "") &&
     proof?.state === "paused" && proof.pending.kind === run.stopReason
 }
 

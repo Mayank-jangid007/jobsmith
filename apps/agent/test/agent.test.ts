@@ -6,6 +6,7 @@ import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
 import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, registrableDomain, type Application, type Dependencies } from "../src/index.ts"
+import { validationErrors } from "../src/form.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
 const request: Application = {
@@ -263,9 +264,9 @@ test("Zoho Recruit internal rec_form ids are not questions: table labels fill fr
     : `<tr><td>${label}</td><td><input name="${name}" type="${type}"></td></tr>`).join("")
   const { deps, submissions } = customFixture(t, `<!doctype html>
     <form id="application-form" method="post"><table>${rows}
-      <tr><td>Willing to Work Abroad *</td><td><select name="rec_form_696108000000063580">
+      <tr><td>Willing to Work Abroad *</td><td><select name="rec-form_696108000000063580">
         <option value="">-None-</option><option value="Yes">Yes</option><option value="No">No</option></select></td></tr>
-      <tr><td>Passport Status *</td><td><select name="rec_form_696108000000063581">
+      <tr><td>Passport Status *</td><td><select name="rec-form_696108000000063581">
         <option value="">-None-</option><option value="Have Passport">Have Passport</option>
         <option value="No Passport">No Passport</option></select></td></tr>
       <tr><td>Current Salary</td><td><span>₹</span><input name="rec_form_696108000000063582" type="text"></td></tr>
@@ -294,18 +295,17 @@ test("Zoho Recruit internal rec_form ids are not questions: table labels fill fr
     // +91 with spaces read "Please enter a valid Mobile" on Zoho,
     // whose country-code selector is separate from the number box.
     phone: "+91 8875705668", location: "Gurugram, Haryana",
-    currentCtc: "3 LPA", expectedCtc: "5 LPA" },
-    saved: [
-      { userId: key.userId, question: "Willing to Work Abroad", value: "Yes" },
-      { userId: key.userId, question: "Passport", value: "Yes" },
-    ] }, deps)
+    currentCtc: "₹25,000/month", expectedCtc: "5 LPA", willingToRelocate: "Yes" },
+    // Willing to Work Abroad comes from profile willingToRelocate
+    // (Mayank: profile me Yes hai), Passport from the saved answer.
+    saved: [{ userId: key.userId, question: "Passport", value: "Yes" }] }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
   // No "₹" question, no salutation question: salary labels are the
   // full "Current Salary"/"Expected Salary", filled from profile.
   assert.deepEqual(asked, [])
   assert.deepEqual(submissions, [JSON.stringify(
     ["", "Sam", "Example", "sam@example.test", "8875705668", "Gurugram, Haryana",
-     "Yes", "Have Passport", "300000", "500000", "true", "resume.pdf", ""])])
+     "Yes", "Have Passport", "25000", "500000", "true", "resume.pdf", ""])])
 })
 
 test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {
@@ -751,7 +751,7 @@ test("post-submit emailed security code pauses as OTP, not unconfirmed", async t
   assert.equal(submissions.length, 1)
 })
 
-test("security code stops on the official form without asking, filling or verifying", async t => {
+test("security code: tracker field code fills same page and submits, never CAPTCHA", async t => {
   // Greenhouse 1 Jan 2027: "enter the 8-character code to confirm
   // you're a human" was labelled CAPTCHA with no code field.
   assert.equal(captchaSubmitError(
@@ -780,14 +780,15 @@ test("security code stops on the official form without asking, filling or verify
         }
       })
     </script>`)
-  let asked = false
-  deps.askUser = async () => { asked = true; return null }
+  const asked: { text: string; type?: string }[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions)
+    return questions.map(q => ({ question: q.text, answer: "ABCD1234" }))
+  }
   const proof = await apply(request, deps)
-  assert.equal(proof.state, "paused")
-  assert.equal(proof.pending.kind, "otp")
-  assert.match(proof.pending.text, /official form/)
-  assert.equal(asked, false)
-  assert.deepEqual(submissions, [])
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [{ text: "Security code from your email", type: "security-code" }])
+  assert.deepEqual(submissions, [JSON.stringify(["code", "ABCD1234"])])
 })
 
 test("edge stop-states pause with exact reason, nothing submitted", async t => {
@@ -2090,4 +2091,32 @@ test("registrable domain: same-site API writes, no co.in collisions (Task 99)", 
   assert.notEqual(registrableDomain("jobs.other.co.in"),
     registrableDomain("jobs.example.co.in"))
   assert.equal(registrableDomain("jobs.lever.co"), "lever.co")
+})
+
+test("Zoho validation errors: rec-form ids and Board message are never questions", async t => {
+  if (!await hasBrowser(t)) return
+  // 1 Jan 2027 4 PM screenshot: tracker asked
+  // "rec-form_696108000000063542", "Board message", "Board message".
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.setContent(`<!doctype html><form><table>
+    <tr><td>First Name *</td><td><input name="rec-form_696108000000063542" type="text">
+      <div class="error">First Name cannot be empty</div></td></tr>
+    <tr><td>Mobile *</td><td><input name="rec-form_696108000000528043" type="tel" value="123">
+      <div class="error">Please enter a valid Mobile</div></td></tr>
+    <tr><td>Willing to Work Abroad *</td><td>
+      <select name="rec-form_696108000000063580"><option value="">-None-</option>
+      <option value="Yes">Yes</option></select>
+      <div class="error">Willing to Work Abroad cannot be empty</div></td></tr>
+    </table>
+    <div class="error">Please accept Terms &amp; Conditions</div>
+    <div class="banner error">Something went wrong, please try again</div>
+    </form>`)
+  const errors = await page.evaluate(validationErrors)
+  const labels = errors.map(e => e.label)
+  assert.ok(labels.includes("First Name"), JSON.stringify(errors))
+  assert.ok(labels.includes("Mobile"), JSON.stringify(errors))
+  assert.ok(labels.includes("Willing to Work Abroad"), JSON.stringify(errors))
+  assert.ok(!labels.some(l => /rec[-_]form|\d{6,}|board message/i.test(l)),
+    JSON.stringify(errors))
 })

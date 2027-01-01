@@ -14,11 +14,16 @@ same commit and add a regression test for the failure that caused it.
   reader when fixed receipt phrases cannot understand the page after
   submit (sections 8-9).
 - No screenshot/vision AI for answering fields or reading
-  confirmations. One exception (Mayank, 1 Jan 2027): when the agent
-  is stuck for a non-question reason (cookie card, popup, form opened
-  differently, unknown button), screenshot + page text go to Gemini
-  with the stuck prompt (section 8) and the agent follows its one
-  instruction. CAPTCHA/OTP/login/submit clicks stay forbidden.
+  confirmations. Two exceptions (Mayank, 1 Jan 2027): stuck for a
+  non-question reason (cookie card, popup, unknown button) sends
+  screenshot + page text to Gemini with the stuck prompt (section 8);
+  and a garbage/internal field label ("rec-form_6961...", "Board
+  message", "Select...") sends screenshot + visible label candidates
+  to Gemini, which may only pick one exact candidate - the answer
+  still comes from profile/saved data, never from Gemini.
+  CAPTCHA/login/submit clicks stay forbidden. The emailed security
+  code is typed by the user in the tracker field, filled once on the
+  same page and submitted; it is never stored or saved as an answer.
 - The agent never guesses. Unknown, ambiguous or sensitive input pauses
   the application and asks the user in the tracker.
 
@@ -168,8 +173,9 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   in pick verification, pre-submit check and read-back. Several
   different "Yes, ..." options is ambiguous - never pick the first;
   the pre-submit question pause asks the user for the exact option.
-- Password, OTP, captcha and verification-code fields are never
-  answered by rules or Gemini.
+- Password and captcha fields are never answered by rules or Gemini.
+  The emailed security/verification code is answered only by the user
+  in the tracker code field (same page, once, never stored).
 
 ## 7. Filling rules
 
