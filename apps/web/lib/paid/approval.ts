@@ -186,3 +186,12 @@ export function latestScreenshot(run: {
 // normalized against the IMAGE box itself (not its button wrapper,
 // whose inline-image baseline gap shifted clicks down a few px -
 // enough to miss a photo tile edge). Clamped to the viewport.
+
+// Completed flow (1 Jan 2027): a submitted run first shows its big
+// thread + post-submit screenshot; once the user has seen it, it
+// moves to the Completed section as a small card.
+export function splitSubmitted<T extends { id: string }>(
+  runs: T[], seenIds: ReadonlySet<string>) {
+  return { unseen: runs.filter(r => !seenIds.has(r.id)),
+    completed: runs.filter(r => seenIds.has(r.id)) }
+}

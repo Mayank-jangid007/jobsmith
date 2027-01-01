@@ -278,6 +278,10 @@ test("tracker groups: running on top, submitted separate", async () => {
   assert.deepEqual(groups.attention.map(r => r.id), ["wait1", "bad1", "odd1"])
   assert.deepEqual(groups.submitted.map(r => r.id), ["done1", "done2"])
   assert.deepEqual(groupRuns([]), { running: [], attention: [], submitted: [] })
+  const { splitSubmitted } = await import("../lib/paid/approval.ts")
+  const split = splitSubmitted([{ id: "a" }, { id: "b" }], new Set(["b"]))
+  assert.deepEqual(split.unseen.map(r => r.id), ["a"]) // big thread first
+  assert.deepEqual(split.completed.map(r => r.id), ["b"]) // then small card
 })
 
 test("agent emails: only first question pause and submitted, two per application", async () => {
@@ -737,9 +741,10 @@ test("tailored resume: words only replaced, garbage never printed", async () => 
     skills: ["Python"], description: "" }
   const out = tailorLines(original, { headline: "Full Stack Developer" }, job)
   assert.equal(out[1], "Frontend Developer") // headline word replaced
-  assert.equal(out[6], "Languages: Python, JavaScript, TypeScript, SQL")
-  assert.equal(out[4], original[4]) // summary verbatim
-  assert.equal(out[9], original[9]) // projects verbatim
+  assert.ok(out.includes("Languages: Python, JavaScript, TypeScript, SQL"))
+  assert.match(out[4]!, /Frontend Developer/) // rule 3 summary rewritten
+  assert.doesNotMatch(out.join("\n"), /Total Experience/i)
+  assert.ok(out.includes(original[9]!)) // projects verbatim
   // Old stored garbage is unusable as a resume source.
   assert.deepEqual(cleanResumeLines(
     "opensourcemailto:a@b.comtel:+91 b+~wAo6 endstream /FontName /X /Type /FontDescriptor"), [])
@@ -785,7 +790,7 @@ test("tailored resume edits original PDF same template, words only", async () =>
   assert.match(text, /Backend Developer/) // headline replaced
   assert.doesNotMatch(text, /Full Stack Developer/) // old gone, clean
   assert.match(text, /Languages: Python, JavaScript, TypeScript, SQL/)
-  assert.match(text, /Built Splitza subscription marketplace/) // verbatim
+  assert.match(text, /Built Splitza, a subscription cost-sharing/) // rule 3 summary
   assert.match(text, /Nscon Engineering LLP/)
   assert.doesNotMatch(text, /FontDescriptor|opensource/)
 })

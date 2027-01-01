@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, retryableRun, securityCodeRun, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
+import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, retryableRun, splitSubmitted, securityCodeRun, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -145,6 +145,18 @@ export function PaidPanel() {
   const [instructions, setInstructions] = useState<Record<string, string>>({})
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
+  // Seen submitted runs -> Completed small cards (1 Jan 2027).
+  const [seenRuns, setSeenRuns] = useState<Set<string>>(new Set())
+  useEffect(() => { try {
+    setSeenRuns(new Set(JSON.parse(
+      localStorage.getItem("jobsmith-seen-runs") ?? "[]") as string[]))
+  } catch { /* fresh browser */ } }, [])
+  const markSeen = (id: string) => setSeenRuns(prev => {
+    const next = new Set(prev); next.add(id)
+    try { localStorage.setItem("jobsmith-seen-runs",
+      JSON.stringify([...next].slice(-200))) } catch { /* private mode */ }
+    return next
+  })
   const [approval, setApproval] = useState<Approval | null>(null)
   const [queueing, setQueueing] = useState(false)
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
@@ -331,6 +343,8 @@ export function PaidPanel() {
   // Running applications stay on top; submitted ones move into their
   // own section below (groupRuns in lib/paid/approval).
   const groups = groupRuns(state.runs)
+  const { unseen: unseenSubmitted, completed } =
+    splitSubmitted(groups.submitted, seenRuns)
   // Submitted = compact card only (Mayank): job name + small details.
   // No big screenshot, no progress bar, no activity thread. The
   // confirmation screenshot stays as a small thumbnail; tap opens
@@ -395,6 +409,10 @@ export function PaidPanel() {
                         <span className="mt-1 block text-xs text-neutral-400">Confirmation page screenshot — tap to open full size</span>
                       </a>
                     : <p className="mt-1 text-sm text-neutral-400">Confirmation screenshot is saved in the activity thread below.</p>}
+                  <button type="button" className="secondary mt-3 px-4 py-2"
+                    onClick={() => markSeen(run.id)}>
+                    Seen — move to Completed
+                  </button>
                 </div>
               )}
               {/* Screenshot proof up front for EVERY stopped outcome, not
@@ -690,11 +708,15 @@ export function PaidPanel() {
           <h3 className="mt-5 font-semibold text-amber-300">Needs your attention · {groups.attention.length}</h3>
           <div className="mt-3 grid gap-3">{groups.attention.map(renderRun)}</div>
         </>)}
-        {!!groups.submitted.length && (
+        {!!unseenSubmitted.length && (<>
+          <h3 className="mt-5 font-semibold text-emerald-300">Submitted ✓ — check the screenshot · {unseenSubmitted.length}</h3>
+          <div className="mt-3 grid gap-3">{unseenSubmitted.map(renderRun)}</div>
+        </>)}
+        {!!completed.length && (
           <div className="mt-6 border-t border-neutral-800 pt-4">
-            <h3 className="font-semibold text-emerald-300">Submitted ✓ · {groups.submitted.length}</h3>
-            <p className="mt-1 text-sm text-neutral-400">Submitted applications, compact. Tap a screenshot to see the confirmation proof full size.</p>
-            <div className="mt-3 grid gap-2">{groups.submitted.map(renderSubmittedRun)}</div>
+            <h3 className="font-semibold text-emerald-300">Completed ✓ · {completed.length}</h3>
+            <p className="mt-1 text-sm text-neutral-400">Applications you have seen. Tap a screenshot to see the confirmation proof full size.</p>
+            <div className="mt-3 grid gap-2">{completed.map(renderSubmittedRun)}</div>
           </div>
         )}
         {!state.runs.length && <p className="mt-5 text-neutral-400">No Paid applications yet.</p>}

@@ -1794,10 +1794,14 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     // shot a different page. Only a shot taken seconds ago of this
     // same stop (captcha/post-submit paths shot right before finish)
     // is not duplicated.
-    const stopped = outcome.state !== "submitted"
-    if (pageRef && (stopped ? Date.now() - lastShotAt > 15_000 : !shots)) {
+    // Submit ke baad ka screenshot hamesha (1 Jan 2027): success par
+    // bhi fresh post-submit shot — an earlier waiting-question shot
+    // must not suppress it. Only a shot seconds ago of this same
+    // final page (post-submit paths) is not duplicated.
+    if (pageRef && (!shots || Date.now() - lastShotAt > 15_000)) {
       const kind = outcome.state === "paused" ? outcome.pending.kind : outcome.state
-      const label = outcome.state === "submitted" ? "Screenshot proof"
+      const label = outcome.state === "submitted"
+        ? "Screenshot proof — page after submit"
         : kind === "captcha" ? "Page where the agent stopped (CAPTCHA)"
         : kind === "login" ? "Page where the agent stopped (login or signup)"
         : kind === "otp" ? "Page where the agent stopped (security code)"
@@ -2442,7 +2446,19 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       (aiProof ? "\nAI read the page text and understood this wording as the board's confirmation; the quote above is verbatim from the page." : ""))
     // Let a confirmation SPA finish rendering before the proof shot.
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {})
-    await shotEvent("Screenshot proof", confirmation)
+    // Leftover question after submit (1 Jan 2027): if required
+    // fields/questions still show on the confirmation page, the
+    // proof screenshot + detail say so instead of hiding them.
+    const leftover = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(
+        "input[required], textarea[required], select[required]"))
+        .filter(el => !(el as HTMLInputElement).value &&
+          (el as HTMLElement).offsetParent !== null).length)
+      .catch(() => 0)
+    await shotEvent("Screenshot proof — page after submit",
+      confirmation + (leftover
+        ? ` (note: ${leftover} required field(s) still visible on the page after submit — see screenshot)`
+        : ""))
     return await finish({ state: "submitted", confirmation })
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)

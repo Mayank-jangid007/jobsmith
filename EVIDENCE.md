@@ -2202,3 +2202,25 @@ production build pass. Live refresh count recorded after deploy.
 - Verified: browser fixture — code asked in tracker, 8 boxes filled
   on same page, submitted; edge stop-state fixtures pause exactly;
   typecheck + build pass.
+
+## 1 Jan 2027 — Tailored resume rules updated (13 rules, 11 missing in his list)
+- Prompt: resume tailor rules update karo — JD analyse; headline
+  exact applied role; summary 2-3 lines BCA 2026 + top JD skills +
+  strongest project, no Total Experience; skills JD-first in JD
+  wording; project skill lines match JD; supported skills only,
+  missing listed; bullets verbatim except skill replacements/named
+  swaps (MongoDB example); only headline/summary/skills/project
+  skill lines change; section order; one column one A4 selectable
+  clickable; extraction + diff verify; output changes/missing/
+  keyword match.
+- Fix: analyseJd/tailoredSummary/orderSkills/tailorLines/
+  tailorReport in agent tailor.ts + web tailored-resume.ts (v4
+  version gate), rules in docs/tailored-resume-rules.md, report
+  detail on tracker "Resume tailored" step (agent + download).
+  Same-template PDF replacement now in-stream at original position
+  so extraction order matches page order.
+- Add (same day): post-submit screenshot always, success par bhi
+  fresh shot (earlier waiting shot no longer suppresses it);
+  leftover required fields after submit noted in proof detail;
+  submitted big thread first, user ke Seen dabane par Completed
+  section me small card (localStorage seen set).

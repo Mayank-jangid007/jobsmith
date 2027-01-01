@@ -5,7 +5,7 @@
 // (the claim route re-extracts clean text from the stored file).
 import {
   PDFDocument, PDFName, PDFNumber, PDFRawStream, StandardFonts,
-  decodePDFRawStream, rgb,
+  decodePDFRawStream, PDFString, rgb,
 } from "pdf-lib"
 
 export interface TailorProfile {
@@ -18,17 +18,6 @@ export interface TailorJob { title: string; company: string; skills?: readonly s
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9+#.]/g, "")
 
-export function orderSkills(profileSkills: string[], job: TailorJob): string[] {
-  const jd = new Set([...(job.skills ?? []),
-    ...(job.description ?? "").split(/[^A-Za-z0-9+#.]+/)]
-    .map(norm).filter(Boolean))
-  const seen = new Set<string>()
-  const uniq = profileSkills.filter(s => {
-    const k = norm(s); if (!k || seen.has(k)) return false; seen.add(k); return true
-  })
-  return [...uniq.filter(s => jd.has(norm(s))),
-    ...uniq.filter(s => !jd.has(norm(s)))]
-}
 
 // PDF-internal/binary garbage that leaked into stored resumeText from
 // old parses (1 Jan 2027: "opensource...mailto:.../FontDescriptor").
@@ -63,10 +52,196 @@ const roleTitle = (title: string) => title
   .replace(/\s*\((?:f\/m\/d|m\/f\/d|f\/m|m\/f|all genders?)\)\s*/gi, " ")
   .replace(/\s+/g, " ").trim()
 
-// Khali words replace (Mayank, 1 Jan 2027): original template/text
-// stays exactly; only the headline line becomes the applied role and
-// skill words inside the skills section move JD-first. Summary,
-// experience and projects are verbatim.
+// ---- Tailored resume rules (Mayank, 1 Jan 2027; his numbering,
+// rule 11 was missing in his list) ----
+// 1 Analyse JD first. 2 Headline = exact applied role. 3 Summary
+// 2-3 lines, role-focused, BCA 2026 + top JD skills + strongest
+// project, no Total Experience line. 4 Skills JD-first in JD
+// wording. 5 Project skill lines match JD. 6 Only supported
+// skills; missing listed, never invented. 7 Bullets verbatim
+// except skill replacements / named swaps (JD demands MongoDB ->
+// PostgreSQL becomes MongoDB in Skills + project bullets, that
+// copy only). 8 Only headline/summary/skills/project skill lines
+// change. 9 Section order below. 10 One column, one A4 page,
+// selectable text, clickable links. 12 Verify extraction order +
+// word diff, only allowed lines changed. 13 Output PDF + changes
+// with reason + missing JD requirements + keyword match estimate.
+export const TAILORED_SECTION_ORDER = ["Name", "Title", "Contact",
+  "Professional Summary", "Technical Skills", "Experience",
+  "Projects", "Certifications & Courses", "Education"] as const
+
+const SKILL_WORDS = ["React.js", "React", "Next.js", "TypeScript",
+  "JavaScript", "Node.js", "Express.js", "Express", "PostgreSQL",
+  "MongoDB", "MySQL", "SQL", "Python", "Java", "C++", "HTML5",
+  "HTML", "CSS3", "CSS", "Tailwind CSS", "TailwindCSS", "Prisma",
+  "tRPC", "GraphQL", "REST API", "REST", "AWS", "Vercel", "Docker",
+  "Kubernetes", "GitHub", "Git", "Redux", "Zustand", "Firebase",
+  "Supabase", "Redis", "Kafka", "CI/CD", "Jest", "Playwright",
+  "WebRTC", "OpenAI", "OAuth 2.0", "OAuth", "JWT", "NestJS",
+  "Angular", "Vue.js", "Vue", "Django", "Flask", "Spring Boot",
+  "Go", "Rust", "PHP", "Laravel", "WordPress", "Figma"]
+const ALIAS: Record<string, string> = { reactjs: "react",
+  nodejs: "node", expressjs: "express", tailwindcss: "tailwind",
+  tailwind: "tailwind", restapi: "rest", postgres: "postgresql",
+  html5: "html", css3: "css", vuejs: "vue", oauth20: "oauth" }
+const skillKey = (s: string) => ALIAS[norm(s)] ?? norm(s)
+
+// JD skills in JD order and JD wording (rule 4): listed skills
+// first, then known skill words as they appear in the description.
+export function jdSkills(job: TailorJob): string[] {
+  const out: string[] = [], seen = new Set<string>()
+  const push = (s: string) => { const k = skillKey(s)
+    if (k && !seen.has(k)) { seen.add(k); out.push(s.trim()) } }
+  for (const s of job.skills ?? []) if (s?.trim()) push(s)
+  const desc = job.description ?? ""
+  const found: { at: number; word: string }[] = []
+  for (const word of SKILL_WORDS) {
+    const m = new RegExp(`(?<![A-Za-z0-9+#.])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9+#])`, "i").exec(desc)
+    if (m) found.push({ at: m.index, word: desc.slice(m.index, m.index + word.length) })
+  }
+  for (const f of found.sort((a, b) => a.at - b.at)) push(f.word)
+  return out
+}
+// Rule 7 named swap: JD demands MongoDB, resume has PostgreSQL.
+const mongoSwap = (job: TailorJob, skills: string[]) =>
+  jdSkills(job).some(s => skillKey(s) === "mongodb") &&
+  skills.some(s => skillKey(s) === "postgresql") &&
+  !skills.some(s => skillKey(s) === "mongodb")
+
+export interface JdAnalysis {
+  role: string; level: string; mustHave: string[]; goodToHave: string[]
+  responsibilities: string[]; eligibility: string[]
+  matched: string[]; missing: string[]; keywordMatch: number
+}
+export function analyseJd(job: TailorJob, profileSkills: string[] = []): JdAnalysis {
+  const desc = job.description ?? ""
+  const sentences = desc.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean)
+  const inSentences = (re: RegExp) => jdSkills({ ...job, skills: [],
+    description: sentences.filter(s => re.test(s)).join(" ") })
+  const jd = jdSkills(job)
+  const good = inSentences(/preferred|nice to have|bonus|good to have|plus/i)
+  let must = inSentences(/must|required|requirement|strong|proficient|expertise|experience (?:with|in)/i)
+  if (!must.length) must = jd.filter(s => !good.some(g => skillKey(g) === skillKey(s)))
+  const supported = new Set(profileSkills.map(skillKey))
+  if (mongoSwap(job, profileSkills)) supported.add("mongodb")
+  const matched = jd.filter(s => supported.has(skillKey(s)))
+  const missing = jd.filter(s => !supported.has(skillKey(s)))
+  const text = `${job.title} ${desc}`
+  return {
+    role: roleTitle(job.title),
+    level: /intern/i.test(job.title) ? "Intern"
+      : /senior|lead|staff|principal/i.test(text) ? "Senior"
+      : /junior|fresher|entry/i.test(text) ? "Junior/Fresher" : "Mid",
+    mustHave: must, goodToHave: good,
+    responsibilities: sentences.filter(s =>
+      /\b(build|develop|design|maintain|collaborate|implement|ship|own|write|work on)\b/i.test(s)).slice(0, 5),
+    eligibility: sentences.filter(s =>
+      /\b(years? of experience|degree|bca|b\.?tech|bachelor|eligible|relocat|remote|hybrid|on-?site)\b/i.test(s)).slice(0, 5),
+    matched, missing,
+    keywordMatch: jd.length ? Math.round(matched.length / jd.length * 100) : 100,
+  }
+}
+
+export function orderSkills(profileSkills: string[], job: TailorJob): string[] {
+  const jd = jdSkills(job)
+  const swap = mongoSwap(job, profileSkills)
+  const seen = new Set<string>()
+  const uniq = profileSkills.filter(s => {
+    const k = skillKey(s); if (!k || seen.has(k)) return false
+    seen.add(k); return true
+  }).map(s => swap && skillKey(s) === "postgresql" ? "MongoDB" : s)
+  // JD skills first, in JD wording (rule 4); rest verbatim after.
+  const first = jd.filter(j => uniq.some(s => skillKey(s) === skillKey(j)))
+  const rest = uniq.filter(s => !jd.some(j => skillKey(j) === skillKey(s)))
+  return [...first, ...rest]
+}
+
+// Rule 3 summary. Facts only from the resume/profile (rule 6):
+// BCA 2026 only when the resume says so, project proof verbatim.
+export function tailoredSummary(profile: TailorProfile, job: TailorJob,
+  lines: string[] = []): string {
+  const role = roleTitle(job.title) || profile.headline || "Developer"
+  const all = [...lines, profile.education ?? "", profile.summary ?? ""].join("\n")
+  const degree = /BCA/i.test(all) && /2026/.test(all) ? "BCA 2026 graduate"
+    : /BCA/i.test(all) ? "BCA graduate" : ""
+  const skills = orderSkills(profile.skills?.length ? profile.skills
+    : lines.flatMap(l => l.split(",").map(s => s.trim()))
+        .filter(s => SKILL_WORDS.some(w => skillKey(w) === skillKey(s))), job)
+    .slice(0, 6)
+  let proof = ""
+  const projAt = lines.findIndex(l => /^PROJECTS$/i.test(l.trim()))
+  const projectLine = projAt >= 0 ? lines.slice(projAt + 1)
+    .find(l => l.trim() && !HEADING.test(l.trim())) : undefined
+  if (/splitza/i.test(all))
+    proof = `Built Splitza, a subscription cost-sharing marketplace${/50\+/.test(all) ? " with 50+ users" : ""}.`
+  else if (projectLine)
+    proof = `Built ${projectLine.replace(/https?:\/\/\S+|www\.\S+/g, "").replace(/\s+/g, " ").trim().replace(/[.|]+$/, "")}.`
+  return [`${role}${degree ? ` and ${degree}` : ""}` +
+    (skills.length ? ` skilled in ${skills.join(", ")}.` : "."),
+    proof].filter(Boolean).join(" ")
+    .replace(/total experience[^.]*\.?/gi, "").replace(/\s+/g, " ").trim()
+}
+
+export interface TailorReport {
+  analysis: JdAnalysis; changes: string[]; missing: string[]
+  keywordMatch: number; diff: string[]; onlyAllowedChanged: boolean
+  violations: string[]
+}
+const sectionOf = (lines: string[], at: number) => {
+  for (let i = at; i >= 0; i--)
+    if (HEADING.test(lines[i]!.trim())) return lines[i]!.trim()
+  return at <= 2 ? "HEADER" : ""
+}
+// Rules 12+13: word/line diff against base, only allowed lines
+// (headline, summary, skills, project skill lines / named swap).
+export function tailorReport(base: string[], out: string[],
+  profile: TailorProfile, job: TailorJob): TailorReport {
+  const analysis = analyseJd(job, profile.skills?.length ? profile.skills
+    : base.flatMap(l => l.split(/[,:]/).map(s => s.trim()))
+        .filter(s => SKILL_WORDS.some(w => skillKey(w) === skillKey(s))))
+  const diff: string[] = [], violations: string[] = []
+  const allowed = (lines: string[], i: number) => {
+    const sec = sectionOf(lines, i)
+    return i <= 2 || /SUMMARY|SKILLS|PROJECTS/.test(sec)
+  }
+  const baseSet = new Map<string, number>()
+  base.forEach((l, i) => baseSet.set(l, (baseSet.get(l) ?? 0) + 1))
+  out.forEach((l, i) => {
+    const n = baseSet.get(l) ?? 0
+    if (n) baseSet.set(l, n - 1)
+    else { diff.push(`+ ${l}`); if (!allowed(out, i)) violations.push(l) }
+  })
+  const outSet = new Map<string, number>()
+  out.forEach(l => outSet.set(l, (outSet.get(l) ?? 0) + 1))
+  base.forEach((l, i) => {
+    const n = outSet.get(l) ?? 0
+    if (n) outSet.set(l, n - 1)
+    else { diff.push(`- ${l}`); if (!allowed(base, i)) violations.push(l) }
+  })
+  const changes = [
+    `Headline set to exact applied role "${analysis.role}" (rule 2)`,
+    "Summary rewritten role-focused, 2-3 lines (rule 3)",
+    "Technical Skills ordered JD-first in JD wording (rule 4)",
+    "Project skill lines matched to JD skills (rule 5)",
+    ...(mongoSwap(job, profile.skills ?? []) ||
+        base.some(l => /postgresql/i.test(l)) && out.some(l => /mongodb/i.test(l))
+      ? ["Named swap: PostgreSQL -> MongoDB in Skills/project bullets (rule 7)"] : []),
+  ]
+  return { analysis, changes, missing: analysis.missing,
+    keywordMatch: analysis.keywordMatch, diff,
+    onlyAllowedChanged: violations.length === 0, violations }
+}
+export function formatTailorReport(r: TailorReport): string {
+  return [`Keyword match: ~${r.keywordMatch}%`,
+    `Changes: ${r.changes.join("; ")}`,
+    `Missing JD requirements (not invented): ${r.missing.join(", ") || "none"}`,
+    `Diff vs base resume (${r.diff.length} lines, only allowed lines changed: ${r.onlyAllowedChanged ? "yes" : "NO - " + r.violations.join(" | ")})`,
+  ].join("\n").slice(0, 790)
+}
+
+// Rules 2-8: only headline, summary, skills order and project
+// skill lines change; every other word/date/link/heading/order
+// stays exactly as the base resume.
 export function tailorLines(lines: string[], profile: TailorProfile,
   job: TailorJob): string[] {
   const out = [...lines]
@@ -75,15 +250,46 @@ export function tailorLines(lines: string[], profile: TailorProfile,
     (line === profile.headline?.trim() ||
       /(developer|engineer|designer|analyst|intern)/i.test(line)))
   if (headlineAt > 0 && roleTitle(job.title)) out[headlineAt] = roleTitle(job.title)
-  let inSkills = false
+  const swap = jdSkills(job).some(s => skillKey(s) === "mongodb") &&
+    out.some(l => /postgresql/i.test(l)) &&
+    !out.some(l => /mongodb/i.test(l))
+  let section = ""
   for (let i = 0; i < out.length; i++) {
     const line = out[i]!
-    if (HEADING.test(line)) { inSkills = /SKILLS/.test(line); continue }
-    if (!inSkills || !line.includes(",")) continue
-    const labelAt = line.indexOf(":")
-    const label = labelAt > 0 && labelAt < 35 ? line.slice(0, labelAt + 1) + " " : ""
-    const items = line.slice(label.length).split(",").map(s => s.trim()).filter(Boolean)
-    if (items.length > 1) out[i] = label + orderSkills(items, job).join(", ")
+    if (HEADING.test(line.trim())) { section = line.trim(); continue }
+    if (/SUMMARY/.test(section)) {
+      // Replace whole summary block once with rule-3 summary (2-3 lines).
+      let end = i
+      while (end < out.length && !HEADING.test(out[end]!.trim())) end++
+      const wrapped = wrap(tailoredSummary(profile, job, lines), 100).slice(0, 3)
+      out.splice(i, end - i, ...wrapped)
+      i += wrapped.length - 1; section = ""; continue
+    }
+    if (/SKILLS|PROJECTS/.test(section) && line.includes(",")) {
+      const labelAt = line.indexOf(":")
+      const label = labelAt > 0 && labelAt < 35 &&
+        !line.slice(0, labelAt).includes(",")
+        ? line.slice(0, labelAt + 1) + " " : ""
+      const items = line.slice(label.length).split(",")
+        .map(s => s.trim()).filter(Boolean)
+      const skillish = items.filter(s =>
+        SKILL_WORDS.some(w => skillKey(w) === skillKey(s))).length
+      if (items.length > 1 && (/SKILLS/.test(section) || skillish >= 2 ||
+          /tech|stack|skill/i.test(label)))
+        // Rule 5: matched JD skills (supported by profile) enter
+        // the line first, even if the project line lacked them.
+        out[i] = label + orderSkills(/PROJECTS/.test(section)
+          ? [...items, ...(profile.skills ?? [])] : items, job)
+          .filter((v, at, a) => a.findIndex(x => skillKey(x) === skillKey(v)) === at)
+          .slice(0, /PROJECTS/.test(section)
+            ? Math.max(items.length, 4) : items.length).join(", ")
+      else if (/PROJECTS/.test(section) && swap)
+        out[i] = line.replace(/PostgreSQL/gi, "MongoDB")
+      continue
+    }
+    // Project bullets verbatim except the named swap (rule 7).
+    if (/PROJECTS/.test(section) && swap)
+      out[i] = line.replace(/PostgreSQL/gi, "MongoDB")
   }
   return out
 }
@@ -101,10 +307,22 @@ function fallbackLines(profile: TailorProfile, job: TailorJob): string[] {
   const lines = [profile.name || "Resume", roleTitle(job.title),
     [profile.email, profile.phone, profile.location].filter(Boolean).join(" | "),
     ...(profile.links ?? []).filter(l => !isGarbageLine(l))]
-  const summary = cleanField(profile.summary)
-  if (summary) lines.push("PROFESSIONAL SUMMARY", summary)
+  lines.push("PROFESSIONAL SUMMARY", tailoredSummary(profile, job,
+    cleanResumeLines(profile.resumeText)))
   const skills = orderSkills(profile.skills ?? [], job)
   if (skills.length) lines.push("TECHNICAL SKILLS", skills.join(", "))
+  // Rule 9 order: Experience, Projects, Certifications, Education
+  // sections carried verbatim from the base resume when present.
+  const base = cleanResumeLines(profile.resumeText)
+  for (const head of ["EXPERIENCE", "PROJECTS", "CERTIFICATIONS"]) {
+    const at = base.findIndex(l => HEADING.test(l.trim()) &&
+      l.trim().startsWith(head))
+    if (at < 0) continue
+    let end = at + 1
+    while (end < base.length && !HEADING.test(base[end]!.trim())) end++
+    const block = tailorLines(base.slice(at, end), profile, job)
+    lines.push(...block)
+  }
   const education = cleanField(profile.education)
   if (education) lines.push("EDUCATION", education)
   return lines.filter(Boolean)
@@ -213,6 +431,7 @@ interface Run {
   page: number; stream: number; start: number; end: number; kind: string
   text: string; x: number; y: number; size: number; width: number
   color: [number, number, number]; bold: boolean
+  fontName: string; scale: number
 }
 function splitTop(text: string): string[] {
   const parts: string[] = []; let depth = 0, cur = ""
@@ -304,7 +523,8 @@ export async function editOriginalResumePdf(
             const m = mulMat(textMat, ctm)
             if (shown.trim()) runs.push({ page: p, stream: streamIndex,
               start: last.start, end: last.end, kind: last.kind, text: shown,
-              x: m[4], y: m[5], size, width, color: [...color], bold })
+              x: m[4], y: m[5], size, width, color: [...color], bold,
+              fontName, scale })
             textMat = mulMat([1, 0, 0, 1, width / scale, 0], textMat)
             break
           }
@@ -349,9 +569,88 @@ export async function editOriginalResumePdf(
         targets.push({ run, replacement, center: false })
     }
   }
+
+  // Rules 3+5 in the original template: summary block replaced in
+  // place (same x/size, wrapped 2-3 lines), project skill lines
+  // reordered JD-first. Other runs untouched.
+  const sectionRuns = (headRe: RegExp) => {
+    const head = runs.find(r => headRe.test(r.text.trim()) &&
+      r.text.trim() === r.text.trim().toUpperCase())
+    if (!head) return []
+    const nextY = Math.max(0, ...runs.filter(r =>
+      r.page === head.page && r.y < head.y - 4 &&
+      /^[A-Z][A-Z &/]{2,40}$/.test(r.text.trim())).map(r => r.y))
+    return runs.filter(r => r.page === head.page &&
+      r.y < head.y - 4 && r.y > nextY)
+      .sort((a, b) => b.y - a.y || a.x - b.x)
+  }
+  const summaryRuns = sectionRuns(/SUMMARY/)
+  if (summaryRuns.length) {
+    const first = summaryRuns[0]!
+    const baseLines = runs.filter(r => r.page === 0)
+      .sort((a, b) => b.y - a.y).map(r => r.text.trim())
+    const wrapped = wrap(tailoredSummary(profile, job, baseLines), 100).slice(0, 3)
+    for (const run of summaryRuns)
+      targets.push({ run, replacement: "", center: false })
+    targets.push({ run: first, replacement: wrapped.join("\n"), center: false })
+  }
+  for (const run of sectionRuns(/PROJECTS/)) {
+    if (!run.text.includes(",")) continue
+    const items = splitTop(run.text).map(s => s.trim()).filter(Boolean)
+    const skillish = items.filter(s =>
+      SKILL_WORDS.some(w => skillKey(w) === skillKey(s))).length
+    if (items.length < 2 || skillish < 2) continue
+    const replacement = orderSkills(items, job).join(", ")
+    if (replacement !== run.text)
+      targets.push({ run, replacement, center: false })
+  }
   if (!targets.length) return null
-  // Purana text stream se blank (extraction me purana na aaye), phir
-  // white cover + wahi jagah/size/color me naya text.
+  // Purana text stream me wahi jagah replace (rule 12: extraction
+  // order page order jaisa rahe), white cover purane glyphs par.
+  interface Drawn { ops: string; cover: () => void }
+  const drawn = new Map<Target, Drawn>()
+  const esc = (t: string) => t.replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  for (const t of targets) {
+    const { run, replacement, center } = t
+    const page = doc.getPage(run.page)
+    const text = replacement.replace(/[^\x20-\x7E\n]/g, "").trim()
+    if (!text) {
+      drawn.set(t, { ops: "()", cover: () => page.drawRectangle({
+        x: run.x - 2, y: run.y - 2.5, width: run.width + 4,
+        height: run.size * 1.4, color: rgb(1, 1, 1) }) })
+      continue
+    }
+    let size = run.size
+    const maxWidth = center ? page.getWidth() - 72
+      : Math.max(run.width * 1.03 + 8, page.getWidth() - run.x - 36)
+    const widest = Math.max(...text.split("\n")
+      .map(part => widthOf(part, size, run.bold)))
+    while (size > 6 && widest * size / run.size > maxWidth) size -= 0.25
+    const width = Math.max(...text.split("\n")
+      .map(part => widthOf(part, size, run.bold)))
+    const leadGap = replacement.startsWith(" ")
+      ? widthOf(" ", size, run.bold) : 0
+    const x = center && Math.abs(run.x + run.width / 2 - page.getWidth() / 2) < 40
+      ? page.getWidth() / 2 - width / 2 : run.x + leadGap
+    const ops = run.fontName
+      ? text.split("\n").map((part, li) =>
+          `q BT /${run.fontName} ${(size / (run.scale || 1)).toFixed(2)} Tf ` +
+          `${run.color.map(c => c.toFixed(3)).join(" ")} rg ` +
+          `1 0 0 1 ${x.toFixed(1)} ${(run.y - li * size * 1.25).toFixed(1)} Tm ` +
+          `(${esc(part)}) Tj ET Q`).join("\n")
+      : "()"
+    drawn.set(t, { ops, cover: () => {
+      page.drawRectangle({ x: run.x - 2, y: run.y - 2.5,
+        width: Math.max(run.width, width) + 4,
+        height: run.size * 1.4 * text.split("\n").length,
+        color: rgb(1, 1, 1) })
+      if (!run.fontName) text.split("\n").forEach((part, li) =>
+        page.drawText(part, { x, y: run.y - li * size * 1.25, size,
+          font: run.bold ? boldFont : regular,
+          color: rgb(run.color[0], run.color[1], run.color[2]) }))
+    } })
+  }
   const editedStreams = pageStreams.map(s => [...s])
   const byStream = new Map<string, Target[]>()
   for (const t of targets) {
@@ -362,12 +661,10 @@ export async function editOriginalResumePdf(
     const [p, s] = key.split(":").map(Number)
     let text = editedStreams[p!]![s!]!
     for (const t of [...list].sort((a, b) => b.run.start - a.run.start))
-      text = text.slice(0, t.run.start) +
-        (t.run.kind === "arr" ? "[]" : "()") + text.slice(t.run.end)
+      text = text.slice(0, t.run.start) + drawn.get(t)!.ops +
+        text.slice(t.run.end)
     editedStreams[p!]![s!] = text
   }
-  // Stream wahi object me badlo (orphan copy nahi banti, warna text
-  // scanners purana headline bhi padh lete hain). Bytes latin1 rakho.
   for (const [key] of byStream) {
     const [p, s] = key.split(":").map(Number)
     const obj = pageObjects[p!]![s!]
@@ -378,25 +675,7 @@ export async function editOriginalResumePdf(
     obj.dict.delete(PDFName.of("Filter"))
     obj.dict.delete(PDFName.of("DecodeParms"))
   }
-  for (const { run, replacement, center } of targets) {
-    const page = doc.getPage(run.page)
-    const text = replacement.replace(/[^\x20-\x7E]/g, "").trim()
-    if (!text) continue
-    let size = run.size
-    const maxWidth = center ? page.getWidth() - 72 : run.width * 1.03 + 8
-    while (size > 6 && widthOf(text, size, run.bold) > maxWidth) size -= 0.25
-    const width = widthOf(text, size, run.bold)
-    page.drawRectangle({ x: run.x - 2, y: run.y - 2.5,
-      width: Math.max(run.width, width) + 4, height: run.size * 1.4,
-      color: rgb(1, 1, 1) })
-    const leadGap = replacement.startsWith(" ")
-      ? widthOf(" ", size, run.bold) : 0
-    const x = center && Math.abs(run.x + run.width / 2 - page.getWidth() / 2) < 40
-      ? page.getWidth() / 2 - width / 2 : run.x + leadGap
-    page.drawText(text, { x, y: run.y, size,
-      font: run.bold ? boldFont : regular,
-      color: rgb(run.color[0], run.color[1], run.color[2]) })
-  }
+  for (const t of targets) drawn.get(t)!.cover()
   return doc.save()
 }
 function originalResumeBytes(profile: TailorProfile): Uint8Array | null {
@@ -440,12 +719,26 @@ export async function tailoredResumePdf(
     }))
   })
   const total = entries.reduce((sum, e) => sum + e.gap, 0)
-  const scale = total > 752 ? Math.max(0.8, 752 / total) : 1
-  let page = doc.addPage([595, 842]); let y = 800
+  const scale = total > 752 ? 752 / total : 1
+  const page = doc.addPage([595, 842]); let y = 800
   for (const e of entries) {
-    if (y < 42) { page = doc.addPage([595, 842]); y = 800 }
     page.drawText(e.text, { x: e.x, y, size: e.size * scale,
       font: e.bold ? bold : font, color: rgb(0.1, 0.1, 0.1) })
+    // Rule 10: links clickable (URI annotation over the link text).
+    for (const m of e.text.matchAll(/(https?:\/\/[^\s|]+|www\.[^\s|]+|[\w.+-]+@[\w-]+\.[\w.]+)/g)) {
+      const url = m[0].includes("@") ? `mailto:${m[0]}`
+        : m[0].startsWith("www.") ? `https://${m[0]}` : m[0]
+      const f = e.bold ? bold : font, size = e.size * scale
+      const x1 = e.x + f.widthOfTextAtSize(e.text.slice(0, m.index), size)
+      const ref = doc.context.register(doc.context.obj({
+        Type: "Annot", Subtype: "Link", Border: [0, 0, 0],
+        Rect: [x1, y - 2, x1 + f.widthOfTextAtSize(m[0], size), y + size],
+        A: { Type: "Action", S: "URI", URI: PDFString.of(url) },
+      }))
+      const existing = page.node.Annots()
+      if (existing) existing.push(ref)
+      else page.node.set(PDFName.of("Annots"), doc.context.obj([ref]))
+    }
     y -= e.gap * scale
   }
   return doc.save()

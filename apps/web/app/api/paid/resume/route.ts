@@ -4,7 +4,8 @@ import { applicationRuns, currentUser, jobsTable, profiles } from "../../../../l
 import { getDb } from "../../../../lib/db"
 import { resumeDownload } from "../../../../lib/paid/prefill"
 import {
-  ensureTailoredResumeColumns, tailoredFileName, tailoredResumePdf,
+  cleanResumeLines, ensureTailoredResumeColumns, formatTailorReport,
+  tailorLines, tailorReport, tailoredFileName, tailoredResumePdf,
   TAILORED_RESUME_VERSION,
 } from "../../../../lib/paid/tailored-resume"
 import { appendActivity } from "../../../../lib/paid/activity"
@@ -91,8 +92,11 @@ async function tailoredDownload(
     step: "tailoring-resume", label: "Tailoring resume for this job..." })
     .catch(() => undefined)
   const bytes = await tailoredResumePdf(tailorProfile, tailorJob)
+  const base = cleanResumeLines(tailorProfile.resumeText)
   await appendActivity(db, run.id, { at: new Date().toISOString(),
-    step: "resume-tailored", label: "Resume tailored" })
+    step: "resume-tailored", label: "Resume tailored",
+    detail: formatTailorReport(tailorReport(base,
+      tailorLines(base, tailorProfile, tailorJob), tailorProfile, tailorJob)) })
     .catch(() => undefined)
   const fileName = tailoredFileName(tailorProfile, tailorJob)
   // Store on the run so every later download is this exact tailored

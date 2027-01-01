@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider, preparedAnswers } from "@jobsmith/answers"
-import { tailoredResumePdf } from "./tailor.ts"
+import { cleanResumeLines, formatTailorReport, tailorLines, tailorReport, tailoredResumePdf } from "./tailor.ts"
 import { paidResumeProvider } from "@jobsmith/resume"
 import { apply, type Dependencies } from "./index.ts"
 
@@ -31,7 +31,7 @@ export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
 // stored reuses that exact PDF — no re-tailoring, no tailoring steps,
 // only form filling. Tailoring happens once, on the first attempt.
 export async function resumeForRun(claimed: Claim,
-  emit: (step: string, label: string) => void) {
+  emit: (step: string, label: string, detail?: string) => void) {
   const run = claimed.run, profile = claimed.profile ?? {}
   if (run.tailoredResumeData) {
     const bytes = Buffer.from(run.tailoredResumeData, "base64")
@@ -44,7 +44,10 @@ export async function resumeForRun(claimed: Claim,
     emit("tailoring-resume", "Tailoring resume for this job...")
     const bytes = await tailoredResumePdf(profile, run)
     if (!bytes?.length) return null
-    emit("resume-tailored", "Resume tailored")
+    // Rule 13: changes/missing/keyword-match shown in tracker.
+    const base = cleanResumeLines(profile.resumeText)
+    emit("resume-tailored", "Resume tailored", formatTailorReport(
+      tailorReport(base, tailorLines(base, profile, run), profile, run)))
     return { bytes: Buffer.from(bytes), name: "Mayank_Jangid_Resume.pdf",
       newlyTailored: true }
   } catch { return null }
@@ -61,8 +64,8 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
   const resumeBytes = profile.resumeData
     ? Buffer.from(profile.resumeData.replace(/^data:[^;]+;base64,/, ""), "base64")
     : Buffer.alloc(0)
-  const emit = (step: string, label: string) =>
-    console.error("EVENT:" + JSON.stringify({ step, label }))
+  const emit = (step: string, label: string, detail?: string) =>
+    console.error("EVENT:" + JSON.stringify({ step, label, detail }))
   const picked = await resumeForRun(claimed, emit)
   const tailored = picked?.bytes ?? null
   const resume = tailored?.length

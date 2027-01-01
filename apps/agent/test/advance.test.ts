@@ -47,3 +47,47 @@ test("retry reuses stored tailored resume, no re-tailoring steps", async () => {
   assert.equal(first?.newlyTailored, true)
   assert.equal(first?.bytes.subarray(0, 4).toString(), "%PDF")
 })
+
+test("tailored resume rules: JD analyse, summary, project skills, swap, report", async () => {
+  const { analyseJd, tailorLines, tailorReport, tailoredSummary } =
+    await import("../src/tailor.ts")
+  const profile = { name: "Mayank Jangid", headline: "Full Stack Developer",
+    skills: ["React", "PostgreSQL", "TypeScript", "Node.js"],
+    education: "BCA 2026, Lucky Institute" }
+  const job = { title: "Backend Developer", company: "X",
+    skills: ["Node.js", "MongoDB"],
+    description: "Must have Node.js and MongoDB. Kubernetes preferred. " +
+      "Build APIs. BCA degree, 1 years of experience, remote." }
+  const a = analyseJd(job, profile.skills)
+  assert.equal(a.role, "Backend Developer")
+  assert.ok(a.mustHave.includes("MongoDB"))
+  assert.ok(a.goodToHave.includes("Kubernetes"))
+  assert.ok(a.missing.includes("Kubernetes")) // listed, not invented
+  assert.ok(!a.missing.includes("MongoDB")) // named swap covers it
+  const base = ["Mayank Jangid", "Full Stack Developer",
+    "mayankjangid0007@gmail.com | Gurugram",
+    "PROFESSIONAL SUMMARY", "Old summary line.",
+    "TECHNICAL SKILLS", "React, PostgreSQL, TypeScript, Node.js",
+    "EXPERIENCE", "Frontend Developer Intern, Nscon, Apr-Sep 2026",
+    "PROJECTS", "Splitza marketplace with 50+ users",
+    "Stack: React, PostgreSQL, TypeScript",
+    "Built with PostgreSQL storage.",
+    "EDUCATION", "Lucky Institute, BCA 2026, CGPA 7.2"]
+  const out = tailorLines(base, profile, job)
+  assert.equal(out[1], "Backend Developer") // rule 2 exact role
+  const summary = tailoredSummary(profile, job, base)
+  assert.match(summary, /BCA 2026/); assert.match(summary, /Node\.js/)
+  assert.match(summary, /Splitza/); assert.doesNotMatch(summary, /Total Experience/i)
+  assert.ok(out.some(l => l.includes("BCA 2026"))) // rule 3 in place
+  const skillsLine = out.find(l => l.startsWith("Node.js"))!
+  assert.ok(skillsLine.indexOf("MongoDB") < skillsLine.indexOf("React")) // JD first + swap
+  assert.ok(!skillsLine.includes("PostgreSQL"))
+  assert.ok(out.includes("Stack: Node.js, MongoDB, React, TypeScript")) // rule 5
+  assert.ok(out.includes("Built with MongoDB storage.")) // rule 7 swap in bullet
+  assert.ok(out.includes("Frontend Developer Intern, Nscon, Apr-Sep 2026")) // verbatim
+  const report = tailorReport(base, out, profile, job)
+  assert.equal(report.onlyAllowedChanged, true) // rule 12
+  assert.ok(report.missing.includes("Kubernetes"))
+  assert.ok(report.keywordMatch > 0 && report.keywordMatch < 100) // rule 13
+  assert.ok(report.changes.length >= 4 && report.diff.length > 0)
+})
