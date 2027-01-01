@@ -6,6 +6,7 @@ import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/
 import type { ResumeProvider } from "@jobsmith/resume"
 import { instructionNote, latestInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
+import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -146,6 +147,11 @@ export interface Dependencies {
   // outcome (answer saves, re-queue restarts the form).
   askUser?: (questions: { text: string; options?: readonly string[]; type?: string }[]) =>
     Promise<{ question: string; answer: string }[] | null>
+  // CAPTCHA monitor overrides (captcha-monitor.ts): detection,
+  // informational screenshot, same-session poll for a self-clear,
+  // auto-resume if it clears, exact pause otherwise. Env-configured
+  // by default (CAPTCHA_MONITOR_*); tests pass waitMs 0.
+  captchaMonitor?: Partial<CaptchaMonitorConfig>
 }
 
 
@@ -1948,26 +1954,50 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     if (await page.evaluate(receipt, prepared.url.origin)) {
       return await finish({ state: "failed", reason: "Receipt visible before submission." })
     }
-    // CAPTCHA on the filled form (Mayank, 30 Dec 2026): no live
-    // photo view. The agent stops here, the captcha screenshot goes to
-    // the tracker, and the user opens the filled official form there
-    // (autofill bookmarklet), solves the captcha and submits. Nothing
-    // was submitted.
-    const preCaptcha = await page.evaluate(expandedCaptchaChallenge).catch(() => null) ??
-      await page.evaluate(inspect, { url: prepared.url.href, form: prepared.form, values: prepared.values, click: false, allowCaptcha: false })
-        .then(r => r.kind === "paused" && r.pending.kind === "captcha" ? r.pending.text : null)
-        .catch(() => null)
-    if (preCaptcha) {
-      deps.onEvent?.("check", "CAPTCHA appeared \u2014 agent stopped, nothing submitted",
-        "Board said: \"" + preCaptcha + "\"\nOpen the official form from the tracker, solve the CAPTCHA there and submit yourself.")
+    // CAPTCHA on the filled form: monitor first (captcha-monitor.ts,
+    // 1 Jan 2027). Informational screenshot (not an approval
+    // request), same filled session stays open polling for a
+    // self-clear/token, Gemini classifies workflow state from page
+    // text only. Cleared -> auto-resume and submit from this page.
+    // Still visible -> pause exactly as before: user opens the
+    // official form from the tracker (extension/bookmarklet fills
+    // it), solves the CAPTCHA there and submits. The agent never
+    // solves a CAPTCHA itself. Nothing was submitted either way yet.
+    const captchaProbe = async (): Promise<CaptchaSignals> => {
+      const challengeText = await page.evaluate(expandedCaptchaChallenge).catch(() => null) ??
+        await page.evaluate(inspect, { url: prepared.url.href, form: prepared.form, values: prepared.values, click: false, allowCaptcha: false })
+          .then(r => r.kind === "paused" && r.pending.kind === "captcha" ? r.pending.text : null)
+          .catch(() => null)
+      const token = await page.evaluate(captchaTokenState)
+        .catch(() => ({ present: false, filled: false }))
+      return { challengeText, tokenPresent: token.present,
+        tokenFilled: token.filled, pageText: (await frameText()).slice(0, 6000) }
+    }
+    const preSignals = await captchaProbe()
+    if (preSignals.challengeText) {
+      const preCaptcha = preSignals.challengeText
       await page.evaluate(captchaChallengeView, true).catch(() => {})
       const instruction = latestInstruction(request.saved, request.job.company, request.job.title)
-      await proofShot(page, deps, instruction?.screenshotAgain
-        ? "CAPTCHA screenshot again \u2014 as you asked, Verify not clicked"
-        : "CAPTCHA screenshot \u2014 agent stopped here", preCaptcha)
-      return await finish({ state: "paused", pending: { kind: "captcha", text:
-        "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself."
-        + (instruction ? " " + instructionNote(instruction) : "") } } as const)
+      const monitor = await monitorCaptcha(preSignals, {
+        probe: captchaProbe,
+        screenshot: (label, detail) => proofShot(page, deps, instruction?.screenshotAgain
+          ? "CAPTCHA screenshot again \u2014 as you asked, Verify not clicked" : label, detail),
+        onEvent: deps.onEvent,
+        config: { ...captchaMonitorConfig(), ...deps.captchaMonitor },
+      })
+      if (monitor.resumed) {
+        deps.onEvent?.("check", "CAPTCHA cleared \u2014 resuming on the same filled form",
+          "Verification cleared after " + monitor.waitedMs + "ms (" + monitor.polls +
+          " polls); submitting from this page, form not restarted.")
+      } else {
+        deps.onEvent?.("check", "CAPTCHA appeared \u2014 agent stopped, nothing submitted",
+          "Board said: \"" + preCaptcha + "\"\nMonitored the same page for " +
+          monitor.waitedMs + "ms (" + monitor.polls + " polls); challenge still visible.\n" +
+          "Open the official form from the tracker, solve the CAPTCHA there and submit yourself.")
+        return await finish({ state: "paused", pending: { kind: "captcha", text:
+          "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself."
+          + (instruction ? " " + instructionNote(instruction) : "") } } as const)
+      }
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
@@ -2376,8 +2406,21 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       // Definite not-submitted: the board rejected the submit on its
       // captcha. Pause as captcha so the tracker shows the
       // "Apply yourself" button with the official-form link.
+      // Monitor/classify before pausing (captcha-monitor.ts): the
+      // board already rejected this submit, so even a later clear
+      // never auto-resubmits - metrics + Gemini state go to the
+      // tracker, then the exact captcha pause as before.
+      const monitorConfig = { ...captchaMonitorConfig(), ...deps.captchaMonitor }
+      const monitor = await monitorCaptcha(
+        { challengeText: captchaError, pageText: (await frameText()).slice(0, 6000) },
+        { probe: captchaProbe,
+          screenshot: (label, detail) => shotEvent(label, detail),
+          onEvent: deps.onEvent,
+          config: { ...monitorConfig, waitMs: Math.min(monitorConfig.waitMs, 5_000) } })
       deps.onEvent?.("check", "Submit check \u2014 NOT submitted, board blocked the submit with CAPTCHA",
         "Final page: " + finalPath + "\nBoard said: \"" + captchaError + "\"" +
+        "\nMonitored " + monitor.waitedMs + "ms (" + monitor.polls + " polls), state=" +
+        monitor.state + "." +
         "\nThe agent stopped here. Open the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
       const instruction = latestInstruction(request.saved, request.job.company, request.job.title)

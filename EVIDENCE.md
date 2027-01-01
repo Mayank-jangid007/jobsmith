@@ -2235,3 +2235,34 @@ production build pass. Live refresh count recorded after deploy.
   tracker run so tailored resume + screenshot proof + pauses work
   identically. Free plan shows the feature as Paid-only.
 - Tests: 252 total, 182 pass, 0 fail, 70 skip; typecheck + build pass.
+
+## 1 Jan 2027 — CAPTCHA detection + monitoring module
+- Prompt: enhance agent with CAPTCHA detection/monitoring;
+  screenshots informational (not approval), continue permitted
+  background work; Gemini visual/workflow-state + browser recovery;
+  real CAPTCHA preserve session until manual verification then
+  auto-resume; authorized sandbox autonomous evaluation; modular,
+  configurable, removable.
+- Fix: new removable `apps/agent/src/captcha-monitor.ts` wired into
+  pre-submit + post-submit captcha paths. Detection from DOM
+  signals + page text (security-code wins over captcha wording);
+  one informational screenshot; same filled session polls a
+  configurable window (CAPTCHA_MONITOR_WAIT_MS default 10s,
+  CAPTCHA_MONITOR_ENABLED=0 disables) for self-clear/token fill,
+  then auto-resumes submit from the same form; still visible =
+  exact captcha pause as before (official form + extension/
+  bookmarklet, user solves + submits). Gemini classifies workflow
+  state from page TEXT only (repo rule: no screenshot/vision AI;
+  screenshot never sent, solving instructions never requested,
+  reply enum-validated). Metrics (waited ms, polls, verification,
+  Gemini state) logged to activity thread. Sandbox evaluator runs
+  only on Jobsmith's simulated page (jobsmith-sim-* ids,
+  about:blank only, real URLs refused) measuring detection,
+  attempts, duration, accuracy with before/before-Verify/final
+  screenshots. Agent never solves/clicks/bypasses a real CAPTCHA.
+- Tests: 7 new captcha-monitor tests (classifier, config clamp,
+  monitor resume/still-visible/disabled, Gemini enum validation,
+  sandbox refuse-real + simulated pass). Full suite 259 total,
+  189 pass, 0 fail, 70 skip (Chromium download unavailable on this
+  machine, browser fixtures skip as before); typecheck pass.
+  Live proof pending next captcha run on Railway.

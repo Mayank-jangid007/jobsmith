@@ -327,17 +327,28 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 - Paused/unconfirmed/failed entries can be stopped and removed from
   the tracker (two-step inline confirm, no browser popup) and failed
   or paused entries can retry the agent.
-- Captcha stop (Task 78, 30 Dec 2026, replaces the Task 75/76 live
-  takeover - Mayank removed the live photo view): the moment a visible
-  captcha is on the form or blocks the submit, the agent stops. No
-  page is held open, no live stream, no user clicks into the agent
+- Captcha stop + monitor (Task 78, 30 Dec 2026; monitor 1 Jan 2027,
+  `apps/agent/src/captcha-monitor.ts`, removable module): a visible
+  captcha on the filled form is detected and monitored on the SAME
+  open session first - one informational screenshot update (not an
+  approval request, no reply waited on), then a configurable poll
+  window (`CAPTCHA_MONITOR_WAIT_MS`, default 10s;
+  `CAPTCHA_MONITOR_ENABLED=0` disables) watching for the challenge to
+  self-clear or its token to fill. Cleared = auto-resume and submit
+  from the same filled form, no restart/re-upload. Still visible =
+  the agent stops: no live stream, no user clicks into the agent
   session. The tracker shows the captcha screenshot big in the notice
   box, says agent stopped / nothing submitted, and offers Open filled
-  form (official form + Jobsmith autofill bookmarklet fills the
-  fields there; resume download + upload, captcha solve and submit are
-  the user's). No Remove this job button in the captcha box
-  (Task 81, Mayank's order; fallback stays). The agent never solves a
-  captcha itself.
+  form (official form + extension/bookmarklet fills the fields there;
+  resume download + upload, captcha solve and submit are the user's).
+  No Remove this job button in the captcha box (Task 81, Mayank's
+  order; fallback stays). Gemini may classify workflow state from
+  page TEXT only (never the screenshot, never solving instructions).
+  Monitor metrics (waited ms, polls, verification status, Gemini
+  state) go to the activity thread. The agent never solves, clicks
+  or bypasses a captcha itself; autonomous interaction exists only
+  in the sandbox evaluator on Jobsmith's own simulated page
+  (`jobsmith-sim-*` ids, about:blank only, real URLs refused).
 - Post-submit captcha rejection (Task 57, 30 Dec 2026): an invisible
   captcha can reject the submit itself (Ashby: "There was a problem
   verifying this submission with CAPTCHA..."). That is a definite
