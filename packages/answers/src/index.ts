@@ -54,7 +54,7 @@ function key(text: string) {
   // agent asks for data the profile/resume already gave.
   return text.trim()
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ").replace(/\s+/g, " ")
+    .replace(/[_-]+/g, " ").replace(/[₹$€£]/g, " ").replace(/\s+/g, " ")
     .replace(/\blinked in\b/gi, "LinkedIn").replace(/\bgit hub\b/gi, "GitHub")
     .replace(/\bwhats app\b/gi, "WhatsApp").replace(/\s*\*$/, "").replace(/\?$/, "")
     .replace(/\s*\((?:required|optional|in )?(?:days?|months?|years?|inr|usd|lpa)?\)\s*$/i, "")
@@ -210,6 +210,16 @@ function matchOption(value: string, options: readonly string[]) {
     })
     if (m.length === 1) return m[0]
   }
+  // Saved Yes/No vs board wording ("Have Passport", "Valid passport",
+  // "Willing to work abroad - Yes"): unique semantic pick only.
+  if (/^(?:yes|true)$/i.test(value.trim())) {
+    const yes = options.filter(o => /^(?:yes\b|have\b|has\b|valid\b|willing\b)/i.test(o.trim()))
+    if (yes.length === 1) return yes[0]
+  }
+  if (/^(?:no|false)$/i.test(value.trim())) {
+    const no = options.filter(o => /^(?:no\b|not\b|never\b|none\b|don'?t\b|do not\b)/i.test(o.trim()))
+    if (no.length === 1) return no[0]
+  }
   if (!/^\d+(?:\.\d+)?$/.test(value)) return undefined
   const number = Number(value)
   const matches = options.filter(option => {
@@ -318,7 +328,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
       known = profile.headline?.match(/@\s*(.+)$/)?.[1]?.trim() ?? fromResume(profile, label)
     else if (/^(?:state|province)$/.test(label)) known = profile.location?.split(",").map(s=>s.trim()).filter(Boolean)[1]
     else if (/^(?:city|current city)$/.test(label)) known = profile.location?.split(",")[0]?.trim()
-    else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label)) known = fromResume(profile, label)
+    else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label)) known = profile.currentCtc || fromResume(profile, label)
     else if (/^(?:degree|highest degree|qualification|highest qualification|education level|university|college|institute|institution|school)(?: name)?$/.test(label)) known = fromResume(profile, label)
     else if (/^(?:graduation|passing|passout|completion) year$|^year of (?:graduation|passing|completion)$|^(?:cgpa|gpa|percentage|score|marks)$/.test(label)) known = fromResume(profile, label)
     else if (/^(?:projects?|describe (?:a|your) project|project description)$/.test(label)) known = fromResume(profile, label)
@@ -417,7 +427,8 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     const got = canon(question)
     return got === wanted ||
       (Math.min(got.length, wanted.length) >= 8 &&
-        (got.endsWith(" " + wanted) || wanted.endsWith(" " + got)))
+        (got.endsWith(" " + wanted) || wanted.endsWith(" " + got) ||
+         got.startsWith(wanted + " ") || wanted.startsWith(got + " ")))
   }
   const savedValues = saved
     .filter(item => item.userId === profile.userId && sameQuestion(item.question))

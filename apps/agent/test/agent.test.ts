@@ -249,31 +249,63 @@ test("Zoho Recruit internal rec_form ids are not questions: table labels fill fr
   // questions and left First Name/Last Name/Email/Mobile/Current
   // Location empty. Real labels must win; ids never asked.
   const rows = [
+    // Salutation select inside the First Name cell (live screenshot):
+    // it stole the label and First Name stayed empty.
+    ["First Name *", "rec_form_696108000000063541", "salutation"],
     ["First Name *", "rec_form_696108000000063542", "text"],
     ["Last Name *", "rec_form_696108000000063544", "text"],
     ["Email *", "rec_form_696108000000063548", "email"],
     ["Mobile *", "rec_form_696108000000528043", "tel"],
     ["Current Location *", "rec_form_696108000000063570", "text"],
-  ].map(([label, name, type]) =>
-    `<tr><td>${label}</td><td><input name="${name}" type="${type}"></td></tr>`).join("")
+  ].map(([label, name, type]) => type === "salutation"
+    ? `<tr><td>${label}</td><td><select name="${name}"><option value="">-None-</option>` +
+      `<option value="Mr">Mr</option><option value="Mrs">Mrs</option><option value="Ms">Ms</option></select></td></tr>`
+    : `<tr><td>${label}</td><td><input name="${name}" type="${type}"></td></tr>`).join("")
   const { deps, submissions } = customFixture(t, `<!doctype html>
     <form id="application-form" method="post"><table>${rows}
+      <tr><td>Willing to Work Abroad *</td><td><select name="rec_form_696108000000063580">
+        <option value="">-None-</option><option value="Yes">Yes</option><option value="No">No</option></select></td></tr>
+      <tr><td>Passport Status *</td><td><select name="rec_form_696108000000063581">
+        <option value="">-None-</option><option value="Have Passport">Have Passport</option>
+        <option value="No Passport">No Passport</option></select></td></tr>
+      <tr><td>Current Salary</td><td><span>₹</span><input name="rec_form_696108000000063582" type="text"></td></tr>
+      <tr><td>Expected Salary</td><td><span>₹</span><input name="rec_form_696108000000063583" type="text"></td></tr>
+      <tr><td>Terms &amp; Conditions *</td><td><label><input name="rec_form_696108000000063584" type="checkbox">
+        By submitting this application, I confirm that the details and resume I have shared are true,
+        and I agree to the Terms and Conditions.</label></td></tr>
       <tr><td>Resume *</td><td><input name="rec_form_696108000000063599" type="file"></td></tr>
       <tr><td style="opacity:0"><input name="rec_form_696108000000063600" type="text"></td></tr>
     </table><button type="submit">Submit Application</button></form>
     <script>
       document.forms[0].addEventListener("submit", event => {
         event.preventDefault()
-        console.log(JSON.stringify([...document.querySelectorAll("input")].map(
-          el => el.type === "file" ? el.files[0].name : el.value)))
+        console.log(JSON.stringify([...document.querySelectorAll("input, select")].map(
+          el => el.type === "file" ? el.files[0].name
+            : el.type === "checkbox" ? String(el.checked) : el.value)))
         document.body.textContent = "Application received!"
       })
     </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
   const proof = await apply({ ...request, profile: { ...request.profile,
-    phone: "8875705668", location: "Gurugram, Haryana" } }, deps)
+    // +91 with spaces read "Please enter a valid Mobile" on Zoho,
+    // whose country-code selector is separate from the number box.
+    phone: "+91 8875705668", location: "Gurugram, Haryana",
+    currentCtc: "3 LPA", expectedCtc: "5 LPA" },
+    saved: [
+      { userId: key.userId, question: "Willing to Work Abroad", value: "Yes" },
+      { userId: key.userId, question: "Passport", value: "Yes" },
+    ] }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  // No "₹" question, no salutation question: salary labels are the
+  // full "Current Salary"/"Expected Salary", filled from profile.
+  assert.deepEqual(asked, [])
   assert.deepEqual(submissions, [JSON.stringify(
-    ["Sam", "Example", "sam@example.test", "8875705668", "Gurugram, Haryana", "resume.pdf", ""])])
+    ["", "Sam", "Example", "sam@example.test", "8875705668", "Gurugram, Haryana",
+     "Yes", "Have Passport", "300000", "500000", "true", "resume.pdf", ""])])
 })
 
 test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {

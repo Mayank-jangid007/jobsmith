@@ -29,7 +29,7 @@ export const CONTROL_SELECTOR =
 // pause as a mismatch question. Normalize from the provided value
 // only - an unparseable value is returned unchanged so the board /
 // pre-submit check surfaces it exactly.
-export function normalizeFieldValue(type: string, value: string): string {
+export function normalizeFieldValue(type: string, value: string, label = ""): string {
   const v = value.trim()
   const pad = (n: number) => String(n).padStart(2, "0")
   const months: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5,
@@ -87,6 +87,22 @@ export function normalizeFieldValue(type: string, value: string): string {
     if (m[3]?.toLowerCase() === "pm" && hh < 12) hh += 12
     if (m[3]?.toLowerCase() === "am" && hh === 12) hh = 0
     return `${pad(hh)}:${m[2] ?? "00"}`
+  }
+  // Zoho salary box has its own ₹ prefix and wants a plain number:
+  // profile "5 LPA" / "₹5,00,000" must land as 500000, not text the
+  // board rejects or a tracker question.
+  if (/salary|ctc|compensation/i.test(label)) {
+    const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+    if (lpa) return String(Math.round(Number(lpa[1]) * 100000))
+    const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
+    if (n && /[₹$]|rs\.?|inr|per month|\/month/i.test(v)) return n[0]
+  }
+  // Mobile with separate country-code selector (Zoho flag +91):
+  // "+91 8875705668" read invalid; the box wants the 10-digit number.
+  if (type === "tel" || /mobile|phone/i.test(label)) {
+    const digits = v.replace(/\D/g, "")
+    if (/^91[6-9]\d{9}$/.test(digits)) return digits.slice(2)
+    if (/^[6-9]\d{9}$/.test(digits)) return digits
   }
   if (type === "range" || type === "number") {
     const n = v.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/)
@@ -960,7 +976,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           : { ...question, type: field.type })
         unknownIdx.push(fieldIndex); values.push(""); sources.push("unknown"); continue
       }
-      values.push(normalizeFieldValue(field.type, answer.value))
+      values.push(normalizeFieldValue(field.type, answer.value, field.text))
       sources.push(viaGemini ? "mapped from your profile" : answer.source === "saved" ? "your saved answer" : "your profile")
     }
   }
@@ -1031,7 +1047,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         uploads.set(fieldIdx, { name: "Cover_Letter.txt", mimeType: "text/plain",
           buffer: Buffer.from(answer) })
         values[fieldIdx] = "Cover_Letter.txt"
-      } else values[fieldIdx] = normalizeFieldValue(field.type, answer)
+      } else values[fieldIdx] = normalizeFieldValue(field.type, answer, field.text)
       sources[fieldIdx] = "your answer (same page)"
     }
     deps.onEvent?.("answered", "Answer received — filling only that field",
@@ -1590,7 +1606,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (answer.kind === "input" || !answer.value.trim() || !optionOk) {
         unknowns.push({ ...question, type: field.type }); unknownIdx.push(at)
       } else {
-        values[at] = normalizeFieldValue(field.type, answer.value)
+        values[at] = normalizeFieldValue(field.type, answer.value, field.text)
         sources[at] = answer.source === "saved" ? "your saved answer" : "your profile"
         fillNow.push(at)
       }

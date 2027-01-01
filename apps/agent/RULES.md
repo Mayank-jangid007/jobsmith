@@ -179,13 +179,22 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   long digit/uuid names) are never a label or a question: the real
   label wins, unlabelled internal/optional controls are skipped, and
   ancestor-hidden (opacity-0/display-none wrapper) fields are not
-  fields. Unlabelled core
+  fields. A currency symbol alone (Zoho "₹" salary prefix) and the
+  "-None-" placeholder option are never a label/question; the full
+  label ("Current Salary") is shown and filled from profile CTC as a
+  plain number (5 LPA = 500000). A salutation select (Mr/Mrs/Ms)
+  inside the First Name cell is a Title picker, not First Name.
+  Mobile with a separate country-code selector fills the 10-digit
+  Indian number, not "+91 ...". Saved dropdown answers match board
+  wording (Passport -> "Have Passport") and label variants
+  (Passport Status). Unlabelled core
   fields on SPA boards infer from type (file=Resume, email=Email,
   tel=Phone) and only then by position (first text field = Name).
 - Radio/checkbox groups are one question with the choice labels as
   options; the group question is the legend/block label.
-- Required means `required`, `aria-required`, a trailing `*`/`✱`, or a
-  required marker in the field block.
+- Required means `required`, `aria-required`, a trailing `*`/`✱`, a
+  required marker in the field block, a `*` in the single-control
+  container, or a terms/consent/privacy checkbox statement.
 - Before submit, filled values are read back and compared (normalized).
   File fields are exempt (boards clear them after upload); combobox
   values must match the answer, not merely be non-empty. A mismatch on a

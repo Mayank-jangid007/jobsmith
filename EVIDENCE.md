@@ -2301,3 +2301,20 @@ production build pass. Live refresh count recorded after deploy.
   forbidden clicks, screenshot+redaction). Full suite 264 total,
   193 pass, 0 fail, 71 skip; typecheck pass. Live proof pending
   next stuck run on Railway (GEMINI_API_KEY waha set hai).
+## 1 Jan 2027 — Zoho salary ₹ question, dropdowns, terms, mobile
+- Prompt: Zoho form salary ₹ symbol ko question bana liya, First Name
+  khali, Willing to Work Abroad/Passport dropdown khali, Terms
+  checkbox unticked, Mobile invalid. Salary profile se, dropdown
+  saved answers, checkbox tick, first name, mobile format fix.
+  Question label pura saaf dikhe.
+- Fix: symbol-only/"-None-" labels rejected, currency stripped from
+  labels, salutation select = Title (optional), single-control `*`
+  and terms statement = required, current salary profile-first,
+  saved-answer prefix match + Yes/No board-wording option match,
+  salary LPA -> plain rupees, Indian mobile -> 10 digits.
+- Tests: Zoho fixture extended (salutation, salary ₹ prefix,
+  abroad/passport saved dropdowns, terms tick, +91 mobile);
+  answers/normalize verified by direct run. Full suite 264 total,
+  193 pass, 0 fail, 71 skip (Chromium missing on this machine, so
+  browser fixture skipped); typecheck pass. Live Zoho verify pending
+  Railway deploy.

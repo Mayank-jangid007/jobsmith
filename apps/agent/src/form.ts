@@ -398,7 +398,16 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     "[role=radio], [role=checkbox], [role=switch]",
   )
   const clean = (value: string | null | undefined) =>
-    value?.replace(/\s+/g, " ").replace(/[✱*]+\s*$/, "").trim() || undefined
+    value?.replace(/\s+/g, " ")
+      // Zoho placeholder option text ("-None-") rides along in the
+      // container text and renamed First Name / dropdown fields, so
+      // no profile or saved answer matched (1 Jan 2027 screenshot).
+      .replace(/(?:^|\s)-?\s*none\s*-?(?=\s|$)/gi, " ")
+      .replace(/[✱*]+\s*$/, "").trim() || undefined
+  // A currency symbol alone ("₹" prefix box beside Zoho salary
+  // inputs) is never a label/question: it became the tracker
+  // question "₹" twice while Current/Expected Salary stayed empty.
+  const hasWords = (value: string | undefined) => !!value && /[a-z0-9]/i.test(value)
   // Placeholder / prompt text ("Select...", "Choose an option") is never
   // the question. Robinhood's combobox container text was exactly
   // "Select...", so the field was named that, no saved answer matched
@@ -514,7 +523,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
         if (candidate.querySelector("input, textarea, select")) continue
         const raw = textOf(candidate) ?? ""
         const value = clean(raw)
-        if (value && value.length <= 160 && !internalId(value)) {
+        if (hasWords(value) && value!.length <= 160 && !internalId(value)) {
           if (/[✱*]/.test(raw)) rowRequired = true
           return value
         }
@@ -529,7 +538,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       // A weak prompt name never wins over the real question nearby;
       // radio/checkbox option labels are kept as-is (they are options).
       .filter(name => type === "radio" || type === "checkbox" || !weakName.test(name ?? ""))
-      .filter(name => !internalId(name)) as string[]
+      .filter(name => !internalId(name) && hasWords(name)) as string[]
     // Universal semantic scan (Mayank, 30 Dec 2026: every form has a
     // different design; the agent must understand all fields and all
     // submit buttons). A field's identity comes from every signal the
@@ -549,7 +558,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
         node = node.parentElement
         const found = node?.querySelector(":scope > label, :scope > [class*='label' i], :scope > legend, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > p")
         const value = stripWeak(clean(textOf(found)))
-        if (value && value.length <= 160) return value
+        if (hasWords(value) && value!.length <= 160) return value
         // Question text often sits in a plain div right before the
         // select container, with no label element at all (Robinhood).
         let prevEl = node?.previousElementSibling
@@ -562,7 +571,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
             prevEl = prevEl.previousElementSibling; continue
           }
           const prev = stripWeak(clean(textOf(prevEl)))
-          if (prev && prev.length >= 3 && prev.length <= 200) return prev
+          if (hasWords(prev) && prev!.length >= 3 && prev!.length <= 200) return prev
           prevEl = prevEl.previousElementSibling
         }
       }
@@ -579,7 +588,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
         // Container text "Select..." alone is the placeholder, not the
         // question: keep climbing until real question text appears.
         const value = stripWeak(clean(textOf(node)))
-        if (value && value.length >= 3 && value.length <= 200) return value
+        if (hasWords(value) && value!.length >= 3 && value!.length <= 200) return value
       }
       return undefined
     })()
@@ -630,7 +639,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Strip filename + attach/parse status and keep the stable field
     // name, so the same field keeps the same identity before and
     // after upload.
-    const label = type !== "file" || !rawLabel ? rawLabel : (() => {
+    const label = type !== "file" && rawLabel && type !== "radio" && type !== "checkbox"
+      ? clean(rawLabel.replace(/[₹$€£]/g, " ")) ?? rawLabel
+      : type !== "file" || !rawLabel ? rawLabel : (() => {
       const stripped = rawLabel
         .replace(/(^|\s)[^\s/\\]+\.(?:pdf|docx?|txt|rtf)\b/gi, " ")
         .replace(/\battach(?:\s+(?:resume\/?cv|resume|cv|cover letter|file))?\b/gi, " ")
@@ -654,7 +665,21 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     const legend = clean(textOf(control.closest("fieldset")?.querySelector("legend"))) ??
       clean(control.closest('[role="radiogroup"], [role="group"]')?.getAttribute("aria-label")) ??
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
-    const required = control.required || rowRequired || control.getAttribute("aria-required") === "true" ||
+    const starRequired = (() => {
+      let node: Element | null = control
+      for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
+        node = node.parentElement
+        if (node.querySelectorAll("input, textarea, select").length > 1) break
+        if (/[✱*]/.test(textOf(node) ?? "")) return true
+      }
+      return false
+    })()
+    const required = control.required || rowRequired || starRequired ||
+      // Terms/consent checkbox: boards mark it required only in the
+      // statement text, so it read optional and stayed unticked.
+      (type === "checkbox" && /terms|consent|i agree|privacy/i.test(
+        label + " " + (legend ?? "") + " " + (blockLabel ?? ""))) ||
+      control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
       /[✱*]/.test(ancestorLabel ?? "") ||
       !!block?.querySelector(".required, [class*='required' i]")
@@ -722,6 +747,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     if (control instanceof HTMLSelectElement) {
       field.options = Array.from(control.options).filter(option => !option.matches(":disabled") && option.value)
         .map(option => option.label)
+      // Zoho salutation select ("-None-/Mr/Mrs/Ms") sits inside the
+      // First Name cell and stole its label; it is a Title picker,
+      // never the first-name field, and must not pause the run.
+      const salutations = field.options.filter(o =>
+        /^(?:mr|mrs|ms|miss|dr|mx)\.?$/i.test(o.trim()))
+      if (salutations.length >= 2 && salutations.length === field.options.length) {
+        field.text = "Title"; field.required = false
+      }
     }
     fields.push(field)
     // React-select comboboxes clear the input after picking; the chosen
