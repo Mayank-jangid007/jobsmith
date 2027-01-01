@@ -40,7 +40,11 @@ boards.
    lists names only.
 5. Free tiers first. Do not add a paid service or a heavy dependency
    without noting why in docs/decisions.md.
-6. No screenshot/vision AI calls. Page text and DOM only.
+6. No screenshot/vision AI calls for fields/confirmations. One
+   exception (Mayank, 1 Jan 2027): agent stuck for a non-question
+   reason (cookie/popup/unknown button) sends screenshot + page text
+   to Gemini with the stuck prompt and follows its one instruction;
+   CAPTCHA/OTP/login/submit clicks stay code-forbidden.
 7. The apply agent never guesses an answer. Unknown screening question,
    CAPTCHA, OTP, or login wall = stop that application and ask the user.
    Full agent rules: `apps/agent/RULES.md` — code and rules change

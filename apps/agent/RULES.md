@@ -13,7 +13,12 @@ same commit and add a regression test for the failure that caused it.
   when the rules cannot answer a required field, and a confirmation
   reader when fixed receipt phrases cannot understand the page after
   submit (sections 8-9).
-- No screenshot/vision AI. Page text and DOM only.
+- No screenshot/vision AI for answering fields or reading
+  confirmations. One exception (Mayank, 1 Jan 2027): when the agent
+  is stuck for a non-question reason (cookie card, popup, form opened
+  differently, unknown button), screenshot + page text go to Gemini
+  with the stuck prompt (section 8) and the agent follows its one
+  instruction. CAPTCHA/OTP/login/submit clicks stay forbidden.
 - The agent never guesses. Unknown, ambiguous or sensitive input pauses
   the application and asks the user in the tracker.
 
@@ -207,6 +212,22 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   copied from a profile fact or saved answer. Invented text is
   rejected and the field pauses for the user.
 - The tracker thread shows "Gemini mapped field" with the field name.
+- Stuck recovery (1 Jan 2027): question/captcha/OTP/login ke alawa
+  kisi bhi reason se agent atke to screenshot + page text (email/
+  phone redacted, profile/resume kabhi nahi) Gemini ko jata hai is
+  prompt ke saath: job apply kar raha hai, ye aa raha hai, kaha
+  click karu ki hat jaye / solve ho jaye, form khul jaye, submit ho
+  jaye. Gemini ek instruction deta hai (click exact visible label /
+  scroll / wait / give_up), agent wahi follow karke dobara check
+  karta hai, max 2 koshish. Gemini sirf page par sach me visible
+  clickable labels me se chun sakta hai; CAPTCHA/verify/OTP/
+  password/login/payment/submit click code me forbidden hai -
+  submit hamesha deterministic pre-submit check ke baad hi hota hai.
+  Tracker me "Stuck check (Gemini)" diagnostic dikhta hai. Wahi
+  stuck screenshot tracker me user ko bhi aata hai, neeche likha
+  "Gemini solve kar raha hai, agent ko batayega kaha click karna
+  hai"; solve ho jaye to uske baad ka screenshot bhi aata hai,
+  Gemini ne kya bataya uske saath.
 - Requires `GEMINI_API_KEY` on the Railway worker. Without it the
   fallback is skipped and the field pauses; rules still run.
 - Unit questions derive from provided data: a start/notice question

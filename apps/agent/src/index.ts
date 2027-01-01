@@ -7,6 +7,7 @@ import type { ResumeProvider } from "@jobsmith/resume"
 import { instructionNote, latestInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
+import { stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -814,6 +815,32 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   })).catch(() => null)
   if (seen) deps.onEvent?.("diagnostic", "Page check",
     `"${seen.title}" · ${seen.controls} controls · ${seen.forms} forms · ${seen.email} email · ${seen.file} file · ${seen.bodyChars} chars`)
+  // Stuck recovery (1 Jan 2027): question/captcha/OTP/login ke alawa
+  // kisi bhi reason se atke (cookie card, popup, form alag tareeke se
+  // khula, button samajh na aaye) to screenshot + page text Gemini ko
+  // jata hai - "job apply kar raha hai, ye aa raha hai, kaha click
+  // karu ki hat jaye, form khul jaye, submit ho jaye" - aur agent
+  // uski ek instruction follow karke dobara check karta hai. Max 2
+  // koshish; captcha/OTP/login/question pause par kabhi nahi chalta.
+  for (let stuckTry = 0; stuckTry < 2 &&
+       initial.kind === "paused" && initial.pending.kind === "review"; stuckTry++) {
+    const moved = await stuckRecovery(page, {
+      jobTitle: request.job.title,
+      company: (request.job as { company?: string }).company ?? "",
+      reason: initial.pending.text,
+      onEvent: deps.onEvent,
+    }).catch(() => false)
+    if (!moved) break
+    await dismissOverlays(page, deps)
+    url = new URL(page.url())
+    initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    for (let w = 0; initial.kind === "paused" && initial.pending.kind === "review" &&
+         transient.test(initial.pending.text) && w < 15_000; w += 1_000) {
+      await page.waitForTimeout(1_000)
+      await dismissOverlays(page, deps)
+      initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
+    }
+  }
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if ((stage === 1 && !response?.ok()) || initial.kind !== "ready" ||
       await page.evaluate(receipt, url.origin)) {
@@ -1600,6 +1627,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (let checkAttempt = 0; ; checkAttempt++) {
   const verify = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
     .catch(() => null)
+  if (verify?.kind === "paused" && verify.pending.kind === "review" && checkAttempt < 2 &&
+      await stuckRecovery(page, { jobTitle: request.job.title,
+        company: (request.job as { company?: string }).company ?? "",
+        reason: verify.pending.text, onEvent: deps.onEvent }).catch(() => false)) {
+    await dismissOverlays(page, deps)
+    continue
+  }
   if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
   if (verify?.kind === "ready") {
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
@@ -1757,6 +1791,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (el) { (el as HTMLElement).click(); return true }
       return false
     }).catch(() => false)
+    if (!clicked && await stuckRecovery(page, { jobTitle: request.job.title,
+        company: (request.job as { company?: string }).company ?? "",
+        reason: "Multi-step form step " + stage + " is filled but the Next/Continue button was not found.",
+        onEvent: deps.onEvent }).catch(() => false)) {
+      await dismissOverlays(page, deps)
+      return prepare(page, new URL(page.url()), request, deps, stage + 1)
+    }
     if (!clicked) return { state: "paused", pending: { kind: "review",
       text: "Identify the Next button on this multi-step form. Nothing was submitted." } } as const
     deps.onEvent?.("diagnostic", "Multi-step form — step " + stage + " done",

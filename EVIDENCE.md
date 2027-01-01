@@ -2278,3 +2278,26 @@ production build pass. Live refresh count recorded after deploy.
   hai (answers provider pehle se tha).
 - Test: Zoho-like table fixture regression, submitted with profile
   values, hidden internal field blank.
+## 1 Jan 2027 — Stuck recovery: screenshot + prompt to Gemini
+- Prompt: jab agent question ke alawa kisi bhi reason se atke
+  (cookie card, popup, form alag tareeke se khula, button samajh na
+  aaye) to screenshot + page text Gemini ko jaye is prompt ke saath:
+  job apply kar raha hai, ye aa raha hai, kaha click karu ki hat
+  jaye / solve ho jaye, form khul jaye, submit ho jaye. Wahi
+  screenshot tracker me user ko bhi aaye, neeche likha Gemini solve
+  kar raha hai agent ko bataye; solve ho jaye to uska screenshot bhi.
+- Fix: apps/agent/src/stuck.ts - stuck prompt, Gemini instruction
+  (click exact visible label / scroll / wait / give_up), agent wahi
+  follow karke dobara check, max 2 koshish. Prepare pause, filled-
+  form check pause aur Next-button-missing par chalta hai; question/
+  captcha/OTP/login pause par kabhi nahi. Guardrails code me:
+  Gemini sirf page par visible clickable labels me se chun sakta
+  hai; CAPTCHA/verify/OTP/password/login/payment/submit click
+  forbidden; page text email/phone redacted, profile/resume kabhi
+  nahi bheja jata. Tracker: stuck screenshot "Gemini solve kar raha
+  hai" caption ke saath, solve ke baad ka screenshot Gemini ki
+  instruction ke saath.
+- Tests: 4 new stuck tests (prompt, exact-label validation,
+  forbidden clicks, screenshot+redaction). Full suite 264 total,
+  193 pass, 0 fail, 71 skip; typecheck pass. Live proof pending
+  next stuck run on Railway (GEMINI_API_KEY waha set hai).
