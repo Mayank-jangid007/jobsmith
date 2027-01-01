@@ -4,7 +4,7 @@ import { agentDestination, planGate, unapprovedReason, type Job, type PlanGate }
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { captchaChallengeView, captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
+import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -271,7 +271,18 @@ const CAPTCHA_SUBMIT_ERROR = [
   /captcha[^.\n]{0,80}(?:try again|ad ?blocker)/i,
   /complete the captcha|solve the captcha|verify (?:that )?you(?:'re| are) human/i,
 ]
+// Emailed security-code step (Greenhouse, 1 Jan 2027): "A verification
+// code was sent to ... enter the 8-character code to confirm you're a
+// human." The "confirm you're a human" wording matched the CAPTCHA
+// error list, so the tracker showed a CAPTCHA screenshot with no code
+// field while the OTP sat in the inbox. A security-code prompt is
+// NEVER a captcha: it wins over every captcha wording below.
+export function securityCodeText(pageText: string): boolean {
+  return /(?:security|verification) code was sent|sent (?:you )?(?:a )?(?:security|verification) code|enter the (?:\d+-character )?(?:security|verification) code|security code/i
+    .test(pageText)
+}
 export function captchaSubmitError(pageText: string): string | null {
+  if (securityCodeText(pageText)) return null
   for (const line of pageText.split(/\n/)) {
     const clean = line.replace(/\s+/g, " ").trim()
     if (clean && CAPTCHA_SUBMIT_ERROR.some(re => re.test(clean)))
@@ -305,10 +316,10 @@ export function classifySubmitResponse(status: number, contentType: string,
   const text = body.slice(0, 20000)
   if (status >= 300 && status < 400 && /\/(?:confirmation|thank-you|thanks|success)\b/i.test(location))
     return { verdict: "submitted", reason: "Board redirected to its confirmation page (HTTP " + status + ")." }
+  if (securityCodeText(text))
+    return { verdict: "not_submitted", reason: "Board wants the emailed security code entered before the application counts as submitted." }
   const captcha = captchaSubmitError(text.replace(/<[^>]+>/g, " "))
   if (captcha) return { verdict: "not_submitted", reason: "Board rejected the submit with CAPTCHA: " + sanitizeBoardText(captcha) }
-  if (/(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i.test(text))
-    return { verdict: "not_submitted", reason: "Board wants the emailed security code entered before the application counts as submitted." }
   // JSON bodies: read only error/message/success-shaped fields, never
   // echo candidate data the board may return.
   let parsed: unknown = null
@@ -1953,6 +1964,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     attempted = true
     let confirmation: string | undefined
     let codePrompt = false
+    let codeAsked = false
+    let codeEntered = false
     let captchaError: string | null = null
     let aiRead: ConfirmationRead | null = null
     let aiProof = false
@@ -1987,12 +2000,18 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
     submitLoop:
     for (let attempt = 0; attempt < 5; attempt++) {
-      deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
+      deps.onEvent?.("submitting", codeEntered ? "Submitting with your security code"
+        : attempt ? "Resubmitting after fixing field errors" : "Submitting application")
       capturingSubmit = true
-      const result = await page.evaluate(inspect, {
-        url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
-        allowCaptcha: false,
-      })
+      // After the user-entered security code was filled and submitted
+      // on this same page, only the confirmation wait runs again -
+      // never re-inspect (the code boxes would pause as OTP) and
+      // never refill the form.
+      const result = codeEntered ? { kind: "codeSubmitted" as const }
+        : await page.evaluate(inspect, {
+          url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
+          allowCaptcha: false,
+        })
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       if (result.kind === "readyToSubmit") {
         // REAL trusted click, not synthetic el.click(): Lever's JS
@@ -2120,6 +2139,53 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           if (confirmation) break
         }
         await page.waitForTimeout(500)
+      }
+      // Emailed security code (Greenhouse 8 boxes): keep THIS page
+      // open, ask for the code in the tracker, fill the boxes here
+      // and submit again - the form never restarts and the resume is
+      // never re-uploaded. The code is used once, never stored.
+      if (!confirmation && codePrompt && !codeAsked && deps.askUser) {
+        codeAsked = true
+        await proofShot(page, deps,
+          "Security code screenshot — enter the code from your email",
+          "The board emailed a security code; enter it in the tracker field.")
+        deps.onEvent?.("waiting",
+          "Waiting for your security code — the form is open on this page",
+          "The board sent a security code to your email (check spam too). " +
+          "Enter it in the tracker field; the agent will fill it on this same page and submit. " +
+          "This is a security code step, not a CAPTCHA.")
+        let pairs: { question: string; answer: string }[] | null = null
+        try {
+          pairs = await deps.askUser([{ text: "Security code from your email",
+            type: "security-code" }])
+        } catch { pairs = null }
+        const code = pairs?.[0]?.answer?.trim() ?? ""
+        if (code) {
+          const filled = await page.evaluate(enterSecurityCode, code).catch(() => 0)
+          if (filled > 0) {
+            deps.onEvent?.("answered", "Security code received — filling it on this page",
+              "Filled " + filled + " code box" + (filled === 1 ? "" : "es") + " and submitting.")
+            const submit = page.locator(
+              "button[type=submit], input[type=submit], button").filter(
+              { hasText: /submit|verify|confirm|continue/i }).first()
+            await submit.click({ timeout: 5_000 }).catch(async () => {
+              await page.evaluate(() => {
+                const el = Array.from(document.querySelectorAll(
+                  "button, input[type=submit]")).find(e =>
+                  /submit|verify|confirm|continue/i.test(
+                    (e as HTMLElement).innerText || (e as HTMLInputElement).value || ""))
+                ;(el as HTMLElement | undefined)?.click()
+              }).catch(() => {})
+            })
+            codePrompt = false
+            captchaError = null
+            codeEntered = true
+            await page.waitForTimeout(1_000)
+            continue
+          }
+          deps.onEvent?.("diagnostic", "Security code field not found",
+            "The code could not be filled on this page; pausing with the exact reason.")
+        }
       }
       // Board said not-submitted but pointed at no field the agent could
       // read (Greenhouse react-select dropdowns, Robinhood live 30 Dec
@@ -2287,6 +2353,16 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     const shotEvent = (label: string, detail: string) => proofShot(page, deps, label, detail)
     let finalPath = ""
     try { finalPath = new URL(page.url()).pathname } catch {}
+    if (!confirmation && codePrompt) {
+      // Not submitted yet: the board wants the emailed code entered on
+      // the form. The agent never reads mail or codes, so pause for the
+      // user with the exact truth instead of a generic unconfirmed.
+      deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
+        "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
+      await shotEvent("Security code screenshot — enter the code from your email", finalPath)
+      return await finish({ state: "paused", pending: { kind: "otp", text:
+        "Board sent a security code to your email after submit. The application is not submitted until that code is entered. Press Retry agent and enter the new code in the tracker field when asked (check spam too), or enter the code on the official form and submit there." } } as const)
+    }
     if (!confirmation && captchaError) {
       // Definite not-submitted: the board rejected the submit on its
       // captcha. Pause as captcha so the tracker shows the
@@ -2299,16 +2375,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       return await finish({ state: "paused", pending: { kind: "captcha", text:
         "Board blocked the submit with CAPTCHA: \"" + captchaError +
         "\" The application was not submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
-    }
-    if (!confirmation && codePrompt) {
-      // Not submitted yet: the board wants the emailed code entered on
-      // the form. The agent never reads mail or codes, so pause for the
-      // user with the exact truth instead of a generic unconfirmed.
-      deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
-        "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
-      await shotEvent("Page after submit (security code prompt)", finalPath)
-      return await finish({ state: "paused", pending: { kind: "otp", text:
-        "Board sent a security code to your email after submit. The application is not submitted until that code is entered on the official form - check your inbox (incl. spam) and submit there, or resume the agent to retry (a new code will be sent)." } } as const)
     }
     if (!confirmation && aiRead?.verdict === "not_submitted" && aiRead.evidence) {
       // AI read the post-submit page and the board clearly did not

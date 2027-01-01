@@ -2176,3 +2176,29 @@ production build pass. Live refresh count recorded after deploy.
   entries. Stale-version stored PDFs still re-tailor once.
 - Verified: regression test — stored PDF reused byte-for-byte with
   zero steps; first attempt tailors once with both steps.
+
+## 1 Jan 2027 — Security code step, Retry everywhere, edge stop-states
+- Prompt: Greenhouse security code ko CAPTCHA bol raha hai bina field
+  dikhaye, OTP aya par pucha nahi; har stopped run par Retry agent
+  ana chahiye; sare edge cases handle ya sahi reason+screenshot+
+  retry+instruction field.
+- Wrong before: "enter the 8-character code to confirm you're a
+  human" matched the CAPTCHA error wording, so the tracker showed a
+  CAPTCHA screenshot with no code field; Retry hid on captcha/login/
+  unconfirmed runs; session/rate-limit/email-exists/file-reject
+  pages fell into a generic no-form pause.
+- Fix: security-code text wins over every captcha wording in the
+  agent, submit-network classifier and tracker. Post-submit code
+  prompt keeps the same page open, asks for the code in the tracker
+  (security-code field), fills the split boxes/single input there
+  and submits; code used once, never stored. Screenshot labelled
+  "Security code screenshot". Retry agent + instruction field on
+  every paused/failed/unconfirmed run. Session timeout, rate limit,
+  email already exists and file size/type reject pause with exact
+  reason + nothing-submitted + next step (closed/already-applied,
+  cookie, Apply Now, multi-step, iframe embed, shadow DOM, rich
+  text, range/slider, consent, combobox search, phone country and
+  unknown-question batch already handled in earlier tasks).
+- Verified: browser fixture — code asked in tracker, 8 boxes filled
+  on same page, submitted; edge stop-state fixtures pause exactly;
+  typecheck + build pass.

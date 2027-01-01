@@ -73,12 +73,36 @@ export function captchaNotice(company: string, title: string) {
 // (Playpower/AiPrise, 30 Dec 2026). Detect that from the saved proof
 // so those entries also show "Apply yourself" + official link.
 const CAPTCHA_BLOCKED = /problem verifying (?:this|your) submission with captcha|captcha (?:verification )?(?:failed|error|required|was not|not verified|check failed)|(?:failed|error|unable)[^.\n]{0,80}captcha|captcha[^.\n]{0,80}(?:try again|ad ?blocker)/i
+// Emailed security-code run (Greenhouse, 1 Jan 2027): "enter the
+// 8-character code to confirm you're a human" is a code step, never
+// a CAPTCHA - the tracker must show the code field and a security
+// code screenshot label, not a CAPTCHA box with no field.
+export function securityCodeRun(run: {
+  stopReason?: string | null; pendingQuestion?: string | null
+  proof?: { reason?: string } | null
+  activity?: { label: string; detail?: string }[] | null
+}) {
+  if (run.stopReason === "otp") return true
+  const texts = [run.pendingQuestion ?? "", run.proof?.reason ?? "",
+    ...(run.activity ?? []).flatMap(e => [e.label, e.detail ?? ""])]
+  return texts.some(text =>
+    /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code|security code screenshot|waiting for your security code/i.test(text))
+}
+
+// Every stopped run can be retried (1 Jan 2027: captcha/login/
+// unconfirmed runs showed no Retry agent button, so a stuck job had
+// no way back). Submitted and running runs never show it.
+export function retryableRun(run: { status: string }) {
+  return ["paused", "failed", "unconfirmed"].includes(run.status)
+}
+
 export function captchaBlocked(run: {
   status: string; stopReason?: string | null; pendingQuestion?: string | null
   proof?: { reason?: string } | null
   activity?: { label: string; detail?: string }[] | null
 }) {
   if (!["unconfirmed", "failed"].includes(run.status)) return false
+  if (securityCodeRun(run)) return false
   const texts = [run.stopReason ?? "", run.pendingQuestion ?? "", run.proof?.reason ?? "",
     ...(run.activity ?? []).flatMap(e => [e.label, e.detail ?? ""])]
   return texts.some(text => CAPTCHA_BLOCKED.test(text))

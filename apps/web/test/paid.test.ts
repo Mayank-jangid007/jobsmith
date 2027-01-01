@@ -341,6 +341,21 @@ test("old unconfirmed run with captcha error in thread shows apply-yourself", as
     activity: [{ label: "x", detail: "problem verifying this submission with CAPTCHA" }] }), false)
 })
 
+test("security code run is never captcha and every stopped run is retryable", async () => {
+  const { captchaBlocked, retryableRun, securityCodeRun } =
+    await import("../lib/paid/approval.ts")
+  const run = { status: "unconfirmed", stopReason: "otp",
+    pendingQuestion: "Board sent a security code to your email after submit.",
+    activity: [{ label: "Security code screenshot — enter the code from your email",
+      detail: "enter the 8-character code to confirm you're a human" }] }
+  assert.equal(securityCodeRun(run), true)
+  assert.equal(captchaBlocked(run), false)
+  for (const status of ["paused", "failed", "unconfirmed"])
+    assert.equal(retryableRun({ status }), true, status)
+  for (const status of ["queued", "claimed", "submitting", "submitted"])
+    assert.equal(retryableRun({ status }), false, status)
+})
+
 test("unapproved URL run asks for no answer or instruction", async () => {
   const { unapprovedUrl } = await import("../lib/paid/approval.ts")
   assert.equal(unapprovedUrl({ status: "failed",

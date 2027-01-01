@@ -685,6 +685,63 @@ test("post-submit emailed security code pauses as OTP, not unconfirmed", async t
   assert.equal(submissions.length, 1)
 })
 
+test("security code is never CAPTCHA: user code fills 8 boxes on same page and submits", async t => {
+  // Greenhouse 1 Jan 2027: "enter the 8-character code to confirm
+  // you're a human" was labelled CAPTCHA with no code field.
+  assert.equal(captchaSubmitError(
+    "A verification code was sent to sam@example.test. To submit your application, enter the 8-character code to confirm you're a human."), null)
+  if (!await hasBrowser(t)) return
+  const boxes = Array.from({ length: 8 }, () =>
+    "<input maxlength='1' aria-label='Security code'>").join("")
+  const { deps, submissions } = customFixture(t, `<!doctype html><form method="post">${standard}
+    <button type="submit">Submit application</button></form>
+    <script>
+      let step = 0
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); step++
+        if (step === 1) {
+          document.body.innerHTML = "<p>A verification code was sent to sam@example.test. " +
+            "To submit your application, enter the 8-character code to confirm you're a human.</p>" +
+            "<label>Security code</label>${boxes}" +
+            "<button type='button' id='code-submit'>Submit application</button>"
+          document.querySelector("#code-submit").addEventListener("click", () => {
+            const code = Array.from(document.querySelectorAll("input"))
+              .map(el => el.value).join("")
+            console.log(JSON.stringify(["code", code]))
+            document.body.textContent = code === "ABCD1234"
+              ? "Application received!" : "Wrong code"
+          })
+        }
+      })
+    </script>`)
+  let asked: { text: string; type?: string }[] = []
+  deps.askUser = async questions => {
+    asked = questions.map(q => ({ text: q.text, type: q.type }))
+    return questions.map(q => ({ question: q.text, answer: "ABCD1234" }))
+  }
+  const proof = await apply(request, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [{ text: "Security code from your email", type: "security-code" }])
+  assert.ok(submissions.includes(JSON.stringify(["code", "ABCD1234"])), submissions.join(" "))
+})
+
+test("edge stop-states pause with exact reason, nothing submitted", async t => {
+  if (!await hasBrowser(t)) return
+  for (const [body, pattern] of [
+    ["<main><h1>Your session has expired</h1><p>Please refresh the page.</p></main>", /session timed out/],
+    ["<main><h1>Too many requests</h1><p>Rate limit exceeded, try again in a few minutes.</p></main>", /rate-limited/],
+    ["<main><h1>Account already exists</h1><p>An account with this email already exists.</p></main>", /already exists/],
+    ["<main><h1>File too large</h1><p>The file exceeds the maximum size.</p></main>", /rejected the uploaded file/],
+  ] as const) {
+    const { deps, submissions } = customFixture(t, `<!doctype html>${body}`)
+    const proof = await apply(request, deps)
+    assert.equal(proof.state, "paused", body)
+    assert.match(proof.pending.text, pattern)
+    assert.match(proof.pending.text, /Nothing was submitted/)
+    assert.equal(submissions.length, 0)
+  }
+})
+
 test("post-submit CAPTCHA rejection pauses as captcha, not unconfirmed", async t => {
   // Ashby invisible captcha rejects the submit itself (Playpower/AiPrise,
   // 30 Dec 2026): definite not-submitted, tracker must show the

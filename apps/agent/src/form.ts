@@ -160,14 +160,19 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       const parent = node.parentElement
       const value = (node.textContent ?? "").trim()
       if (!parent || !value || parent.closest("script, style, noscript")) continue
-      if (/enter (?:the )?(?:otp|one[- ]time|verification|authentication) code/i.test(value) &&
+      if (/enter (?:the )?(?:\d+-character )?(?:otp|one[- ]time|security|verification|authentication) code|(?:security|verification) code was sent/i.test(value) &&
           shown(parent)) return true
     }
     return false
   })()
-  if (visibleControl('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="verification code" i], input[aria-label*="one-time" i]') ||
+  if (visibleControl('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[aria-label*="verification code" i], input[aria-label*="security code" i], input[aria-label*="one-time" i]') ||
       visibleOtpText) {
-    return pause({ kind: "otp", text: "Complete one-time verification directly on the company board." })
+    // Greenhouse emailed security code (1 Jan 2027 screenshot): the
+    // board says "enter the 8-character code to confirm you're a
+    // human" - that is a security-code step, NOT a CAPTCHA. Name it
+    // exactly so the tracker shows a code field, never a CAPTCHA box.
+    return pause({ kind: "otp", text:
+      "The board sent a security code to your email. Enter that code in the tracker field and the agent will fill it on this same page and submit. Nothing is submitted until the code is entered." })
   }
   if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
     // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
@@ -206,6 +211,18 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     return review("This job is closed or the position is filled on the company board. Nothing was submitted; do not retry this job.")
   if (/you (?:have )?already applied|already submitted (?:an|your) application|application already (?:exists|submitted|received)/i.test(pageText))
     return review("The board says you already applied to this job. Nothing was submitted again; do not reapply.")
+  // Exact stop-states instead of a generic no-form pause the user
+  // cannot act on (edge sweep, 1 Jan 2027). Each names what happened,
+  // that nothing was submitted, and the one next step; the tracker
+  // always offers Retry agent + an instruction field beside these.
+  if (/session (?:has )?(?:timed out|expired)|your session (?:has )?expired|page (?:has )?expired,? (?:please )?(?:refresh|reload)/i.test(pageText))
+    return review("The board session timed out before the form could be filled. Nothing was submitted. Press Retry agent and it will open a fresh session.")
+  if (/too many requests|rate limit(?:ed)?|slow down|try again in (?:a )?(?:few|\d+) (?:minutes|seconds)/i.test(pageText))
+    return review("The board rate-limited the agent (too many requests). Nothing was submitted. Wait a few minutes, then press Retry agent.")
+  if (/email (?:address )?(?:is )?already (?:registered|in use|exists)|account (?:with this email )?already exists/i.test(pageText))
+    return review("The board says an account with this email already exists, so it wants a login instead of a new application. Nothing was submitted. Log in on the official form, or add an instruction and retry.")
+  if (/file (?:is )?too (?:large|big)|exceeds? (?:the )?(?:maximum )?(?:file )?size|file type not (?:allowed|supported)|invalid file (?:type|format)|only (?:pdf|docx?) files? (?:are )?allowed/i.test(pageText))
+    return review("The board rejected the uploaded file (size or type). Nothing was submitted. Upload a smaller PDF resume in your profile, then press Retry agent.")
   // Boards redirect (trailing slash, Lever posting -> /apply); compare the
   // normalized path, not the exact href.
   const normalize = (href: string) => {
@@ -1112,3 +1129,49 @@ export function captchaChallengeView(center: boolean): {
       r.right <= viewportWidth && r.bottom <= viewportHeight }
 }
 
+
+// Fill an emailed security/verification code on the SAME page the
+// board is showing (Greenhouse 8 single-character boxes, 1 Jan 2027),
+// serialized by Playwright: self-contained. Handles the split-box
+// design (one maxlength=1 input per character), a single code input,
+// and autocomplete="one-time-code". The code comes from the user via
+// the tracker field; the agent never reads mail and never stores it.
+// Returns how many boxes were filled (0 = no code field found).
+export function enterSecurityCode(code: string): number {
+  const clean = code.replace(/[^A-Za-z0-9]/g, "")
+  if (!clean) return 0
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el)
+    return r.width > 0 && r.height > 0 && st.display !== "none" &&
+      st.visibility !== "hidden" && !(el as HTMLInputElement).disabled
+  }
+  const setValue = (el: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(el), "value")?.set
+    if (setter) setter.call(el, value); else el.value = value
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+    el.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+  const inputs = Array.from(document.querySelectorAll("input"))
+    .filter(el => shown(el) &&
+      !/hidden|checkbox|radio|file|submit|button|password/i.test(el.type))
+  // Split boxes: several maxlength=1 inputs in a row.
+  const boxes = inputs.filter(el => el.maxLength === 1)
+  if (boxes.length >= 4) {
+    let filled = 0
+    boxes.slice(0, clean.length).forEach((box, i) => {
+      box.focus(); setValue(box, clean[i]!); filled++
+    })
+    return filled
+  }
+  const single = inputs.find(el =>
+    el.autocomplete === "one-time-code" ||
+    /otp|security.?code|verification.?code|one.?time/i.test(
+      el.name + " " + el.id + " " + (el.getAttribute("aria-label") ?? "") +
+      " " + (el.placeholder ?? ""))) ??
+    // The only empty text box left on a code-prompt page is the code box.
+    (inputs.length === 1 ? inputs[0] : undefined)
+  if (!single) return 0
+  single.focus(); setValue(single, clean)
+  return 1
+}
