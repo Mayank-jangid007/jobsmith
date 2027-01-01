@@ -141,6 +141,7 @@ export const applicationRuns = pgTable("application_run", {
   // the original upload. Stripped from tracker poll responses.
   tailoredResumeData: text("tailoredResumeData"),
   tailoredResumeFileName: text("tailoredResumeFileName"),
+  tailoredResumeVersion: integer("tailoredResumeVersion"),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow(),
 }, table => [

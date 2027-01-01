@@ -706,3 +706,30 @@ test("tailored resume download is per-job, JD skills first, real PDF", async () 
   assert.equal(Buffer.from(bytes.slice(0, 4)).toString(), "%PDF")
   assert.ok(bytes.length > 500)
 })
+
+test("tailored resume: words only replaced, garbage never printed", async () => {
+  const { cleanResumeLines, tailorLines, tailoredResumePdf } =
+    await import("../lib/paid/tailored-resume.ts")
+  const original = ["Mayank Jangid", "Full Stack Developer",
+    "mayankjangid0007@gmail.com | Gurugram",
+    "PROFESSIONAL SUMMARY",
+    "Built Splitza, a subscription cost-sharing marketplace used by 50+ users.",
+    "TECHNICAL SKILLS", "Languages: JavaScript, TypeScript, Python, SQL",
+    "EXPERIENCE", "Frontend Developer Intern, Nscon Engineering LLP",
+    "PROJECTS", "Splitza marketplace, www.splitza.in",
+    "EDUCATION", "Lucky Institute, BCA, CGPA 7.2"]
+  const job = { title: "Frontend Developer (f/m/d)", company: "Hevo",
+    skills: ["Python"], description: "" }
+  const out = tailorLines(original, { headline: "Full Stack Developer" }, job)
+  assert.equal(out[1], "Frontend Developer") // headline word replaced
+  assert.equal(out[6], "Languages: Python, JavaScript, TypeScript, SQL")
+  assert.equal(out[4], original[4]) // summary verbatim
+  assert.equal(out[9], original[9]) // projects verbatim
+  // Old stored garbage is unusable as a resume source.
+  assert.deepEqual(cleanResumeLines(
+    "opensourcemailto:a@b.comtel:+91 b+~wAo6 endstream /FontName /X /Type /FontDescriptor"), [])
+  const bytes = await tailoredResumePdf(
+    { name: "Mayank Jangid", headline: "Full Stack Developer",
+      resumeText: original.join("\n") }, job)
+  assert.equal(Buffer.from(bytes.slice(0, 4)).toString(), "%PDF")
+})

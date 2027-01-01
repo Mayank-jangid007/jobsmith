@@ -5,7 +5,9 @@ import { getDb } from "../../../../lib/db"
 import { resumeDownload } from "../../../../lib/paid/prefill"
 import {
   ensureTailoredResumeColumns, tailoredFileName, tailoredResumePdf,
+  TAILORED_RESUME_VERSION,
 } from "../../../../lib/paid/tailored-resume"
+import { appendActivity } from "../../../../lib/paid/activity"
 export const runtime = "nodejs"
 
 // Owner-only resume download.
@@ -51,12 +53,16 @@ async function tailoredDownload(
     skills: applicationRuns.skills,
     tailoredResumeData: applicationRuns.tailoredResumeData,
     tailoredResumeFileName: applicationRuns.tailoredResumeFileName,
+    tailoredResumeVersion: applicationRuns.tailoredResumeVersion,
   }).from(applicationRuns)
     .where(and(eq(applicationRuns.id, runId),
       eq(applicationRuns.userId, user.id))).limit(1)
   if (!run) return NextResponse.json(
     { error: "Application not found." }, { status: 404 })
-  if (run.tailoredResumeData) {
+  // Stored PDFs from older generations (garbage Details section)
+  // are regenerated, never served again.
+  if (run.tailoredResumeData &&
+      (run.tailoredResumeVersion ?? 0) >= TAILORED_RESUME_VERSION) {
     const bytes = Buffer.from(run.tailoredResumeData, "base64")
     if (bytes.length) return pdfResponse(bytes,
       run.tailoredResumeFileName || "Resume.pdf")
@@ -67,7 +73,8 @@ async function tailoredDownload(
     links: profiles.links, summary: profiles.summary,
     education: profiles.education,
     yearsExperience: profiles.yearsExperience,
-    resumeText: profiles.resumeText,
+    resumeText: profiles.resumeText, headline: profiles.headline,
+    resumeData: profiles.resumeData, resumeFileName: profiles.resumeFileName,
   }).from(profiles).where(eq(profiles.userId, user.id)).limit(1)
   if (!profile || (!profile.name && !profile.skills?.length))
     return NextResponse.json(
@@ -80,13 +87,20 @@ async function tailoredDownload(
     name: profile.name || user.name, email: profile.email || user.email }
   const tailorJob = { title: run.title, company: run.company,
     skills: run.skills, description: job?.description ?? "" }
+  await appendActivity(db, run.id, { at: new Date().toISOString(),
+    step: "tailoring-resume", label: "Tailoring resume for this job..." })
+    .catch(() => undefined)
   const bytes = await tailoredResumePdf(tailorProfile, tailorJob)
+  await appendActivity(db, run.id, { at: new Date().toISOString(),
+    step: "resume-tailored", label: "Resume tailored" })
+    .catch(() => undefined)
   const fileName = tailoredFileName(tailorProfile, tailorJob)
   // Store on the run so every later download is this exact tailored
   // file. A store failure still returns the generated PDF.
   await db.update(applicationRuns).set({
     tailoredResumeData: Buffer.from(bytes).toString("base64"),
     tailoredResumeFileName: fileName,
+    tailoredResumeVersion: TAILORED_RESUME_VERSION,
   }).where(and(eq(applicationRuns.id, run.id),
     eq(applicationRuns.userId, user.id))).catch(() => undefined)
   return pdfResponse(bytes, fileName)

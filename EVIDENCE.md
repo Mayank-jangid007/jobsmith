@@ -2124,3 +2124,23 @@ production build pass. Live refresh count recorded after deploy.
   + filename on application_run (migration 0009 + self-heal), later
   downloads return stored file. Tracker poll strips PDF bytes.
   No-runId path unchanged for extension sync.
+
+## 1 Jan 2027 — Tailored resume garbage fix, words only replaced
+- Prompt: tailored PDF me Details section me opensource/mailto/
+  binary/FontDescriptor garbage; khali wahi words replace karo,
+  original template/text same, summary/projects verbatim; tracker
+  steps Tailoring resume -> Resume tailored -> Submitting, real.
+- Root cause: generator printed stored resumeText (old parse leaked
+  raw PDF internals) under a new "Details" heading in a new template.
+- Fix: original resume lines verbatim (re-extracted from stored file
+  when stored text is garbage), only headline line = applied role
+  and skill words JD-first inside the skills section; garbage lines
+  dropped, never printed; one-page original layout. Stored tailored
+  PDFs version-gated (v2) so garbage files regenerate. Agent emits
+  tailoring-resume/resume-tailored activity around real generation;
+  download route does the same; submitting step already real.
+- Verified: real Final resume + garbage stored text -> 1 page,
+  headline replaced, Nscon/Splitza marketplace verbatim, zero
+  FontDescriptor/opensource/group-expense/Details strings
+  (pdftotext). Tests 241 total, 173 pass, 0 fail, 68 skip;
+  typecheck and build pass.

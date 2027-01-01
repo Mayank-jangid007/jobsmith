@@ -7,7 +7,7 @@ import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 import { ensureWaitingColumns } from "../../../../lib/paid/activity"
-import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
+import { cleanProfileResumeText, ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -73,6 +73,7 @@ export async function POST(request: Request) {
     if (!claimed) return NextResponse.json({ run: null })
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)
     const answers = await db.select().from(savedAnswers).where(eq(savedAnswers.userId, run.userId))
+    if (profile) profile.resumeText = cleanProfileResumeText(profile)
     return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null, savedAnswers: answers, stoppedRunIds })
   }
   return NextResponse.json({ run: null, stoppedRunIds })

@@ -40,9 +40,14 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
   // (JD skills first, headline = role, no invented skills). Any
   // failure falls back to the original uploaded resume.
   let tailored: Uint8Array | null = null
+  const emit = (step: string, label: string) =>
+    console.error("EVENT:" + JSON.stringify({ step, label }))
   try {
-    if (profile.name || profile.skills?.length)
+    if (profile.name || profile.skills?.length) {
+      emit("tailoring-resume", "Tailoring resume for this job...")
       tailored = await tailoredResumePdf(profile, run)
+      if (tailored?.length) emit("resume-tailored", "Resume tailored")
+    }
   } catch { tailored = null }
   const resume = tailored?.length
     ? paidResumeProvider({ userId: run.userId, file: {

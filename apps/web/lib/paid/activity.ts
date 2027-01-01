@@ -19,7 +19,7 @@ export function ensureActivityColumn(db: Db) {
 // Both were emitted by the agent for weeks but rejected here because the
 // steps were missing from this list, so the tracker never showed why a run
 // stopped or what the agent actually filled (30 Dec 2026).
-export const ACTIVITY_STEPS = ["queued", "agent-started", "form-opened", "resume-uploaded",
+export const ACTIVITY_STEPS = ["queued", "agent-started", "tailoring-resume", "resume-tailored", "form-opened", "resume-uploaded",
   "questions-filled", "check", "diagnostic", "submitting", "submitted", "paused",
   "failed", "unconfirmed", "screenshot", "waiting", "answered"] as const
 
