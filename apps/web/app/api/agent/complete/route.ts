@@ -5,7 +5,7 @@ import { applicationRuns } from "../../../../lib/paid/server"
 import { getDb } from "../../../../lib/db"
 import { emailKindForOutcome, ensurePauseNotifiedColumn, notifyAgentEmail } from "../../../../lib/paid/notify"
 import { appendActivity, ensureWaitingColumns } from "../../../../lib/paid/activity"
-import { ensureTailoredResumeColumns } from "../../../../lib/paid/tailored-resume"
+import { ensureTailoredResumeColumns, TAILORED_RESUME_VERSION } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -18,12 +18,21 @@ export async function POST(request: Request) {
   const outcome = validateWorkerOutcome(body.outcome)
   if (!runId || !workerId || !outcome) return NextResponse.json({ error: "Valid runId, workerId and outcome with proof are required" }, { status: 400 })
   const status = outcome.state === "submitted" ? "submitted" : outcome.state
+  // First-attempt tailored PDF from the agent: store it on the run so
+  // retries reuse it and never tailor again (1 Jan 2027).
+  const tailoredData = typeof body.tailoredResumeData === "string"
+    && body.tailoredResumeData.length < 8_000_000
+    && Buffer.from(body.tailoredResumeData, "base64").subarray(0, 4).toString() === "%PDF"
+    ? body.tailoredResumeData : null
   const [updated] = await db.update(applicationRuns).set({
     status, claimedBy: null, waitingQuestion: null, waitingAnswers: null, waitingUntil: null,
     proof: outcome as unknown as Record<string, unknown>,
     stopReason: outcome.state === "paused" ? outcome.pending.kind : outcome.state === "submitted" ? null : outcome.reason,
     pendingQuestion: outcome.state === "paused" ? outcome.pending.text : null,
     submittedAt: outcome.state === "submitted" ? new Date() : null,
+    ...(tailoredData && { tailoredResumeData: tailoredData,
+      tailoredResumeVersion: TAILORED_RESUME_VERSION,
+      tailoredResumeFileName: String(body.tailoredResumeFileName ?? "Mayank_Jangid_Resume.pdf").slice(0, 120) }),
     updatedAt: new Date(),
   // A run the stale sweep marked unconfirmed keeps its claimedBy, so the
   // same worker can still deliver the real outcome (e.g. it was only

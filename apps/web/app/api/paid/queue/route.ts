@@ -64,6 +64,7 @@ async function resumeApplication(request: Request) {
   if (!queueReady()) return NextResponse.json({ error: "The agent queue is disabled" }, { status: 503 })
   const body = await request.json().catch(() => ({})) as Record<string, unknown>
   await ensureWaitingColumns(db)
+  await ensureActivityColumn(db)
   if (!(await entitlementFor(user.id)).active) return NextResponse.json({ error: "Paid plan is not active" }, { status: 403 })
   const runId = String(body?.runId ?? "")
   if (body.action === "stop") {
@@ -104,14 +105,14 @@ async function resumeApplication(request: Request) {
       VALUES (${crypto.randomUUID()}, ${user.id}, ${"Instruction: " + run.company + " — " + run.title}, ${instruction})
       ON CONFLICT ("userId", question) DO UPDATE SET value = excluded.value, "updatedAt" = now()`)
     const retried = await db.execute(sql`
-      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
+      UPDATE application_run SET "activity"=coalesce((SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(coalesce(activity,'[]'::jsonb)) WITH ORDINALITY AS t(e,n) WHERE e->>'step' NOT IN ('tailoring-resume','resume-tailored')),'[]'::jsonb), status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
       WHERE id=${runId} AND "userId"=${user.id} AND status IN ('unconfirmed','failed','paused') RETURNING id`)
     if (!retried.rows.length) return NextResponse.json({ error: "This application has already changed." }, { status: 409 })
     return NextResponse.json({ ok: true, retried: true, instruction: true })
   }
   if (body.action === "retry") {
     const retried = await db.execute(sql`
-      UPDATE application_run SET status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
+      UPDATE application_run SET "activity"=coalesce((SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(coalesce(activity,'[]'::jsonb)) WITH ORDINALITY AS t(e,n) WHERE e->>'step' NOT IN ('tailoring-resume','resume-tailored')),'[]'::jsonb), status='queued', "stopReason"=NULL, "pendingQuestion"=NULL, "claimedBy"=NULL, proof=NULL, "waitingQuestion"=NULL, "waitingAnswers"=NULL, "waitingUntil"=NULL, "updatedAt"=now()
       WHERE id=${runId} AND "userId"=${user.id} AND status IN ('failed','paused') RETURNING id`)
     if (!retried.rows.length) return NextResponse.json({ error: "Only failed or paused applications can be retried." }, { status: 409 })
     return NextResponse.json({ ok: true, retried: true })
@@ -120,7 +121,7 @@ async function resumeApplication(request: Request) {
   if (body.action === "captcha-done" || body.action === "resume-done") {
     if (!run || !pausedResume(run)) return NextResponse.json({ error: "This run is not waiting for you to resume it." }, { status: 409 })
     const resumed = await db.execute(sql`
-      UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
+      UPDATE application_run SET "activity"=coalesce((SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(coalesce(activity,'[]'::jsonb)) WITH ORDINALITY AS t(e,n) WHERE e->>'step' NOT IN ('tailoring-resume','resume-tailored')),'[]'::jsonb), status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
         "claimedBy" = NULL, proof = NULL, "updatedAt" = now()
       WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused' AND "stopReason" = ${run.stopReason}
         AND proof = ${JSON.stringify(run.proof)}::jsonb RETURNING id`)
@@ -158,7 +159,7 @@ async function resumeApplication(request: Request) {
   // Save only if we still own this exact pause. A lost response or stale
   // browser must never reset a claimed, submitted or unconfirmed run.
   const resumed = await db.execute(sql`
-    UPDATE application_run SET status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
+    UPDATE application_run SET "activity"=coalesce((SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(coalesce(activity,'[]'::jsonb)) WITH ORDINALITY AS t(e,n) WHERE e->>'step' NOT IN ('tailoring-resume','resume-tailored')),'[]'::jsonb), status = 'queued', "stopReason" = NULL, "pendingQuestion" = NULL,
       "claimedBy" = NULL, proof = NULL, "waitingQuestion" = NULL, "waitingAnswers" = NULL,
       "waitingUntil" = NULL, "updatedAt" = now()
     WHERE id = ${runId} AND "userId" = ${user.id} AND status = 'paused'

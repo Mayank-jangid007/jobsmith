@@ -10,6 +10,7 @@ interface Claimed {
   run: {
     id: string; userId: string; jobId: string; source: string; slug: string; externalId: string
     company: string; title: string; location: string; applyUrl: string; skills: readonly string[]
+    tailoredResumeData?: string | null; tailoredResumeFileName?: string | null
   } | null
   profile?: {
     name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
@@ -25,6 +26,30 @@ interface Claimed {
 
 export type Claim = Claimed & { run: NonNullable<Claimed["run"]> }
 
+
+// Retry rule (1 Jan 2027): a run whose tailored resume is already
+// stored reuses that exact PDF — no re-tailoring, no tailoring steps,
+// only form filling. Tailoring happens once, on the first attempt.
+export async function resumeForRun(claimed: Claim,
+  emit: (step: string, label: string) => void) {
+  const run = claimed.run, profile = claimed.profile ?? {}
+  if (run.tailoredResumeData) {
+    const bytes = Buffer.from(run.tailoredResumeData, "base64")
+    if (bytes.subarray(0, 4).toString() === "%PDF")
+      return { bytes, name: run.tailoredResumeFileName || "Mayank_Jangid_Resume.pdf",
+        newlyTailored: false }
+  }
+  if (!profile.name && !profile.skills?.length) return null
+  try {
+    emit("tailoring-resume", "Tailoring resume for this job...")
+    const bytes = await tailoredResumePdf(profile, run)
+    if (!bytes?.length) return null
+    emit("resume-tailored", "Resume tailored")
+    return { bytes: Buffer.from(bytes), name: "Mayank_Jangid_Resume.pdf",
+      newlyTailored: true }
+  } catch { return null }
+}
+
 export async function execute(claimed: Claim, offline?: Required<Pick<Dependencies, "serveOffline" | "getBrowser">>,
   askUser?: Dependencies["askUser"]) {
   const run = claimed.run
@@ -36,22 +61,13 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
   const resumeBytes = profile.resumeData
     ? Buffer.from(profile.resumeData.replace(/^data:[^;]+;base64,/, ""), "base64")
     : Buffer.alloc(0)
-  // Advance: per-job tailored resume built on this agent server
-  // (JD skills first, headline = role, no invented skills). Any
-  // failure falls back to the original uploaded resume.
-  let tailored: Uint8Array | null = null
   const emit = (step: string, label: string) =>
     console.error("EVENT:" + JSON.stringify({ step, label }))
-  try {
-    if (profile.name || profile.skills?.length) {
-      emit("tailoring-resume", "Tailoring resume for this job...")
-      tailored = await tailoredResumePdf(profile, run)
-      if (tailored?.length) emit("resume-tailored", "Resume tailored")
-    }
-  } catch { tailored = null }
+  const picked = await resumeForRun(claimed, emit)
+  const tailored = picked?.bytes ?? null
   const resume = tailored?.length
     ? paidResumeProvider({ userId: run.userId, file: {
-        name: "Mayank_Jangid_Resume.pdf", mediaType: "application/pdf",
+        name: picked!.name, mediaType: "application/pdf",
         bytes: Buffer.from(tailored),
       } })
     : resumeBytes.length
@@ -100,7 +116,12 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
     answer: paidAnswerProvider,
   }).finally(() => db.close())
   const { runId: _localRunId, userId: _userId, jobId: _jobId, ...outcome } = proof
-  return outcome
+  // First tailoring only: hand the PDF back so the server stores it on
+  // the run; every retry then reuses it instead of tailoring again.
+  return picked?.newlyTailored
+    ? { ...outcome, tailoredResumeData: Buffer.from(picked.bytes).toString("base64"),
+        tailoredResumeFileName: picked.name }
+    : outcome
 }
 
 if (import.meta.main) {

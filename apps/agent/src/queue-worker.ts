@@ -203,7 +203,7 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     return response.json()
   }
   async function finish(claim: Claim, stop = new AbortController()) {
-    let outcome: Outcome
+    let outcome: Outcome & { tailoredResumeData?: string; tailoredResumeFileName?: string }
     try {
       if (active.has(claim.run.userId)) throw new Error("Duplicate user")
       // Events post in order and finish() awaits them before complete:
@@ -235,7 +235,9 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await post("complete", { runId: claim.run.id, outcome })
+        const { tailoredResumeData, tailoredResumeFileName, ...clean } = outcome
+        await post("complete", { runId: claim.run.id, outcome: clean,
+          ...(tailoredResumeData && { tailoredResumeData, tailoredResumeFileName }) })
         lastOutcome = outcome.state
         status("completed")
         return

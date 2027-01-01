@@ -2161,3 +2161,18 @@ production build pass. Live refresh count recorded after deploy.
   clean (zero FontDescriptor/opensource), rendered page visually
   identical template. Tests 242 total, 174 pass, 0 fail, 68 skip;
   typecheck pass.
+
+## 1 Jan 2027 — Retry reuses stored tailored resume, no re-tailoring
+- Prompt: retry agent par resume dobara tailor nahi hona chahiye;
+  stored tailored resume reuse ho, sirf form filling ho, steps me
+  tailoring dobara na dikhe.
+- Wrong before: agent tailored on every attempt and never stored its
+  PDF on the run (only the tracker download route stored one), so
+  every retry re-tailored and showed the tailoring steps again.
+- Fix: first attempt tailors once and returns the PDF with the
+  outcome; complete stores it on the run (version-gated). Claim hands
+  the stored PDF to the agent; resumeForRun reuses it with no
+  tailoring steps. Retry re-queues strip old tailoring activity
+  entries. Stale-version stored PDFs still re-tailor once.
+- Verified: regression test — stored PDF reused byte-for-byte with
+  zero steps; first attempt tailors once with both steps.
