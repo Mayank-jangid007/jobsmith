@@ -776,6 +776,9 @@ test("tailored resume edits original PDF same template, words only", async () =>
   page.drawText("EXPERIENCE", { x: 44, y: 650, size: 10, font: bold })
   page.drawText("Frontend Developer Intern, Nscon Engineering LLP",
     { x: 44, y: 634, size: 8.8, font })
+  page.drawText("EDUCATION", { x: 44, y: 90, size: 10, font: bold })
+  page.drawText("Lucky Institute of Professional Studies, Jodhpur",
+    { x: 44, y: 74, size: 8.8, font })
   const original = await doc.save()
   const bytes = await tailoredResumePdf(
     { name: "Mayank Jangid", headline: "Full Stack Developer",
@@ -793,4 +796,11 @@ test("tailored resume edits original PDF same template, words only", async () =>
   assert.match(text, /Built Splitza, a subscription cost-sharing/) // rule 3 summary
   assert.match(text, /Nscon Engineering LLP/)
   assert.doesNotMatch(text, /FontDescriptor|opensource/)
+  // Overlap regression (1 Jan 2027): in-place ops once left Tj with
+  // no operand and displaced name/contact onto Education. Header
+  // and bottom section must both survive, name exactly once.
+  assert.match(text, /Mayank Jangid/)
+  assert.equal(text.match(/Mayank Jangid/g)?.length, 1)
+  assert.match(text, /EDUCATION/)
+  assert.match(text, /Lucky Institute of Professional Studies/)
 })

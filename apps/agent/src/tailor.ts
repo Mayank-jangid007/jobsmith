@@ -605,47 +605,39 @@ export async function editOriginalResumePdf(
       targets.push({ run, replacement, center: false })
   }
   if (!targets.length) return null
-  // Purana text stream me wahi jagah replace (rule 12: extraction
-  // order page order jaisa rahe), white cover purane glyphs par.
+  // Overlap bug (1 Jan 2027 screenshot): replacement ops inserted
+  // in place of the string operand left the original Tj/TJ operator
+  // with no operand and nested BT/ET inside the original text
+  // object — viewers then displaced following text (name/contact
+  // landed on the Education section). Fix: blank the operand in
+  // place (operator stays valid), cover old glyphs, and draw the
+  // replacement in a fresh appended content stream at the run's
+  // exact page coordinates. Only headline/summary/skills/project
+  // skill-line runs are targets; nothing else moves.
   interface Drawn { ops: string; cover: () => void }
   const drawn = new Map<Target, Drawn>()
-  const esc = (t: string) => t.replace(/\\/g, "\\\\")
-    .replace(/\(/g, "\\(").replace(/\)/g, "\\)")
   for (const t of targets) {
     const { run, replacement, center } = t
     const page = doc.getPage(run.page)
     const text = replacement.replace(/[^\x20-\x7E\n]/g, "").trim()
-    if (!text) {
-      drawn.set(t, { ops: "()", cover: () => page.drawRectangle({
-        x: run.x - 2, y: run.y - 2.5, width: run.width + 4,
-        height: run.size * 1.4, color: rgb(1, 1, 1) }) })
-      continue
-    }
+    const coverOld = () => page.drawRectangle({
+      x: run.x - 2, y: run.y - 2.5, width: run.width + 4,
+      height: run.size * 1.4, color: rgb(1, 1, 1) })
+    if (!text) { drawn.set(t, { ops: "()", cover: coverOld }); continue }
     let size = run.size
     const maxWidth = center ? page.getWidth() - 72
       : Math.max(run.width * 1.03 + 8, page.getWidth() - run.x - 36)
-    const widest = Math.max(...text.split("\n")
+    const widest = () => Math.max(...text.split("\n")
       .map(part => widthOf(part, size, run.bold)))
-    while (size > 6 && widest * size / run.size > maxWidth) size -= 0.25
-    const width = Math.max(...text.split("\n")
-      .map(part => widthOf(part, size, run.bold)))
+    while (size > 6 && widest() > maxWidth) size -= 0.25
+    const width = widest()
     const leadGap = replacement.startsWith(" ")
       ? widthOf(" ", size, run.bold) : 0
     const x = center && Math.abs(run.x + run.width / 2 - page.getWidth() / 2) < 40
       ? page.getWidth() / 2 - width / 2 : run.x + leadGap
-    const ops = run.fontName
-      ? text.split("\n").map((part, li) =>
-          `q BT /${run.fontName} ${(size / (run.scale || 1)).toFixed(2)} Tf ` +
-          `${run.color.map(c => c.toFixed(3)).join(" ")} rg ` +
-          `1 0 0 1 ${x.toFixed(1)} ${(run.y - li * size * 1.25).toFixed(1)} Tm ` +
-          `(${esc(part)}) Tj ET Q`).join("\n")
-      : "()"
-    drawn.set(t, { ops, cover: () => {
-      page.drawRectangle({ x: run.x - 2, y: run.y - 2.5,
-        width: Math.max(run.width, width) + 4,
-        height: run.size * 1.4 * text.split("\n").length,
-        color: rgb(1, 1, 1) })
-      if (!run.fontName) text.split("\n").forEach((part, li) =>
+    drawn.set(t, { ops: "()", cover: () => {
+      coverOld()
+      text.split("\n").forEach((part, li) =>
         page.drawText(part, { x, y: run.y - li * size * 1.25, size,
           font: run.bold ? boldFont : regular,
           color: rgb(run.color[0], run.color[1], run.color[2]) }))
