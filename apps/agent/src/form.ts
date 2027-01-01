@@ -454,7 +454,21 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Custom radio/checkbox boards hide the real input behind a styled
     // label; skipping it left required consent boxes forever unchecked
     // and submit silently blocked. Their label still names the field.
-    if ((rect0.width===0||rect0.height===0||style0.display==="none"||style0.visibility==="hidden") &&
+    // Ancestor-hidden too: boards park internal fields inside an
+    // opacity-0 / display-none wrapper while the input itself looks
+    // normal (Zoho Recruit internal fields, 1 Jan 2027).
+    const ancestorHidden = (() => {
+      let node: Element | null = control
+      while (node) {
+        if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return true
+        const style = getComputedStyle(node)
+        if (style.display === "none" || style.visibility === "hidden" ||
+            Number(style.opacity) === 0) return true
+        node = node.parentElement
+      }
+      return false
+    })()
+    if ((rect0.width===0||rect0.height===0||ancestorHidden) &&
         type!=="file" && type!=="radio" && type!=="checkbox") continue
     // Honeypot / off-page trap fields: sized but parked at -9999px, or
     // named as a bot trap. Filling one marks the application as spam;
@@ -478,14 +492,44 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Lever renders labels as plain divs (.application-label), not <label>.
     const block = control.closest("li, .application-question, .field") ?? control.closest("div")
     const blockLabel = textOf(block?.querySelector(".application-label, [class*='label' i]"))
-    const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label"),
+    // Zoho Recruit (1 Jan 2027 live): fields carry internal names
+    // like rec_form_696108000000063542 and the real label sits in a
+    // table cell / plain div, not a <label>. The internal id became
+    // the "question" ("rec form 696108...") for First Name, Last
+    // Name, Email, Mobile and Current Location, so the agent paused
+    // asking ids while the whole form stayed empty. An internal id
+    // is never a label or a question.
+    const internalId = (value: string | null | undefined) => !!value &&
+      /(?:rec[_-]?form|field|input|question|answer|form)[_-]?\d{4,}|\d{6,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i.test(value)
+    // Table-layout boards: label text is the cell before the control's
+    // cell in the same row (or the row's first cell).
+    let rowRequired = false
+    const rowLabel = (() => {
+      const row = control.closest("tr")
+      if (!row) return undefined
+      const cell = control.closest("td, th")
+      const cells = Array.from(row.querySelectorAll(":scope > td, :scope > th"))
+      const before = cell ? cells.slice(0, cells.indexOf(cell as HTMLTableCellElement)) : cells
+      for (const candidate of [...before].reverse()) {
+        if (candidate.querySelector("input, textarea, select")) continue
+        const raw = textOf(candidate) ?? ""
+        const value = clean(raw)
+        if (value && value.length <= 160 && !internalId(value)) {
+          if (/[✱*]/.test(raw)) rowRequired = true
+          return value
+        }
+      }
+      return undefined
+    })()
+    const names = [labels.join(" "), labelledBy, control.getAttribute("aria-label"), rowLabel,
       custom && (type === "radio" || type === "checkbox") ? clean(textOf(control)) : undefined,
       type === "radio" || type === "checkbox" ? undefined : blockLabel,
       control.getAttribute("placeholder")]
       .map(clean).filter(Boolean)
       // A weak prompt name never wins over the real question nearby;
       // radio/checkbox option labels are kept as-is (they are options).
-      .filter(name => type === "radio" || type === "checkbox" || !weakName.test(name ?? "")) as string[]
+      .filter(name => type === "radio" || type === "checkbox" || !weakName.test(name ?? ""))
+      .filter(name => !internalId(name)) as string[]
     // Universal semantic scan (Mayank, 30 Dec 2026: every form has a
     // different design; the agent must understand all fields and all
     // submit buttons). A field's identity comes from every signal the
@@ -571,9 +615,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // question: when it is the only name and semantics identified the
     // field, the semantic name wins.
     const placeholderOnly = names[0] && names[0] === clean(control.getAttribute("placeholder"))
+    const humanName = internalId(control.name) || internalId(control.id) ? undefined
+      : clean((control.name ?? "").replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
+          .replace(/[_-]+/g, " "))
     const rawLabel = ((weak.test(names[0] ?? "") || placeholderOnly) ? inferred : undefined) ?? names[0] ??
-      clean(control.name.replace(/^(?:urls|cards)\[(.+)\]$/, "$1")
-      .replace(/[_-]+/g, " ")) ?? inferred ?? nearby
+      inferred ?? nearby ?? (humanName && !weak.test(humanName) ? humanName : undefined)
     // File labels are unstable board status, not a question. Lever
     // rewrites the upload block after parsing (Hevo live, 30 Dec 2026:
     // resume uploaded with filename proof, then the label read
@@ -599,12 +645,16 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       return stripped || inferred || "Resume"
     })()
     if (!label) {
-      return review("Identify application field " + (index + 1) + (control.name ? " (" + control.name + ")" : "") + ".")
+      // An unlabelled internal/optional control is board plumbing,
+      // not a question for the user.
+      const requiredEarly = control.required || control.getAttribute("aria-required") === "true"
+      if (!requiredEarly) continue
+      return review("Identify application field " + (index + 1) + ".")
     }
     const legend = clean(textOf(control.closest("fieldset")?.querySelector("legend"))) ??
       clean(control.closest('[role="radiogroup"], [role="group"]')?.getAttribute("aria-label")) ??
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
-    const required = control.required || control.getAttribute("aria-required") === "true" ||
+    const required = control.required || rowRequired || control.getAttribute("aria-required") === "true" ||
       /[✱*]\s*$/.test((blockLabel ?? label).trim()) ||
       /[✱*]/.test(ancestorLabel ?? "") ||
       !!block?.querySelector(".required, [class*='required' i]")

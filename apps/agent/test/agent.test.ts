@@ -242,6 +242,40 @@ test("Lever-style radio question with div label fills from saved answer", async 
   assert.equal(submissions.length, 1)
 })
 
+test("Zoho Recruit internal rec_form ids are not questions: table labels fill from profile", async t => {
+  if (!await hasBrowser(t)) return
+  // Zoho Recruit live (1 Jan 2027): fields named rec_form_696108...
+  // with labels in table cells. The agent asked the internal ids as
+  // questions and left First Name/Last Name/Email/Mobile/Current
+  // Location empty. Real labels must win; ids never asked.
+  const rows = [
+    ["First Name *", "rec_form_696108000000063542", "text"],
+    ["Last Name *", "rec_form_696108000000063544", "text"],
+    ["Email *", "rec_form_696108000000063548", "email"],
+    ["Mobile *", "rec_form_696108000000528043", "tel"],
+    ["Current Location *", "rec_form_696108000000063570", "text"],
+  ].map(([label, name, type]) =>
+    `<tr><td>${label}</td><td><input name="${name}" type="${type}"></td></tr>`).join("")
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post"><table>${rows}
+      <tr><td>Resume *</td><td><input name="rec_form_696108000000063599" type="file"></td></tr>
+      <tr><td style="opacity:0"><input name="rec_form_696108000000063600" type="text"></td></tr>
+    </table><button type="submit">Submit Application</button></form>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([...document.querySelectorAll("input")].map(
+          el => el.type === "file" ? el.files[0].name : el.value)))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    phone: "8875705668", location: "Gurugram, Haryana" } }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(submissions, [JSON.stringify(
+    ["Sam", "Example", "sam@example.test", "8875705668", "Gurugram, Haryana", "resume.pdf", ""])])
+})
+
 test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {
   if (!await hasBrowser(t)) return
   // Hevo Lever live (30 Dec 2026): blue SUBMIT APPLICATION visible in

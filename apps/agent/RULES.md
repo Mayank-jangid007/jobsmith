@@ -168,8 +168,13 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
 
 ## 7. Filling rules
 
-- Fields are identified by label, aria-label/labelledby, placeholder,
-  autocomplete, name/id hints, then ancestor label. Unlabelled core
+- Fields are identified by label, aria-label/labelledby, table-row
+  label cell, placeholder, autocomplete, name/id hints, then ancestor
+  label. Internal board ids (Zoho Recruit `rec_form_696108...`,
+  long digit/uuid names) are never a label or a question: the real
+  label wins, unlabelled internal/optional controls are skipped, and
+  ancestor-hidden (opacity-0/display-none wrapper) fields are not
+  fields. Unlabelled core
   fields on SPA boards infer from type (file=Resume, email=Email,
   tel=Phone) and only then by position (first text field = Name).
 - Radio/checkbox groups are one question with the choice labels as

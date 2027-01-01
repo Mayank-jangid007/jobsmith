@@ -2266,3 +2266,15 @@ production build pass. Live refresh count recorded after deploy.
   189 pass, 0 fail, 70 skip (Chromium download unavailable on this
   machine, browser fixtures skip as before); typecheck pass.
   Live proof pending next captcha run on Railway.
+## 1 Jan 2027 — Zoho Recruit internal ids are not questions
+- Prompt: Zoho Recruit form par agent ne `rec form 696108...`
+  internal ids ko questions samajh liya, First Name/Last Name/
+  Email/Mobile/Current Location khali reh gaye.
+- Fix: internal-id names (rec_form/long-digit/uuid) kabhi label ya
+  question nahi; table-row label cell padha jata hai; real label/
+  inferred/nearby human name se pehle; unlabelled internal optional
+  control skip; ancestor-hidden (opacity-0 wrapper) field skip.
+  Profile se First/Last Name, Email, Mobile, Current Location bharta
+  hai (answers provider pehle se tha).
+- Test: Zoho-like table fixture regression, submitted with profile
+  values, hidden internal field blank.
