@@ -4,6 +4,7 @@ import { agentDestination, planGate, unapprovedReason, type Job, type PlanGate }
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
+import { instructionNote, latestInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
@@ -1960,9 +1961,13 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       deps.onEvent?.("check", "CAPTCHA appeared \u2014 agent stopped, nothing submitted",
         "Board said: \"" + preCaptcha + "\"\nOpen the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
-      await proofShot(page, deps, "CAPTCHA screenshot \u2014 agent stopped here", preCaptcha)
+      const instruction = latestInstruction(request.saved, request.job.company, request.job.title)
+      await proofShot(page, deps, instruction?.screenshotAgain
+        ? "CAPTCHA screenshot again \u2014 as you asked, Verify not clicked"
+        : "CAPTCHA screenshot \u2014 agent stopped here", preCaptcha)
       return await finish({ state: "paused", pending: { kind: "captcha", text:
-        "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
+        "CAPTCHA appeared on the filled form, so the agent stopped and nothing was submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself."
+        + (instruction ? " " + instructionNote(instruction) : "") } } as const)
     }
     // From this boundary even a lost browser connection could mean a successful click.
     attempted = true
@@ -2375,10 +2380,14 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         "Final page: " + finalPath + "\nBoard said: \"" + captchaError + "\"" +
         "\nThe agent stopped here. Open the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
-      await shotEvent("CAPTCHA screenshot \u2014 agent stopped here", finalPath)
+      const instruction = latestInstruction(request.saved, request.job.company, request.job.title)
+      await shotEvent(instruction?.screenshotAgain
+        ? "CAPTCHA screenshot again \u2014 as you asked, Verify not clicked"
+        : "CAPTCHA screenshot \u2014 agent stopped here", finalPath)
       return await finish({ state: "paused", pending: { kind: "captcha", text:
         "Board blocked the submit with CAPTCHA: \"" + captchaError +
-        "\" The application was not submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself." } } as const)
+        "\" The application was not submitted. Open the official form from the tracker, solve the CAPTCHA there and submit yourself."
+        + (instruction ? " " + instructionNote(instruction) : "") } } as const)
     }
     if (!confirmation && aiRead?.verdict === "not_submitted" && aiRead.evidence) {
       // AI read the post-submit page and the board clearly did not

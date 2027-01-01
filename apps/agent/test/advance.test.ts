@@ -91,3 +91,14 @@ test("tailored resume rules: JD analyse, summary, project skills, swap, report",
   assert.ok(report.keywordMatch > 0 && report.keywordMatch < 100) // rule 13
   assert.ok(report.changes.length >= 4 && report.diff.length > 0)
 })
+
+test("instruction: grid positions, dont click verify, screenshot again", async () => {
+  const { parseInstruction, instructionNote } = await import("../src/instruction.ts")
+  const p = parseInstruction("dont click verify, click first row second column then third row second and third column then send screenshot again dont click verify")
+  assert.deepEqual(p.gridClicks, [
+    { row: 1, column: 2 }, { row: 3, column: 2 }, { row: 3, column: 3 }])
+  assert.equal(p.dontClickVerify, true)
+  assert.equal(p.screenshotAgain, true)
+  assert.match(instructionNote(p), /Verify was NOT clicked/)
+  assert.match(instructionNote(p), /row 3 column 3/)
+})
