@@ -45,6 +45,35 @@ export async function approveJobs(jobIds: string[], send = fetch): Promise<Appro
   } catch { return unknown }
 }
 
+// Paid bring-your-own-link approval: one pasted link, one queued run
+// in the tracker. Same unknown-on-doubt rule as approveJobs.
+export async function approveLink(
+  link: { url: string; title?: string; company?: string }, send = fetch): Promise<Approval> {
+  try {
+    const response = await send("/api/paid/queue", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ link }), signal: AbortSignal.timeout(30_000),
+    })
+    const data = await response.json()
+    if (!response.ok) {
+      return typeof data?.error === "string" && data.error.trim()
+        ? { kind: "error", message: data.error, profile: response.status === 422 }
+        : unknown
+    }
+    if (data?.ok !== true || !Array.isArray(data.runs) || data.queued !== data.runs.length ||
+        data.duplicates !== 1 - data.queued || data.duplicates < 0 ||
+        !data.runs.every((run: QueuedRun) => run?.id && run.status === "queued")) {
+      return unknown
+    }
+    if (!data.queued) return {
+      kind: "duplicate", runs: [],
+      message: "That link is already in your tracker — the agent will not apply twice.",
+    }
+    return { kind: "queued", runs: data.runs,
+      message: "Link queued — the agent will apply on your link and save proof in the tracker." }
+  } catch { return unknown }
+}
+
 export function mergeRuns<T extends { id: string }>(current: T[], added: QueuedRun[]) {
   return [...added, ...current.filter(run => !added.some(item => item.id === run.id))]
 }

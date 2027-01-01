@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { and, desc, eq, sql } from "drizzle-orm"
-import { applicationRuns, currentJobs, currentUser, enqueueJobs, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
+import { applicationRuns, currentJobs, currentUser, enqueueJobs, enqueueLink, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { isLiveWaiting, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
 import { queueApproval } from "../../../../lib/paid/queue"
 import { getDb } from "../../../../lib/db"
@@ -52,7 +52,7 @@ async function loadQueue(request: Request) {
   return NextResponse.json({ entitlement, queueReady: queueReady(), checkoutMode: checkoutMode(), runs, totalJobs: jobs.length, jobs, autofillBookmarklet })
 }
 export function POST(request: Request) {
-  return queueApproval(request, { currentUser, enqueueJobs })
+  return queueApproval(request, { currentUser, enqueueJobs, enqueueLink })
 }
 export async function PATCH(request: Request) {
   try { return await resumeApplication(request) }

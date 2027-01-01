@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { Listing } from "@jobsmith/core"
-import { approveJobs, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, retryableRun, splitSubmitted, securityCodeRun, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
+import { approveJobs, approveLink, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, retryableRun, splitSubmitted, securityCodeRun, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
 interface Run {
@@ -158,6 +158,9 @@ export function PaidPanel() {
     return next
   })
   const [approval, setApproval] = useState<Approval | null>(null)
+  const [linkUrl, setLinkUrl] = useState("")
+  const [linkTitle, setLinkTitle] = useState("")
+  const [linkCompany, setLinkCompany] = useState("")
   const [queueing, setQueueing] = useState(false)
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const [now, setNow] = useState(Date.now())
@@ -249,6 +252,23 @@ export function PaidPanel() {
     }
     setQueueing(false)
     setBusy(false)
+    if (result.kind !== "queued") void load(true)
+  }
+
+  // Paid bring-your-own-link: paste a job link you already know and
+  // the agent applies on it like a listed job (tailored resume,
+  // tracker entry, screenshot proof). Paid plan only.
+  async function queueLink() {
+    latest.current++
+    setQueueing(true); setBusy(true); setApproval(null)
+    const result = await approveLink({ url: linkUrl.trim(),
+      title: linkTitle.trim() || undefined, company: linkCompany.trim() || undefined })
+    setApproval(result)
+    if (result.kind === "queued") {
+      setLinkUrl(""); setLinkTitle(""); setLinkCompany("")
+      setState(current => current && { ...current, runs: mergeRuns(current.runs, result.runs) })
+    }
+    setQueueing(false); setBusy(false)
     if (result.kind !== "queued") void load(true)
   }
 
@@ -659,6 +679,40 @@ export function PaidPanel() {
         </div>
         {message && <p className="mt-4 text-sm text-emerald-300" role="status">{message}</p>}
       </div>
+
+      {active && state.queueReady && (
+        <div className="panel p-6">
+          <h2 className="text-xl font-semibold">Have a job link? Agent applies on your link</h2>
+          <p className="mt-2 text-sm leading-6 text-neutral-400">Paid only. Paste the job link you already know — the agent opens it, tailors your resume for that role, fills the form and saves screenshot proof in your tracker below. It pauses and asks you on unknown questions, CAPTCHA, security code or login, and never applies twice on the same link.</p>
+          <div className="mt-4 grid gap-3">
+            <input className="field mt-0" type="url" inputMode="url" placeholder="Paste job link (https://…)"
+              aria-label="Job link" value={linkUrl} disabled={busy}
+              onChange={event => { setApproval(null); setLinkUrl(event.target.value) }} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input className="field mt-0" placeholder="Job title (optional, helps resume tailoring)"
+                aria-label="Job title (optional)" value={linkTitle} disabled={busy}
+                onChange={event => setLinkTitle(event.target.value)} />
+              <input className="field mt-0" placeholder="Company (optional)"
+                aria-label="Company (optional)" value={linkCompany} disabled={busy}
+                onChange={event => setLinkCompany(event.target.value)} />
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button type="button" className="primary px-5 py-3 disabled:opacity-60"
+              disabled={busy || !linkUrl.trim()} onClick={queueLink}>
+              {queueing ? "Queueing…" : "Apply on this link with agent"}
+            </button>
+            <a href="#tracker" className="text-sm underline">View tracker</a>
+          </div>
+        </div>
+      )}
+
+      {!active && (
+        <div className="panel p-6">
+          <h2 className="text-xl font-semibold">Have a job link? Agent applies on your link</h2>
+          <p className="mt-2 text-sm leading-6 text-neutral-400">This is a Paid feature: paste any job link you already know and the agent applies on it with a tailored resume and screenshot proof in your tracker. Upgrade to Paid above to use it.</p>
+        </div>
+      )}
 
       {active && state.queueReady && (
         <details className="panel p-6">

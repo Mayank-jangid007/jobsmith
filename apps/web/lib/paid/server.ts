@@ -8,7 +8,7 @@ import {
   applicationRuns, billingOrders, jobs as jobsTable, profiles, refreshRuns, savedAnswers, subscriptions, users,
 } from "../db/schema"
 import { demoPaymentReady } from "./readiness"
-import { approvedJobs, demoSubscription, isPaidActive, PAID_DAILY_CAP, QueueError, listingFromJob, mergeStoredListings, queueDecision, requireQueueProfile, summarizeListings } from "./logic"
+import { approvedJobs, demoSubscription, isPaidActive, PAID_DAILY_CAP, QueueError, listingFromJob, mergeStoredListings, queueDecision, requireQueueProfile, userLinkJob, type UserLinkInput, summarizeListings } from "./logic"
 import type { QueuedRun } from "./approval"
 
 export { applicationRuns, billingOrders, jobsTable, profiles, refreshRuns, savedAnswers, subscriptions }
@@ -120,6 +120,19 @@ async function loadCurrentJobs() {
 }
 
 export async function enqueueJobs(userId: string, jobIds: string[]) {
+  const { jobs } = await currentJobs()
+  return enqueueSelected(userId, approvedJobs(jobIds, jobs), jobIds.length)
+}
+
+// Paid bring-your-own-link: same entitlement/profile/cap/duplicate
+// rules and the same tracker run as a listed job, so tailoring,
+// screenshot proof and pauses work identically on the pasted link.
+export async function enqueueLink(userId: string, link: UserLinkInput) {
+  return enqueueSelected(userId, [userLinkJob(link)], 1)
+}
+
+async function enqueueSelected(userId: string,
+  selected: ReturnType<typeof approvedJobs>, requested: number) {
   const db = getDb()
   if (!db) throw new QueueError("Queue storage is not configured.", 503)
   const entitlement = await entitlementFor(userId)
@@ -128,8 +141,6 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
   const [profile] = await db.select({ ready: sql<boolean>`coalesce(length(${profiles.resumeData}), 0) > 0` })
     .from(profiles).where(eq(profiles.userId, userId)).limit(1)
   requireQueueProfile(profile)
-  const { jobs } = await currentJobs()
-  const selected = approvedJobs(jobIds, jobs)
 
   // Neon batches run in one transaction. Lock first so the following statement
   // sees the last approval's committed counts even when two tabs race.
@@ -163,7 +174,7 @@ export async function enqueueJobs(userId: string, jobIds: string[]) {
     entitled: entitlement.active, requested: selected.length, usedToday: used, alreadyQueued: selected.length - fresh, testExempt: !!entitlement.demo,
   })
   if (!decision.allowed) throw new QueueError(decision.reason, 409)
-  return { runs, queued: runs.length, duplicates: jobIds.length - runs.length, capacity: decision.capacity - runs.length }
+  return { runs, queued: runs.length, duplicates: requested - runs.length, capacity: decision.capacity - runs.length }
 }
 
 export async function storeJobs(listings: Listing[]) {

@@ -116,3 +116,47 @@ test("lost, empty, non-JSON and inconsistent receipts never look successful or a
     assert.match(result.message, /check your application tracker/i)
   }
 })
+
+import { approveLink } from "../lib/paid/approval.ts"
+import { userLinkJob } from "../lib/paid/logic.ts"
+
+test("user link validation: https public links only, honest labels", () => {
+  const lever = userLinkJob({ url: "https://jobs.lever.co/acme/abc-123" })
+  assert.equal(lever.applyUrl, "https://jobs.lever.co/acme/abc-123/apply")
+  assert.equal(lever.source, "lever")
+  assert.equal(lever.company, "Acme")
+  assert.equal(lever.title, "Job from your link")
+  const site = userLinkJob({ url: "https://careers.example.com/jobs/42#apply",
+    title: "Frontend Developer", company: "Example" })
+  assert.equal(site.source, "user-link")
+  assert.equal(site.applyUrl, "https://careers.example.com/jobs/42")
+  assert.equal(site.title, "Frontend Developer")
+  // Same link -> same jobId, so the tracker duplicate guard holds.
+  assert.equal(userLinkJob({ url: site.applyUrl }).jobId, site.jobId)
+  for (const bad of ["", "not a link", "http://example.com/job",
+    "https://user:pass@example.com/job", "https://localhost/job",
+    "https://127.0.0.1/job", "https://192.168.1.5/job",
+    "https://metadata.google.internal/job"]) {
+    assert.throws(() => userLinkJob({ url: bad }), QueueError, bad)
+  }
+})
+
+test("queue POST queues a pasted link through enqueueLink only", async () => {
+  const calls: unknown[] = []
+  const linkRun = { ...run, id: "run2", jobId: "user-link/abc" }
+  const response = await queueApproval(
+    request(JSON.stringify({ link: { url: "https://jobs.lever.co/acme/1", title: "Dev" } })), {
+      currentUser: user,
+      enqueueJobs: async () => { throw new Error("must not run") },
+      enqueueLink: async (id, link) => { calls.push([id, link]);
+        return { queued: 1, duplicates: 0, capacity: 9, runs: [linkRun] } },
+    }, env)
+  assert.equal(response.status, 200)
+  assert.deepEqual(calls, [["signed-in", { url: "https://jobs.lever.co/acme/1", title: "Dev" }]])
+  const result = await approveLink({ url: "https://jobs.lever.co/acme/1" }, async () =>
+    Response.json({ ok: true, queued: 1, duplicates: 0, capacity: 9, runs: [linkRun] }))
+  assert.equal(result.kind, "queued")
+  const duplicate = await approveLink({ url: "https://jobs.lever.co/acme/1" }, async () =>
+    Response.json({ ok: true, queued: 0, duplicates: 1, capacity: 9, runs: [] }))
+  assert.equal(duplicate.kind, "duplicate")
+})

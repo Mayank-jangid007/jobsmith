@@ -7,6 +7,9 @@ export async function queueApproval(request: Request, dependencies: {
   enqueueJobs: (userId: string, jobIds: string[]) => Promise<{
     runs: QueuedRun[]; queued: number; duplicates: number; capacity: number
   }>
+  enqueueLink?: (userId: string, link: { url?: unknown; title?: unknown; company?: unknown }) => Promise<{
+    runs: QueuedRun[]; queued: number; duplicates: number; capacity: number
+  }>
 }, env: Partial<NodeJS.ProcessEnv> = process.env) {
   try {
     const user = await dependencies.currentUser()
@@ -15,7 +18,16 @@ export async function queueApproval(request: Request, dependencies: {
     if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
       return Response.json({ error: "Send the approved jobs as JSON." }, { status: 415 })
     }
-    const jobIds = (await request.json().catch(() => null))?.jobIds
+    const body = await request.json().catch(() => null)
+    // Paid bring-your-own-link: { link: { url, title?, company? } }
+    // queues one run on the pasted link; validation/entitlement live
+    // in enqueueLink so Free users and bad links never write a run.
+    if (body?.link && typeof body.link === "object") {
+      if (!dependencies.enqueueLink)
+        return Response.json({ error: "Link apply is unavailable." }, { status: 503 })
+      return Response.json({ ok: true, ...await dependencies.enqueueLink(user.id, body.link) })
+    }
+    const jobIds = body?.jobIds
     if (!Array.isArray(jobIds) || !jobIds.length || jobIds.length > PAID_DAILY_CAP ||
         !jobIds.every(id => typeof id === "string" && id.trim())) {
       return Response.json({ error: `Select 1 to ${PAID_DAILY_CAP} valid jobs.` }, { status: 400 })

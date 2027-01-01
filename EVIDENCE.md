@@ -2224,3 +2224,14 @@ production build pass. Live refresh count recorded after deploy.
   leftover required fields after submit noted in proof detail;
   submitted big thread first, user ke Seen dabane par Completed
   section me small card (localStorage seen set).
+
+## 1 Jan 2027 — Paid bring-your-own-link apply
+- Prompt: user ko job pata hai to uska link dalo, agent usi link
+  par apply kare jaise abhi karta hai, sirf Paid me.
+- Fix: dashboard me Paid-only link box (link + optional title/
+  company), userLinkJob validation (https public link only, no
+  credentials/private hosts, official-board canonical form URL),
+  enqueueLink reusing entitlement/profile/cap/duplicate rules, same
+  tracker run so tailored resume + screenshot proof + pauses work
+  identically. Free plan shows the feature as Paid-only.
+- Tests: 252 total, 182 pass, 0 fail, 70 skip; typecheck + build pass.

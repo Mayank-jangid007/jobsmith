@@ -1,5 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto"
-import { agentDestination, planGate, type Job, type Listing } from "@jobsmith/core"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
+import { agentDestination, classifyLink, planGate, type Job, type Listing } from "@jobsmith/core"
 
 export const PAID_PRICE_PAISE = 29900
 export const PAID_DAILY_CAP = 10
@@ -131,6 +131,65 @@ export function approvedJobs(jobIds: string[], available: Listing[]) {
   // Different feeds can list the same form with different titles or IDs.
   return rows.filter((row, index) => !rows.slice(0, index).some(other =>
     other.jobKey === row.jobKey || other.applyUrl === row.applyUrl))
+}
+
+// Paid bring-your-own-link (1 Jan 2027): a Paid user who already
+// knows a job pastes its link and the agent applies on that link
+// exactly like a listed job - same queue, tailored resume, tracker
+// entry and screenshot proof. Only the link is validated here; the
+// agent still pauses (never bypasses) on login/CAPTCHA/OTP.
+export interface UserLinkInput { url?: unknown; title?: unknown; company?: unknown }
+
+const PRIVATE_HOST = /^(?:localhost|.*\.local|.*\.internal|metadata\.google\.internal)$/i
+function privateIp(host: string) {
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    return a === 0 || a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224
+  }
+  return host.includes(":") // bare IPv6 literal - not a job board link
+}
+
+export function userLinkJob(input: UserLinkInput) {
+  const raw = typeof input?.url === "string" ? input.url.trim() : ""
+  if (!raw || raw.length > 2000)
+    throw new QueueError("Paste the job link first.")
+  const url = URL.parse(raw)
+  if (!url) throw new QueueError("That link could not be read. Paste the full job link, starting with https://")
+  if (url.protocol !== "https:")
+    throw new QueueError("Only secure https job links can be given to the agent.")
+  if (url.username || url.password)
+    throw new QueueError("Remove the username/password from the link and paste it again.")
+  const host = url.hostname.toLowerCase()
+  if (!host.includes(".") || PRIVATE_HOST.test(host) || privateIp(host))
+    throw new QueueError("That link does not look like a public job page.")
+  url.hash = ""
+  const clean = (value: unknown, max: number) =>
+    typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : ""
+  // Company/title are optional: derive honest labels from the link so
+  // the tracker card and tailored-resume headline still read sensibly.
+  const title = clean(input.title, 160) || "Job from your link"
+  const hash = createHash("sha256").update(url.toString()).digest("hex").slice(0, 24)
+  // Official-board links keep their canonical form URL (Lever /apply,
+  // Ashby /application, ...); any other public link is followed as-is
+  // and the agent clicks through to the real form.
+  const board = classifyLink(url.toString())?.board
+  const company = clean(input.company, 120) ||
+    (board?.slug ?? host.replace(/^(?:www|jobs|boards|job-boards|careers|apply)\./, "").split(".")[0]!)
+      .replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase())
+  const destination = agentDestination({
+    source: (board?.source ?? "user-link") as Listing["source"],
+    slug: board?.slug ?? host, applyUrl: url.toString(),
+    linkType: board ? "direct-ats" : "company-site",
+  })
+  if (!destination) throw new QueueError("This job link cannot be opened by the agent.")
+  return {
+    id: crypto.randomUUID(), jobKey: `user-link|${hash}`, jobId: `user-link/${hash}`,
+    source: destination.source, slug: destination.slug, externalId: hash,
+    company, title, location: "From your link",
+    applyUrl: destination.url.toString(), skills: [] as string[],
+  }
 }
 
 export function queueDecision(input: {
