@@ -1179,8 +1179,13 @@ export function validationErrors(): FieldError[] {
       const named = text.match(/^(.{2,60}?)\s+(?:cannot be empty|is required|is invalid)\.?$/i)?.[1] ??
         text.match(/^please (?:enter|select|provide) (?:a |an |the |your )?(.{2,60}?)(?:\.|$)/i)?.[1] ??
         (/please accept/i.test(text) ? "Terms & Conditions" : undefined)
-      const label = named ? clean(named).replace(/[✱*]+\s*$/, "").trim() : ""
-      if (label && /[a-z]/i.test(label) &&
+      const label = named ? clean(named).replace(/^(?:a\s+)?valid\s+/i, "")
+        .replace(/[✱*]+\s*$/, "").trim() : ""
+      if (!label && /correct[^.]*highlighted|highlighted fields/i.test(text)) {
+        const key = "Highlighted fields|" + text
+        if (!seen.has(key)) { seen.add(key)
+          out.push({ label: "Highlighted fields", message: text.slice(0, 200) }) }
+      } else if (label && /[a-z]/i.test(label) &&
           !/(?:rec[_-]?form|field|input)[_-]?\d{4,}|\d{6,}/i.test(label)) {
         const key = label + "|" + text
         if (!seen.has(key)) { seen.add(key); out.push({ label, message: text.slice(0, 200) }) }

@@ -93,7 +93,7 @@ export function normalizeFieldValue(type: string, value: string, label = ""): st
   // profile "5 LPA" / "₹5,00,000" must land as 500000, not text the
   // board rejects or a tracker question.
   if (/salary|ctc|compensation/i.test(label)) {
-    const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+    const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*(?:lpa|lakhs?)/i)
     if (lpa) return String(Math.round(Number(lpa[1]) * 100000))
     const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
     // Salary box wants a plain number, always: "25000/month",
@@ -1278,7 +1278,17 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     .sort((a, b) => Number(b.field.type === "file") - Number(a.field.type === "file"))
   for (const { field, i } of order) {
     if (only && !only.has(i)) continue
-    const check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
+    let check = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
+    // A conditional field appearing mid-fill (visa type after
+    // relocate=Yes) is not a pause: finish filling the planned
+    // fields, then the conditional scan plans it into the same
+    // one question batch. Captcha/login pauses still stop here.
+    if (check.kind === "paused" && check.pending.kind === "question" &&
+        !initial.form.fields.some(f => f.text === (check as {pending:{text:string}}).pending.text)) {
+      const now = await page.evaluate(inspect, { url: page.url(), allowCaptcha: false })
+        .catch(() => null)
+      if (now?.kind === "ready") check = now
+    }
     if (check.kind === "paused") return { state: "paused", pending: check.pending } as const
     if (!values[i]) continue
     // The DOM shifts while filling (intl-tel-input removes its search
@@ -1348,7 +1358,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (field.options?.length === 1 && wanted.length === 1 &&
           /^(?:yes|true|agree|i agree)$/i.test(wanted[0]!) &&
           !field.options.includes(wanted[0]!)) wanted = [field.options[0]!]
-      const group = page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`)
+      // A lone consent checkbox often has an id but NO name
+      // (cookie-gate fixture): input[name=""] matches nothing, so
+      // fall back to the control index inspect() captured.
+      const group = field.name
+        ? page.locator(`input[name=${JSON.stringify(field.name)}]`)
+        : page.locator(CONTROL_SELECTOR)
       let checked = 0
       for (const want of wanted) {
         if (field.custom) {
@@ -1374,7 +1389,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         }
         const optionIndex = field.options?.indexOf(want) ?? -1
         if (optionIndex < 0) continue
-        const box = group.nth(optionIndex)
+        const box = field.name ? group.nth(optionIndex)
+          : group.nth((fresh?.index ?? field.index) + optionIndex)
         try { await box.check({ timeout: 3_000 }) }
         catch {
           const id = await box.getAttribute("id").catch(() => null)
@@ -1833,13 +1849,29 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     const now = await page.evaluate(inspect, { url: page.url(), allowCaptcha: false })
       .catch(() => null)
     if (now?.kind !== "ready") break
-    const fresh = now.form.fields.filter((f, at) => f.required && !now.values[at] &&
-      !initial.form.fields.some(old => old.text === f.text && old.type === f.type))
+    // A conditional field may already be in the initial scan as
+    // hidden/optional (visa type behind relocate=Yes): it only
+    // becomes required after the earlier answer fills, so excluding
+    // every already-seen field missed it and it paused alone after
+    // submit. Re-plan it at its existing index instead.
+    const fresh = now.form.fields.filter((f, at) => {
+      // A select still showing its placeholder ("Choose"/"-None-")
+      // is empty, however inspect() reads the selected label.
+      if (!f.required || (now.values[at] &&
+        !/^(?:choose|select|-none-|please select)[.…]*$/i.test(now.values[at]!.trim()))) return false
+      const oldAt = initial.form.fields.findIndex(old =>
+        old.text === f.text && old.type === f.type)
+      return oldAt < 0 || (!values[oldAt] && !unknownIdx.includes(oldAt) &&
+        !deferredIdx.includes(oldAt))
+    })
     if (!fresh.length) break
     const fillNow: number[] = []
     for (const field of fresh) {
-      const at = initial.form.fields.length
-      initial.form.fields.push(field); values.push(""); sources.push("unknown")
+      const oldAt = initial.form.fields.findIndex(old =>
+        old.text === field.text && old.type === field.type)
+      const at = oldAt >= 0 ? oldAt : initial.form.fields.length
+      if (oldAt >= 0) initial.form.fields[at] = field
+      else { initial.form.fields.push(field); values.push(""); sources.push("unknown") }
       if (field.type === "file") {
         if (/\b(?:résumé|resume|cv)\b/i.test(field.text) && upload) {
           uploads.set(at, upload); values[at] = upload.name
@@ -2365,7 +2397,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           : /^0[6-9]\d{9}$/.test(digits) ? digits.slice(1) : digits
       }
       if (/salary|ctc|compensation/i.test(message) || /valid (?:salary|number|amount)/i.test(message)) {
-        const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
+        const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*(?:lpa|lakhs?)/i)
         const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
         if (lpa) v = String(Math.round(Number(lpa[1]) * 100000))
         else if (n) v = n[0]
@@ -2638,6 +2670,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           const label = error.label.replace(/\*+$/, "").trim()
           if (!/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(label) &&
               !/^board message$/i.test(label) &&
+              !/^highlighted fields$/i.test(label) &&
               !/^(?:loading|please wait|processing)[.…]*$/i.test(label))
             unfixable.push({ text: label })
           continue
@@ -2698,8 +2731,10 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           else if (field.type === "radio" || field.type === "checkbox") {
             const optionIndex = field.options?.indexOf(refill.candidate) ?? -1
             if (optionIndex >= 0)
-              await page.locator(`input[name=${JSON.stringify(field.name ?? "")}]`)
-                .nth(optionIndex).check({ timeout: 3_000 })
+              await (field.name
+                ? page.locator(`input[name=${JSON.stringify(field.name)}]`).nth(optionIndex)
+                : page.locator(CONTROL_SELECTOR).nth(field.index + optionIndex))
+                .check({ timeout: 3_000 })
           } else if (field.type === "combobox") {
             await control.scrollIntoViewIfNeeded().catch(() => {})
             await control.click({ timeout: 3_000 }).catch(() => {})

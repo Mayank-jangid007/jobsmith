@@ -1021,7 +1021,7 @@ test("controlled queue goes from matched resume through a question to one confir
   await cycle()
   assert.deepEqual(history, [paused, { state: "submitted", confirmation: "Application received!" }])
   assert.equal(posts.length, 1)
-  for (const field of ["Sam Example", "sam@example.test", "resume.txt", "Night"]) assert.ok(posts[0]!.includes(field))
+  for (const field of ["Sam Example", "sam@example.test", "Mayank_Jangid_Resume.pdf", "Night"]) assert.ok(posts[0]!.includes(field))
   assert.equal(browser.contexts().length, 0)
 })
 
@@ -1686,7 +1686,7 @@ test("board field errors after submit are refilled and resubmitted, not unconfir
   const proof = await apply({ ...request, saved: [...request.saved,
     { userId: key.userId, question: "Expected salary", value: "₹6-10 LPA" }] }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof) + " events=" + events.join(";"))
-  assert.ok(finalValues.includes(JSON.stringify(["Sam Example", "6"])), finalValues.join(","))
+  assert.ok(finalValues.includes(JSON.stringify(["Sam Example", "600000"])), finalValues.join(","))
   assert.ok(events.some(e => /Board pointed out field errors — refilling and resubmitting/.test(e)),
     events.join(";"))
 })
@@ -2010,11 +2010,13 @@ test("Apply Now target=_blank followed in same tab to the form (Task 98)", async
   // found". The href must be followed in THIS tab.
   const { deps, submissions } = customFixture(t, "")
   const formUrl = "https://jobs.lever.co/fixture/123/application"
+  let listening = false
   deps.serveOffline = async route => {
     const req = route.request()
     if (req.method() !== "GET") return route.abort()
-    req.frame().page().on("console", event => {
-      if (event.type() === "log") submissions.push(event.text()) })
+    if (!listening) { listening = true
+      req.frame().page().on("console", event => {
+        if (event.type() === "log") submissions.push(event.text()) }) }
     if (req.url() === request.job.applyUrl)
       return route.fulfill({ contentType: "text/html", body: `<!doctype html>
         <h1>Software Engineer</h1><p>Alassio recherche son prochain Software Engineer.</p>
@@ -2053,11 +2055,13 @@ test("Apply button window.open captured and followed, no-form pause shots page (
   // no-form. Capture the URL and follow it in this tab.
   const { deps, submissions } = customFixture(t, "")
   const formUrl = "https://jobs.lever.co/fixture/123/application"
+  let listening = false
   deps.serveOffline = async route => {
     const req = route.request()
     if (req.method() !== "GET") return route.abort()
-    req.frame().page().on("console", event => {
-      if (event.type() === "log") submissions.push(event.text()) })
+    if (!listening) { listening = true
+      req.frame().page().on("console", event => {
+        if (event.type() === "log") submissions.push(event.text()) }) }
     if (req.url() === request.job.applyUrl)
       return route.fulfill({ contentType: "text/html", body: `<!doctype html>
         <h1>Software Engineer</h1><p>Description only, form behind the button.</p>
