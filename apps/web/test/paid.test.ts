@@ -733,3 +733,44 @@ test("tailored resume: words only replaced, garbage never printed", async () => 
       resumeText: original.join("\n") }, job)
   assert.equal(Buffer.from(bytes.slice(0, 4)).toString(), "%PDF")
 })
+
+test("tailored resume edits original PDF same template, words only", async () => {
+  const { tailoredResumePdf } = await import("../lib/paid/tailored-resume.ts")
+  const { extractResumeText } = await import("../lib/profile/extract.ts")
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib")
+  const doc = await PDFDocument.create()
+  const page = doc.addPage([595, 842])
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  const center = (text: string, y: number, size: number, f: typeof font) =>
+    page.drawText(text, { x: 297.5 - f.widthOfTextAtSize(text, size) / 2,
+      y, size, font: f, color: rgb(0.1, 0.2, 0.35) })
+  center("Mayank Jangid", 790, 20, bold)
+  center("Full Stack Developer", 770, 10.5, font)
+  page.drawText("PROFESSIONAL SUMMARY", { x: 44, y: 730, size: 10, font: bold })
+  page.drawText("Built Splitza subscription marketplace, 50+ users.",
+    { x: 44, y: 714, size: 8.8, font })
+  page.drawText("TECHNICAL SKILLS", { x: 44, y: 690, size: 10, font: bold })
+  page.drawText("Languages: JavaScript, TypeScript, Python, SQL",
+    { x: 44, y: 674, size: 8.8, font })
+  page.drawText("EXPERIENCE", { x: 44, y: 650, size: 10, font: bold })
+  page.drawText("Frontend Developer Intern, Nscon Engineering LLP",
+    { x: 44, y: 634, size: 8.8, font })
+  const original = await doc.save()
+  const bytes = await tailoredResumePdf(
+    { name: "Mayank Jangid", headline: "Full Stack Developer",
+      resumeData: Buffer.from(original).toString("base64"),
+      resumeFileName: "resume.pdf" },
+    { title: "Backend Developer", company: "Hevo",
+      skills: ["Python"], description: "" })
+  const out = await PDFDocument.load(bytes)
+  assert.equal(out.getPageCount(), 1) // same template, 1 page
+  assert.deepEqual(out.getPage(0).getSize(), { width: 595, height: 842 })
+  const text = extractResumeText(Buffer.from(bytes), "resume.pdf")
+  assert.match(text, /Backend Developer/) // headline replaced
+  assert.doesNotMatch(text, /Full Stack Developer/) // old gone, clean
+  assert.match(text, /Languages: Python, JavaScript, TypeScript, SQL/)
+  assert.match(text, /Built Splitza subscription marketplace/) // verbatim
+  assert.match(text, /Nscon Engineering LLP/)
+  assert.doesNotMatch(text, /FontDescriptor|opensource/)
+})

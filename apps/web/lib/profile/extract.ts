@@ -36,6 +36,7 @@ function decodeAscii85(data: Buffer): Buffer {
 
 function decodeStream(raw: Buffer): string {
   const attempts: Array<() => Buffer> = [
+    () => raw, // uncompressed content stream (edited PDFs)
     () => inflateSync(raw),
     () => inflateRawSync(raw),
     () => inflateSync(decodeAscii85(raw)),
@@ -61,7 +62,11 @@ function textFromContentStream(content: string): string {
     if (piece === "T*" || piece === "Td" || piece === "TD" || piece === "ET") { out += "\n"; continue }
     if (match[1] !== undefined) {
       const bytes = Buffer.from(match[1].replace(/\s/g, ""), "hex")
-      out += bytes.toString("utf16le").replace(/\0/g, "")
+      // pdf-lib hex strings are plain WinAnsi bytes; only decode
+      // UTF-16 when NUL bytes show it really is UTF-16.
+      out += bytes.includes(0)
+        ? bytes.toString("utf16le").replace(/\0/g, "")
+        : bytes.toString("latin1")
       continue
     }
     if (piece.startsWith("[")) {

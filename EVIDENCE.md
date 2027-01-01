@@ -2144,3 +2144,20 @@ production build pass. Live refresh count recorded after deploy.
   FontDescriptor/opensource/group-expense/Details strings
   (pdftotext). Tests 241 total, 173 pass, 0 fail, 68 skip;
   typecheck and build pass.
+
+## 1 Jan 2027 — Tailored resume same template, original PDF edited
+- Prompt: content aa raha hai lekin same template nahi; original
+  uploaded PDF hi pdf-lib se edit karo, naya page/template mat banao.
+- Fix: content-stream text runs parsed with positions (cm/Tm/Td/Tf/rg);
+  only headline words and skills-order words replaced in place —
+  old text blanked in the stream, white cover, new text at the same
+  spot/size/color (headline stays centered). Rest of the PDF is
+  byte-for-byte the original template. No word position found ->
+  original PDF as-is. Stored tailored PDFs version-gated (v3).
+  Extractor: hex strings are WinAnsi unless NULs prove UTF-16;
+  uncompressed edited streams readable.
+- Verified: real Final + Intern resumes -> Backend Developer
+  headline, Python/PostgreSQL first in skills, 1 page, pdftotext
+  clean (zero FontDescriptor/opensource), rendered page visually
+  identical template. Tests 242 total, 174 pass, 0 fail, 68 skip;
+  typecheck pass.
