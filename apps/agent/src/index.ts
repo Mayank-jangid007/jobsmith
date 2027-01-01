@@ -8,7 +8,7 @@ import type { ResumeProvider } from "@jobsmith/resume"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
 import { instructionNote, latestInstruction, interpretInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
-import { fieldLabelRecovery, stuckRecovery } from "./stuck.ts"
+import { fieldLabelRecovery, fieldUnderstanding, stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -298,6 +298,56 @@ export async function geminiAnswer(profile: ApplicationProfile, saved: readonly 
     } else if (!grounded.some(fact => fact && norm(fact).includes(wanted))) return null
     return value.trim().slice(0, 2000)
   } catch { return null }
+}
+
+// Facts Gemini may pick from when a field is not understood (Mayank,
+// 1 Jan 2027). Minimized for privacy: email/phone only for contact
+// fields, gender/disability/veteran only when the label asks that,
+// resume lines with email/phone redacted. Protected fields never
+// reach here (protectedQuestion gate at the call site).
+export function understandingFacts(profile: ApplicationProfile,
+    saved: readonly SavedAnswer[], label: string, type?: string):
+    Record<string, string> {
+  const facts: Record<string, string> = {}
+  const put = (k: string, v: unknown) => {
+    const text = Array.isArray(v) ? v.join(", ") : String(v ?? "").trim()
+    if (text) facts[k] = text.slice(0, 500)
+  }
+  const nameParts = (profile.fullName ?? "").trim().split(/\s+/)
+  put("fullName", profile.fullName)
+  put("firstName", profile.firstName ?? nameParts[0])
+  put("lastName", profile.lastName ?? nameParts.slice(1).join(" "))
+  put("headline", profile.headline); put("location", profile.location)
+  put("yearsExperience", (profile as { yearsExperience?: unknown }).yearsExperience)
+  put("expectedCtc", profile.expectedCtc); put("currentCtc", profile.currentCtc)
+  put("availability", profile.availability); put("noticePeriod", profile.noticePeriod)
+  put("workAuthorization", profile.workAuthorization)
+  put("sponsorshipRequired", profile.sponsorshipRequired)
+  put("willingToRelocate", profile.willingToRelocate)
+  put("passportStatus", profile.passportStatus)
+  put("education", profile.education); put("skills", profile.skills)
+  put("targetRoles", profile.targetRoles)
+  put("preferredCities", profile.preferredCities); put("workMode", profile.workMode)
+  put("links", profile.links); put("summary", profile.summary)
+  const q = label.toLowerCase()
+  if (type === "email" || /e-?mail/.test(q)) put("email", profile.email)
+  if (type === "tel" || /phone|mobile|contact number|whatsapp/.test(q))
+    put("phone", profile.phone)
+  if (/gender/.test(q)) put("gender", profile.gender)
+  if (/disab/.test(q)) put("disabilityStatus", profile.disabilityStatus)
+  if (/veteran|military/.test(q)) put("veteranStatus", profile.veteranStatus)
+  for (const item of saved.slice(0, 30))
+    if (!protectedQuestion(item.question) && !/^instruction:/i.test(item.question))
+      put("saved: " + item.question.slice(0, 80), item.value)
+  if (profile.resumeText)
+    profile.resumeText
+      .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+      .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
+      .split(/\n+/).map(line => line.trim())
+      .filter(line => line.length >= 3 && line.length <= 160)
+      .slice(0, 60)
+      .forEach((line, i) => { facts["resume line " + (i + 1)] = line })
+  return facts
 }
 
 // Post-submit CAPTCHA block: Ashby's invisible captcha can pass the
@@ -913,6 +963,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // (resume re-upload included), then pause on the next question - 4-5
   // restarts for 4-5 questions. One pause asks them all at once.
   const unknowns: { text: string; options?: readonly string[]; type?: string }[] = []
+  // Gemini field-understanding calls are capped per run (quota/cost).
+  let understandCalls = 0
   const unknownIdx: number[] = []
   let upload: { name: string; mimeType: string; buffer: Buffer } | undefined
   // Per-field uploads: resume and cover letter are different files.
@@ -1011,10 +1063,30 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         : await deps.answer(profile, personal, job,
             { text: field.text, ...(field.options && { options: field.options }) })
       let viaGemini = false
-      if (!stillWeak && (answer.kind === "input" || !answer.value.trim()) && field.required) {
-        const g = await geminiAnswer(profile, personal, job,
-          { text: field.text, ...(field.options && { options: field.options }), type: field.type }, deps)
-        if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
+      if ((answer.kind === "input" || !answer.value.trim()) && field.required &&
+          !protectedQuestion(field.text, field.type)) {
+        // Field samajh na aaye ya jawab profile se match na ho to
+        // Gemini screenshot + profile/resume facts dekh kar bataye
+        // kya bharna hai (Mayank, 1 Jan 2027). Value sirf facts se
+        // grounded ho tabhi bharta hai; warna user se puchte hain.
+        if (understandCalls < 6) {
+          understandCalls++
+          const got = await fieldUnderstanding(page, {
+            jobTitle: job.title, company: job.company ?? "",
+            label: field.text, fieldType: field.type, options: field.options,
+            facts: understandingFacts(profile, personal, field.text, field.type),
+            onEvent: deps.onEvent }).catch(() => null)
+          if (got) {
+            field.text = got.label
+            answer = { kind: "answer", value: got.value, source: "saved" }
+            viaGemini = true
+          }
+        }
+        if (!viaGemini && !stillWeak) {
+          const g = await geminiAnswer(profile, personal, job,
+            { text: field.text, ...(field.options && { options: field.options }), type: field.type }, deps)
+          if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
+        }
       }
       const optionOk = !field.options || field.type === "combobox" ||
         (field.type === "checkbox" || field.type === "select-multiple"
@@ -1652,9 +1724,21 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       }
       const question = { text: field.text, ...(field.options && { options: field.options }) }
       let answer = await deps.answer(profile, personal, job, question)
-      if ((answer.kind === "input" || !answer.value.trim())) {
-        const g = await geminiAnswer(profile, personal, job, { ...question, type: field.type }, deps)
-        if (g) answer = { kind: "answer", value: g, source: "saved" }
+      if ((answer.kind === "input" || !answer.value.trim()) &&
+          !protectedQuestion(field.text, field.type)) {
+        if (understandCalls < 6) {
+          understandCalls++
+          const got = await fieldUnderstanding(page, {
+            jobTitle: job.title, company: job.company ?? "",
+            label: field.text, fieldType: field.type, options: field.options,
+            facts: understandingFacts(profile, personal, field.text, field.type),
+            onEvent: deps.onEvent }).catch(() => null)
+          if (got) { field.text = got.label; answer = { kind: "answer", value: got.value, source: "saved" } }
+        }
+        if (answer.kind === "input" || !answer.value.trim()) {
+          const g = await geminiAnswer(profile, personal, job, { ...question, type: field.type }, deps)
+          if (g) answer = { kind: "answer", value: g, source: "saved" }
+        }
       }
       const optionOk = !field.options || field.type === "combobox" ||
         (answer.kind === "answer" && field.options.includes(answer.value))

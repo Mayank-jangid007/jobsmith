@@ -44,9 +44,14 @@ boards.
    exceptions (Mayank, 1 Jan 2027): agent stuck for a non-question
    reason (cookie/popup/unknown button) sends screenshot + page text
    to Gemini with the stuck prompt and follows its one instruction;
-   and a field whose label is garbage/internal sends screenshot +
-   visible label candidates to Gemini, which may only pick one exact
-   candidate label - the answer still comes from profile/saved data.
+   and a field the agent cannot understand (garbage/internal label,
+   or no profile answer matched) sends screenshot + label + minimized
+   profile/resume facts to Gemini, which says what the field asks and
+   which fact belongs in it - the value must be copied from a fact
+   (grounded check in code), never invented; a detail missing from
+   profile/resume still pauses and asks the user. Email/phone go
+   only to contact fields, gender/disability/veteran only when the
+   label asks that.
    CAPTCHA/login/submit clicks stay code-forbidden. The emailed
    security code is entered by the user in the tracker field, filled
    once on the same page, never stored.

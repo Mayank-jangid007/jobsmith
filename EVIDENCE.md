@@ -2380,3 +2380,29 @@ production build pass. Live refresh count recorded after deploy.
   browser fixtures including the new Zoho validation and
   security-code tests skipped; download failed). Live Zoho form and
   live security-code run still need Railway/Vercel deploy verify.
+
+## 1 Jan 2027 — Gemini field understanding from profile/resume
+
+- Prompt — agent often cannot tell what a field asks (name or
+  something else); Gemini should see the screenshot plus
+  profile/resume details, tell the agent what to fill, agent fills
+  it, and only a detail missing from profile/resume is asked from
+  the user. Privacy guardrails. One commit.
+- Model and reasoning — Muse (subagent), high.
+- Result — when deterministic answers miss a required field (or the
+  label is garbage/internal), the agent sends screenshot + label +
+  options + visible label candidates + minimized facts to Gemini
+  (`fieldUnderstanding` in stuck.ts, wired in the planning and
+  conditional-field loops, max 6 calls/run). Gemini returns the
+  understood label, the value and the fact key; code rejects any
+  value not copied from that fact (resume/summary-line copies
+  allowed), any option not backed by the fact, and any label that
+  is not the original or a visible exact candidate. Missing detail
+  returns null and the existing one-batch user question runs.
+  Privacy: email/phone only for contact fields,
+  gender/disability/veteran only when the label asks that, resume
+  lines redacted, protected fields never sent. Tracker shows the
+  same screenshot and a "Gemini ne field samjha" diagnostic.
+- Checks — typecheck pass; full suite 286 tests / 214 pass /
+  0 fail / 72 skip (browser fixtures skip, Chromium missing here).
+  Live form verify pending Railway deploy.

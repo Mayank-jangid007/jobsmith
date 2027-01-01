@@ -65,3 +65,87 @@ test("field label recovery: Gemini may only pick an exact visible candidate", ()
     ["rec-form_696108000000063542"]), null)
   assert.equal(validateFieldLabel({ label: "" }, candidates), null)
 })
+
+import {
+  fieldUnderstandingPrompt, geminiFieldUnderstanding,
+  validateFieldUnderstanding,
+} from "../src/stuck.ts"
+
+const facts = {
+  firstName: "Mayank", lastName: "Jangid", location: "Gurugram, Haryana",
+  willingToRelocate: "Yes", passportStatus: "Yes",
+  "resume line 1": "Frontend Developer Intern at Nscon Engineering LLP",
+}
+const understandInput = {
+  label: "rec-form_696108000000063542", fieldType: "text",
+  candidates: ["First Name", "Current Location", "Willing to Work Abroad"],
+  facts,
+}
+
+test("field understanding: value copied from a fact passes, label from candidates", () => {
+  assert.deepEqual(
+    validateFieldUnderstanding(
+      { label: "First Name", value: "Mayank", factKey: "firstName" },
+      understandInput),
+    { label: "First Name", value: "Mayank", factKey: "firstName" })
+  // Employer name copied out of a resume line is grounded.
+  assert.equal(
+    validateFieldUnderstanding(
+      { label: "Current Location", value: "Nscon Engineering LLP",
+        factKey: "resume line 1" }, understandInput)?.value,
+    "Nscon Engineering LLP")
+})
+
+test("field understanding: invented value or missing fact rejected (user asked instead)", () => {
+  assert.equal(validateFieldUnderstanding(
+    { label: "First Name", value: "Rahul", factKey: "firstName" },
+    understandInput), null)
+  assert.equal(validateFieldUnderstanding(
+    { label: "First Name", value: null, factKey: "" }, understandInput), null)
+  assert.equal(validateFieldUnderstanding(
+    { label: "First Name", value: "Mayank", factKey: "fatherName" },
+    understandInput), null)
+})
+
+test("field understanding: option must be exact and backed by the fact", () => {
+  const withOptions = { ...understandInput, options: ["Yes", "No"] }
+  assert.equal(validateFieldUnderstanding(
+    { label: "Willing to Work Abroad", value: "Yes",
+      factKey: "willingToRelocate" }, withOptions)?.value, "Yes")
+  assert.equal(validateFieldUnderstanding(
+    { label: "Willing to Work Abroad", value: "No",
+      factKey: "willingToRelocate" }, withOptions), null)
+  const passport = { ...understandInput, options: ["Have Passport", "No Passport"] }
+  assert.equal(validateFieldUnderstanding(
+    { label: "Willing to Work Abroad", value: "Have Passport",
+      factKey: "passportStatus" }, passport), null)
+})
+
+test("field understanding prompt: screenshot task, facts, no-guess rule", () => {
+  const p = fieldUnderstandingPrompt({
+    jobTitle: "Frontend Developer", company: "Sisco", ...understandInput })
+  assert.match(p, /screenshot/)
+  assert.match(p, /Do not guess/)
+  assert.match(p, /Mayank/)
+  assert.match(p, /First Name/)
+})
+
+test("gemini field understanding: screenshot + facts sent, answer validated", async () => {
+  process.env.GEMINI_API_KEY = "test-key"
+  let body = ""
+  const fetchFn = (async (_url: string, init: { body: string }) => {
+    body = init.body
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [
+      { text: JSON.stringify({ label: "Current Location",
+        value: "Gurugram, Haryana", factKey: "location" }) },
+    ] } }] }) }
+  }) as unknown as typeof fetch
+  const got = await geminiFieldUnderstanding({
+    jobTitle: "Frontend Developer", company: "Sisco", ...understandInput,
+    screenshotJpeg: Buffer.from([0xff, 0xd8, 0xff]),
+  }, fetchFn)
+  assert.equal(got?.value, "Gurugram, Haryana")
+  assert.match(body, /inline_data/)
+  assert.match(body, /Gurugram/)
+  delete process.env.GEMINI_API_KEY
+})

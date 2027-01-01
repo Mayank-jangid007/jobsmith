@@ -17,10 +17,11 @@ same commit and add a regression test for the failure that caused it.
   confirmations. Two exceptions (Mayank, 1 Jan 2027): stuck for a
   non-question reason (cookie card, popup, unknown button) sends
   screenshot + page text to Gemini with the stuck prompt (section 8);
-  and a garbage/internal field label ("rec-form_6961...", "Board
-  message", "Select...") sends screenshot + visible label candidates
-  to Gemini, which may only pick one exact candidate - the answer
-  still comes from profile/saved data, never from Gemini.
+  and a field the agent cannot understand sends screenshot + label +
+  minimized profile/resume facts to Gemini (field understanding,
+  section 8) - Gemini says what the field asks and which fact fills
+  it, the value is grounded-checked against the facts in code, and
+  a detail missing from profile/resume still asks the user.
   CAPTCHA/login/submit clicks stay forbidden. The emailed security
   code is typed by the user in the tracker field, filled once on the
   same page and submitted; it is never stored or saved as an answer.
@@ -243,6 +244,21 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   "Gemini solve kar raha hai, agent ko batayega kaha click karna
   hai"; solve ho jaye to uske baad ka screenshot bhi aata hai,
   Gemini ne kya bataya uske saath.
+- Field understanding (1 Jan 2027): agent ko field samajh na aaye
+  (label garbage/internal ho ya profile answer match na ho) to
+  screenshot + label + options + visible label candidates +
+  minimized profile/resume facts Gemini ko jate hain. Gemini batata
+  hai field kya mang raha hai (name, city, relocate, passport...) aur
+  konsi fact value bharegi; agent wahi fill karta hai. Guardrails:
+  value kisi fact se exact copy ho (resume/summary line se copied
+  naam bhi grounded), options hon to exact option fact se backed
+  ho, label original ya visible exact candidate ho - warna reject
+  aur sirf wahi detail user se puchte hain jo profile/resume me
+  nahi hai. Privacy: email/phone sirf contact field par,
+  gender/disability/veteran sirf jab label wahi puche, resume lines
+  se email/phone redact, protected field (captcha/OTP/password/
+  login) kabhi nahi, per run max 6 calls. Tracker me wahi
+  screenshot + "Gemini ne field samjha" diagnostic aata hai.
 - Requires `GEMINI_API_KEY` on the Railway worker. Without it the
   fallback is skipped and the field pauses; rules still run.
 - Unit questions derive from provided data: a start/notice question

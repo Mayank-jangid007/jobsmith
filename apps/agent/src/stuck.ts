@@ -306,3 +306,176 @@ export async function fieldLabelRecovery(page: Page, input: {
     "Gemini screenshot dekh kar bola ye field \"" + label + "\" hai; jawab profile/saved answers se bharega.")
   return label
 }
+
+// Field understanding (Mayank, 1 Jan 2027): "kai bar agent ko samajh
+// nahi ata yaha name mang rahe hai ya kya - Gemini involve ho, wo
+// screenshot + profile/resume details dekh kar agent ko bataye kya
+// bharna hai, agent fill kare; jo detail profile/resume me nahi sirf
+// wahi user se puche."
+//
+// Guardrails (code me):
+// - Gemini sirf diye gaye facts me se value chun sakta hai; value
+//   kisi fact se exact match na kare to reject - invent kabhi nahi.
+// - Options hon to value exact option ho, aur wo option kisi fact
+//   se backed ho (Yes/No bhi fact se hi).
+// - Label sirf original label ya page par visible exact candidate.
+// - Caller facts minimize karta hai: email/phone sirf contact field
+//   par, gender/disability/veteran sirf jab label wahi puche,
+//   resume text se email/phone redact. Protected field
+//   (captcha/OTP/password/login) caller pehle hi rokta hai.
+export interface FieldUnderstanding {
+  label: string
+  value: string
+  factKey: string
+}
+
+const normText = (v: string) =>
+  v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+
+export function fieldUnderstandingPrompt(input: {
+  jobTitle: string; company: string; label: string; fieldType: string
+  options?: readonly string[]; candidates: readonly string[]
+  facts: Record<string, string>
+}): string {
+  return [
+    "You are helping an automated agent applying to a job on a company board.",
+    `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
+    "The agent could not tell what this form field asks, or which candidate detail belongs in it.",
+    "Look at the attached screenshot: find this field on the form and understand what it asks (for example first name, current city, willing to relocate, passport status, current salary).",
+    `Field label as read by the agent: ${JSON.stringify(input.label)} (type ${input.fieldType}` +
+      (input.options?.length ? `, options ${JSON.stringify(input.options)}` : "") + ").",
+    "Then pick the value ONLY from the candidate facts below. Copy the fact value exactly; never invent, estimate or rephrase a fact.",
+    "If the facts do not contain what this field asks, return value null - the user will be asked. Do not guess.",
+    'Reply ONLY JSON {"label":string,"value":string|null,"factKey":string}.',
+    "label must be the field label above or EXACTLY one candidate label below, copied verbatim.",
+    "factKey must be the key of the fact you copied the value from.",
+    input.options?.length
+      ? "value must be EXACTLY one of the options, and that option must match the fact you picked."
+      : "value must be copied exactly from the fact named by factKey.",
+    `CANDIDATE LABELS: ${JSON.stringify(input.candidates)}`,
+    `CANDIDATE FACTS: ${JSON.stringify(input.facts)}`,
+  ].join("\n")
+}
+
+export function validateFieldUnderstanding(raw: unknown, input: {
+  label: string; options?: readonly string[]
+  candidates: readonly string[]; facts: Record<string, string>
+}): FieldUnderstanding | null {
+  if (!raw || typeof raw !== "object") return null
+  const r = raw as { label?: unknown; value?: unknown; factKey?: unknown }
+  const value = typeof r.value === "string" ? r.value.trim() : ""
+  const factKey = typeof r.factKey === "string" ? r.factKey.trim() : ""
+  if (!value || !factKey) return null
+  const fact = input.facts[factKey]
+  if (typeof fact !== "string" || !fact.trim()) return null
+  // Value grounded: copied from the named fact, or an exact board
+  // option that the named fact backs. Anything else is invention.
+  let grounded = ""
+  if (normText(fact) === normText(value)) grounded = fact.trim()
+  // A value copied out of a resume/summary line is still grounded in
+  // provided text (employer, college, project names live inside lines).
+  else if (/^(resume|summary|education|skills)/.test(factKey) &&
+      normText(value).length >= 3 && normText(fact).includes(normText(value)))
+    grounded = value
+  else if (input.options?.length) {
+    const option = input.options.find(o => o === value) ??
+      input.options.find(o => normText(o) === normText(value))
+    if (option && normText(option) === normText(fact)) grounded = option
+    // Board wording differs from fact wording ("Have Passport" vs
+    // fact "Yes"): accept only when the fact is a plain Yes/No and
+    // the option clearly carries that meaning.
+    else if (option && /^(yes|no)$/i.test(fact.trim()) &&
+        new RegExp(`\\b${fact.trim()}\\b`, "i").test(option)) grounded = option
+  }
+  if (!grounded) return null
+  const wantedLabel = typeof r.label === "string" ? r.label.trim() : ""
+  const label = [input.label, ...input.candidates]
+    .find(c => c === wantedLabel) ??
+    [input.label, ...input.candidates]
+      .find(c => normText(c) === normText(wantedLabel)) ?? input.label
+  if (/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(label) &&
+      label !== input.label) return null
+  if (/captcha|password|\botp\b|security code|verification code/i.test(label))
+    return null
+  return { label, value: grounded.slice(0, 2000), factKey }
+}
+
+export async function geminiFieldUnderstanding(input: {
+  jobTitle: string; company: string; label: string; fieldType: string
+  options?: readonly string[]; candidates: readonly string[]
+  facts: Record<string, string>; screenshotJpeg: Buffer
+}, fetchFn: typeof fetch = fetch): Promise<FieldUnderstanding | null> {
+  const key = process.env.GEMINI_API_KEY
+  if (!key || !Object.keys(input.facts).length) return null
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  try {
+    const res = await fetchFn(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [
+          { text: fieldUnderstandingPrompt(input) },
+          { inline_data: { mime_type: "image/jpeg",
+              data: input.screenshotJpeg.toString("base64") } },
+        ] }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+        signal: AbortSignal.timeout(25_000),
+      })
+    if (!res.ok) return null
+    const data = await res.json() as
+      { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+    const raw = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
+    return validateFieldUnderstanding(JSON.parse(raw), input)
+  } catch { return null }
+}
+
+// Visible label-like texts on the page (shared by label recovery and
+// field understanding so Gemini only ever picks a real label).
+export async function visibleLabelCandidates(page: Page):
+    Promise<{ candidates: string[]; text: string } | null> {
+  return page.evaluate(() => {
+    const texts = Array.from(document.querySelectorAll(
+      "label, legend, td, th, [class*='label' i], h1, h2, h3, h4"))
+      .filter(el => { const r = el.getBoundingClientRect()
+        const s = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && s.display !== "none" &&
+          s.visibility !== "hidden" && !el.querySelector("input, textarea, select") })
+      .map(el => (el.textContent ?? "").replace(/\s+/g, " ")
+        .replace(/[✱*]+\s*$/, "").trim())
+      .filter(t => /[a-z]/i.test(t) && t.length >= 3 && t.length <= 80 &&
+        !/(?:rec[_-]?form|field|input)[_-]?\d{4,}|\d{6,}/i.test(t))
+    return { candidates: [...new Set(texts)].slice(0, 80),
+      text: (document.body?.innerText ?? "").slice(0, 8000) }
+  }).catch(() => null)
+}
+
+// Screenshot + label + minimized facts to Gemini; tracker gets the
+// same screenshot and, on success, what Gemini understood. Returns
+// null when Gemini cannot ground a value - caller then asks user.
+export async function fieldUnderstanding(page: Page, input: {
+  jobTitle: string; company: string; label: string; fieldType: string
+  options?: readonly string[]; facts: Record<string, string>
+  onEvent?: (step: string, label: string, detail: string, screenshot?: string) => void
+  ask?: typeof geminiFieldUnderstanding
+}): Promise<FieldUnderstanding | null> {
+  const seen = await visibleLabelCandidates(page)
+  if (!seen) return null
+  if (/complete the captcha|solve the captcha/i.test(seen.text)) return null
+  let shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+    .catch(() => null)
+  if (shot && shot.length > 450_000)
+    shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" })
+      .catch(() => null)
+  if (!shot) return null
+  input.onEvent?.("screenshot", "Field samajh nahi aaya — Gemini dekh raha hai",
+    "Agent ko samajh nahi aaya \"" + input.label.slice(0, 120) +
+    "\" field kya mang raha hai. Ye screenshot Gemini ko bheja gaya hai; Gemini profile/resume details dekh kar agent ko batayega kya bharna hai. Jo detail profile/resume me nahi hogi, sirf wahi tumse puchenge.",
+    "data:image/jpeg;base64," + shot.toString("base64"))
+  const got = await (input.ask ?? geminiFieldUnderstanding)({
+    jobTitle: input.jobTitle, company: input.company, label: input.label,
+    fieldType: input.fieldType, options: input.options,
+    candidates: seen.candidates, facts: input.facts, screenshotJpeg: shot })
+  if (got) input.onEvent?.("diagnostic", "Gemini ne field samjha",
+    "Gemini screenshot dekh kar bola ye field \"" + got.label +
+    "\" hai; jawab tumhare profile/resume (" + got.factKey + ") se bhara jayega.")
+  return got
+}
