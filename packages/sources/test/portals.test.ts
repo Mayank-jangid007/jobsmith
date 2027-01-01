@@ -26,3 +26,25 @@ for (const [source, origin, path] of [
     })
   })
 }
+
+test("portal pages parse live listing HTML with source names", async () => {
+  const { parsePortalPage } = await import("../src/index.ts")
+  const internshala = parsePortalPage("internshala", `
+    <a class="job-title-href" id="job_title" href="/internship/detail/work-from-home-web-development-internship-at-acme123" target="_blank">Web Development</a>
+    <p class="company-name"> Acme Labs </p>
+    <div class="row-1-item locations"><span><a>Work from home</a></span></div>`)
+  assert.equal(internshala.length, 1)
+  assert.equal(internshala[0]?.source, "internshala")
+  assert.equal(internshala[0]?.company, "Acme Labs")
+  assert.match(internshala[0]?.applyUrl ?? "", /internshala\.com\/internship\/detail\//)
+  const cutshort = parsePortalPage("cutshort",
+    `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+      props: { pageProps: { dehydratedState: { queries: [{ state: { data: {
+        data: { pageData: { jobs: [{ publicUrl: "https://cutshort.io/job/Full-Stack-Developer-Acme-abc123",
+          headline: "Full Stack Developer", locations: ["Pune"],
+          companyDetails: { name: "Acme" }, allSkills: ["React.js"],
+          jobFactSummary: { postedDate: "2026-12-30T00:00:00.000Z" } }] } } } } }] } } } })}</script>`)
+  assert.equal(cutshort.length, 1)
+  assert.equal(cutshort[0]?.source, "cutshort")
+  assert.equal(cutshort[0]?.location, "Pune")
+})

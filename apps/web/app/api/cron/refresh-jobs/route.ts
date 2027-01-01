@@ -2,7 +2,7 @@ import { desc } from "drizzle-orm"
 import { NextResponse } from "next/server"
 import type { BoardSource, CompanySlug, Listing, SourceConnector } from "@jobsmith/core"
 import { filterGlobalStages, jobRegion } from "@jobsmith/core/eligibility"
-import { ashby, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { ashby, fetchPortalJobs, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
 import type { HeadcountWindow } from "@jobsmith/sources"
 import { headcountWindow, listingFromJob, mergeListings, secretMatches } from "../../../../lib/paid/logic"
 import { refreshRuns, storeJobs } from "../../../../lib/paid/server"
@@ -100,6 +100,16 @@ async function refresh(request: Request) {
       stored: 0, error: error instanceof Error ? error.message : "remote feeds failed",
     }))
 
+  const portalWork = withTimeout(fetchPortalJobs(), 40_000, "portal sources")
+    .then(async portal => {
+      const jobs = filterGlobalStages(portal.jobs).jobs.map(listingFromJob)
+      return { returned: portal.returned, eligible: jobs.length,
+        feeds: portal.feeds, stored: await save(jobs), error: null as string | null }
+    })
+    .catch(error => ({ returned: 0, eligible: 0,
+      feeds: [] as { name: string; returned: number; error?: string }[],
+      stored: 0, error: error instanceof Error ? error.message : "portal sources failed" }))
+
   const state = await previousState(db)
   const headcountWork = (async () => {
     if (!process.env.HEADCOUNT_API_KEY) {
@@ -133,19 +143,21 @@ async function refresh(request: Request) {
     }
   })()
 
-  const [ats, remote, head] = await Promise.all([atsWork, remoteWork, headcountWork])
+  const [ats, remote, head, portal] = await Promise.all([atsWork, remoteWork, headcountWork, portalWork])
   const regions = { india: 0, remote: 0, foreign: 0 }
   for (const job of mergeListings([], storedListings)) regions[jobRegion(job)]++
   const partial = ats.failures.length > 0 || Boolean(remote.error)
+    || Boolean(portal.error) || portal.feeds.some(feed => feed.error)
     || /timed out|HTTP|invalid|absent/i.test(head.detail)
   const summary = `ATS ${ats.eligible}/${ats.returned} failedBoards ${ats.failures.length}; `
     + `remote ${remote.eligible}/${remote.returned}${remote.error ? ` (${remote.error})` : ""}; `
     + `headcount ${head.eligible}/${head.returned} ${head.detail}; `
+    + `portals ${portal.eligible}/${portal.returned} ${portal.feeds.map(f => `${f.name}:${f.returned}${f.error ? `(${f.error})` : ""}`).join(",")}; `
     + `regions india ${regions.india} remote ${regions.remote} foreign ${regions.foreign}`
   await db.insert(refreshRuns).values({
-    source: "ats+remote+headcount", status: partial ? "partial" : "complete",
-    returned: ats.returned + remote.returned + head.returned,
-    eligible: ats.eligible + remote.eligible + head.eligible,
+    source: "ats+remote+headcount+portals", status: partial ? "partial" : "complete",
+    returned: ats.returned + remote.returned + head.returned + portal.returned,
+    eligible: ats.eligible + remote.eligible + head.eligible + portal.eligible,
     stored,
     detail: JSON.stringify({ summary, regions, headcount: head.next ?? null }),
   })
@@ -153,6 +165,7 @@ async function refresh(request: Request) {
     ok: true, stored, regions, durationMs: Date.now() - started,
     ats: { returned: ats.returned, eligible: ats.eligible, failedBoards: ats.failures.length, failures: ats.failures },
     remote: { returned: remote.returned, eligible: remote.eligible, feeds: remote.feeds, error: remote.error },
+    portals: { returned: portal.returned, eligible: portal.eligible, feeds: portal.feeds, error: portal.error },
     headcount: { returned: head.returned, eligible: head.eligible, detail: head.detail, resume: Boolean(head.next?.cursor) },
   })
 }
