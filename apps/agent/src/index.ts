@@ -955,6 +955,17 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // silently discarded on hydration (resume state empty at submit).
   if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {})
   const { profile, saved, job } = request
+  // Gemini status in EVERY run's tracker, not only when a call
+  // happens: deterministic answers + a fill failure never called
+  // Gemini, so no "Gemini API check" line appeared and quota/key
+  // problems were invisible (Zoho Sisco live, 1 Jan 2027).
+  deps.onEvent?.("diagnostic", "Gemini API check",
+    process.env.GEMINI_API_KEY
+      ? "GEMINI_API_KEY is set on the agent host (model " +
+        (process.env.GEMINI_MODEL || "gemini-2.5-flash-lite") +
+        "); Gemini is called when a field is not understood or the agent gets stuck."
+      : "GEMINI_API_KEY is not set on the agent host, so Gemini cannot be called. " +
+        "Set it on Railway and redeploy; deterministic profile/saved answers still run.")
   const personal = saved.filter(item => item.userId === profile.userId && !protectedQuestion(item.question))
   const values: string[] = []
   // Where each planned value came from, shown in the pre-submit check so
@@ -1092,8 +1103,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       }
       const optionOk = !field.options || field.type === "combobox" ||
         (field.type === "checkbox" || field.type === "select-multiple"
-          ? answer.kind === "answer" && answer.value.split(",").map(v => v.trim())
-              .filter(Boolean).every(part => field.options!.includes(part))
+          ? answer.kind === "answer" && (field.options!.includes(answer.value) ||
+              answer.value.split(",").map(v => v.trim())
+                .filter(Boolean).every(part => field.options!.includes(part)))
           : answer.kind === "answer" &&
             field.options.filter(option => option === answer.value).length === 1)
       if (answer.kind === "input" || !answer.value.trim() || !optionOk) {
@@ -1251,7 +1263,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await page.waitForTimeout(500)
       const india = page.locator(
         "li[data-country-code='in'], li[data-dial-code='91'], " +
-        "[role='option']:has-text('India'), li:has-text('India (+91)'), li:has-text('India')").first()
+        "[role='option']:has-text('India'), li:has-text('India (+91)'), li:has-text('India'), " +
+        "div:has-text('India (+91)'), span:has-text('India (+91)'), a:has-text('India (+91)')").first()
       if (await india.count().catch(() => 0)) {
         await india.click({ timeout: 3_000 }).catch(() => {})
         await page.waitForTimeout(300)
@@ -1324,7 +1337,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Checkbox groups (skills, consent) can need several boxes; radio
       // exactly one. Custom-styled boards hide the real input, so a failed
       // check() falls back to clicking its label instead of failing.
-      let wanted = field.type === "checkbox"
+      // A sole Terms/consent option is a full statement WITH commas:
+      // splitting it on commas made every part a non-option, nothing
+      // was checked, and "Terms & Conditions" came back as a tracker
+      // question on Zoho Sisco live (1 Jan 2027, after the deploy).
+      let wanted = field.type === "checkbox" && !field.options?.includes(values[i]!)
         ? values[i]!.split(",").map(s => s.trim()).filter(Boolean) : [values[i]!]
       // Consent/switch answer is Yes/true; the only option is the
       // statement itself ("I agree to..."). Pick that sole option.
@@ -1646,6 +1663,30 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         return sel.selectedOptions[0]?.label ?? ""
       }).catch(() => "")
       const normS = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+      // Zoho picklists can hide the native select behind a custom
+      // dropdown: selectOption sets the hidden value but board state
+      // stays "-None-" and validation asks Willing/Passport again.
+      // When the select itself is not visible, click its visible
+      // trigger and pick the exact option text like a user.
+      if (!await control.isVisible().catch(() => true)) {
+        const trigger = control.locator("xpath=..").locator(
+          "div, span, a, button").filter({ hasText: /-None-|select/i }).first()
+        if (await trigger.count().catch(() => 0)) {
+          await trigger.click({ timeout: 3_000 }).catch(() => {})
+          await page.waitForTimeout(400)
+          const opt = page.locator(
+            "[role='option'], li, div, span, a")
+            .filter({ hasText: new RegExp("^\\s*" +
+              values[i]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$") })
+            .last()
+          if (await opt.count().catch(() => 0)) {
+            await opt.click({ timeout: 3_000 }).catch(() => {})
+            await page.waitForTimeout(300)
+            deps.onEvent?.("diagnostic", "Custom dropdown pick",
+              field.text + " = " + values[i]!)
+          } else await page.keyboard.press("Escape").catch(() => {})
+        }
+      }
       if (normS(shown) !== normS(values[i]!))
         await control.evaluate((el, wanted) => {
           const sel = el as HTMLSelectElement
