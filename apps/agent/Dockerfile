@@ -12,5 +12,8 @@ COPY apps/agent/src apps/agent/src
 COPY packages/core/src packages/core/src
 COPY packages/answers/src packages/answers/src
 COPY packages/resume/src packages/resume/src
+COPY AGENTS.md ./
+COPY apps/agent/RULES*.md apps/agent/
+COPY docs/tailored-resume-rules.md docs/
 USER node
 CMD ["node", "apps/agent/src/queue-worker.ts", "--loop", "--container"]

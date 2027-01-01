@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
-import { agentDestination, classifyLink, planGate, type Job, type Listing } from "@jobsmith/core"
+import { protectedQuestion, agentDestination, classifyLink, planGate, type Job, type Listing } from "@jobsmith/core"
 
 export const PAID_PRICE_PAISE = 29900
 export const PAID_DAILY_CAP = 10
@@ -222,6 +222,9 @@ export function validateWorkerOutcome(value: unknown): WorkerOutcome | null {
   if (outcome.state === "paused" && outcome.pending && typeof outcome.pending === "object") {
     const pending = outcome.pending as Record<string, unknown>
     if (typeof pending.kind === "string" && typeof pending.text === "string" && pending.text.trim()) {
+      if ((pending.kind === "question" && protectedQuestion(pending.text, String(pending.type ?? ""))) ||
+          (Array.isArray(pending.questions) && pending.questions.some(q =>
+            protectedQuestion(String(q?.text ?? ""), String(q?.type ?? ""))))) return null
       return { state: "paused", pending: {
         kind: pending.kind.slice(0, 40), text: pending.text.trim().slice(0, 2000),
         ...(Array.isArray(pending.options)
@@ -257,7 +260,7 @@ export function screeningAnswer(run: {
       run.pendingQuestion !== question || proof?.state !== "paused" || proof.pending.kind !== run.stopReason ||
       proof.pending.text !== question || typeof value !== "string") return null
   const answer = value.trim()
-  if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(run.pendingQuestion)) return null
+  if (!answer || protectedQuestion(run.pendingQuestion, proof.pending.type)) return null
   const options = proof.pending.options
   // Stale pauses captured before the combobox fix carry the Phone Country
   // dial-code list as options for unrelated Yes/No questions. Forcing a
@@ -306,7 +309,7 @@ export function screeningAnswers(run: {
     const item = answers[i] as { question?: unknown; answer?: unknown } | null
     if (!item || item.question !== q.text || typeof item.answer !== "string") return null
     const answer = item.answer.trim()
-    if (!answer || /password|passcode|\botp\b|one[- ]time|verification code|captcha/i.test(q.text)) return null
+    if (!answer || protectedQuestion(q.text, q.type)) return null
     const options = q.options
     const bogusDialCodes = !!options && options.length >= 5 &&
       options.filter(option => /\+\d{1,4}\b/.test(option)).length >= Math.ceil(options.length * 0.8) &&
@@ -331,16 +334,11 @@ export function captchaResume(run: { status: string; stopReason: string | null; 
     proof?.state === "paused" && proof.pending.kind === "captcha"
 }
 
-// Pauses the user clears on the board itself and the agent can then
-// retry (otp/resume): tracker shows a resume button instead of leaving
-// the run stuck. Captcha and login/signup are NOT resumable - what the
-// user solves/logs into in their own browser does not transfer to the
-// agent session, so resuming only loops back to the same wall; those
-// pauses tell the user to apply themselves with the official link.
+// Credentials and challenges belong to the user's own browser session.
 export function pausedResume(run: { status: string; stopReason: string | null; proof: unknown }) {
   const proof = validateWorkerOutcome(run.proof)
   return run.status === "paused" &&
-    ["otp", "resume"].includes(run.stopReason ?? "") &&
+    run.stopReason === "resume" &&
     proof?.state === "paused" && proof.pending.kind === run.stopReason
 }
 
@@ -375,4 +373,3 @@ export function nextUserJob<T extends { userId: string; last: Date | null }>(row
   return rows.filter(row => !busy.includes(row.userId))
     .sort((a, b) => (a.last?.getTime() ?? 0) - (b.last?.getTime() ?? 0))[0]
 }
-

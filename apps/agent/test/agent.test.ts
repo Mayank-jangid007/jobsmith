@@ -751,7 +751,7 @@ test("post-submit emailed security code pauses as OTP, not unconfirmed", async t
   assert.equal(submissions.length, 1)
 })
 
-test("security code is never CAPTCHA: user code fills 8 boxes on same page and submits", async t => {
+test("security code stops on the official form without asking, filling or verifying", async t => {
   // Greenhouse 1 Jan 2027: "enter the 8-character code to confirm
   // you're a human" was labelled CAPTCHA with no code field.
   assert.equal(captchaSubmitError(
@@ -780,15 +780,14 @@ test("security code is never CAPTCHA: user code fills 8 boxes on same page and s
         }
       })
     </script>`)
-  let asked: { text: string; type?: string }[] = []
-  deps.askUser = async questions => {
-    asked = questions.map(q => ({ text: q.text, type: q.type }))
-    return questions.map(q => ({ question: q.text, answer: "ABCD1234" }))
-  }
+  let asked = false
+  deps.askUser = async () => { asked = true; return null }
   const proof = await apply(request, deps)
-  assert.equal(proof.state, "submitted", JSON.stringify(proof))
-  assert.deepEqual(asked, [{ text: "Security code from your email", type: "security-code" }])
-  assert.ok(submissions.includes(JSON.stringify(["code", "ABCD1234"])), submissions.join(" "))
+  assert.equal(proof.state, "paused")
+  assert.equal(proof.pending.kind, "otp")
+  assert.match(proof.pending.text, /official form/)
+  assert.equal(asked, false)
+  assert.deepEqual(submissions, [])
 })
 
 test("edge stop-states pause with exact reason, nothing submitted", async t => {

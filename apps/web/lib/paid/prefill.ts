@@ -9,6 +9,8 @@
 // never submits, never touches CAPTCHA/OTP/password/file fields.
 // The resume file still cannot travel in a link or script — the user
 // downloads it from the tracker and uploads it on that form.
+import { protectedQuestion } from "@jobsmith/core"
+
 export interface PrefillProfile {
   name?: string | null; email?: string | null; phone?: string | null
   location?: string | null; links?: string[] | null
@@ -149,7 +151,7 @@ els.forEach(function(el,i){
   if(["hidden","password","file","submit","button","image","reset"].indexOf(type)>-1)return;
   if(el.getAttribute&&el.getAttribute("tabindex")==="-1")return;
   var hay=labelOf(el)+" | "+(el.name||"")+" "+(el.id||""),nhay=norm(hay);
-  if(/captcha|otp|one time|password|honeypot|verification code/.test(nhay))return;
+  if(/captcha|otp|one time|password|passcode|honeypot|verification code|security code|authentication code/.test(nhay))return;
   for(var r=0;r<DATA.rules.length;r++){
     var rule=DATA.rules[r];
     if(new RegExp(rule.match,"i").test(hay)&&!(rule.not&&new RegExp(rule.not,"i").test(hay))){
@@ -196,6 +198,7 @@ export interface AutofillData {
 // and syncs this from the signed-in tracker, so no remote code runs.
 export function autofillData(profile: PrefillProfile,
   saved: { question: string; value: string }[] = []): AutofillData | null {
+  saved = saved.filter(item => !protectedQuestion(item.question))
   const links = (profile.links ?? []).map(link =>
     /^https?:\/\//i.test(link) ? link : "https://" + link)
   const name = (profile.name ?? "").trim()
@@ -270,7 +273,6 @@ export function autofillData(profile: PrefillProfile,
   const savedAnswers = saved
     .filter(item => item.question.trim() && item.value.trim())
     .filter(item => !/^instruction:/i.test(item.question.trim()))
-    .filter(item => !/captcha|otp|password|verification code/i.test(item.question))
     .filter(item => {
       const key = item.question.trim().toLowerCase()
       if (seen.has(key)) return false

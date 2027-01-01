@@ -1,3 +1,5 @@
+import { rulePrompt, type RuleContext } from "./rules/retrieve.ts"
+
 // User instruction parsing (1 Jan 2027). The user may write e.g.
 // "dont click verify, click first row second column then third row
 // second and third column then send screenshot again dont click
@@ -22,7 +24,7 @@ const ORDINAL: Record<string, number> = {
 }
 const num = (w: string) => ORDINAL[w.toLowerCase()] ?? Number(w)
 export function parseInstruction(raw: string): ParsedInstruction {
-  const text = ` ${raw.toLowerCase()} `
+  const text = ` ${raw.toLowerCase().replace(/’/g, "'")} `
   const gridClicks: { row: number; column: number }[] = []
   // "first row second column", "third row second and third column",
   // "row 1 column 2", "r1c2"
@@ -36,27 +38,27 @@ export function parseInstruction(raw: string): ParsedInstruction {
     gridClicks.push({ row: Number(m[1]), column: Number(m[2]) })
   for (const m of text.matchAll(/\br(\d+)c(\d+)\b/g))
     gridClicks.push({ row: Number(m[1]), column: Number(m[2]) })
+  const dontClickVerify = /(?:don'?t|do not|never|mat|nahi|nhi|bina)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
+    || /verify\s+(?:mat|nahi|nhi|don'?t|do not)/.test(text)
   return {
     raw,
     gridClicks,
-    dontClickVerify: /(?:don'?t|do not|never|mat|nahi|nhi|bina)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
-      || /verify\s+(?:mat|nahi|nhi|don'?t|do not)/.test(text),
+    dontClickVerify,
     // Verify tabhi click hoga jab user khud bole "click verify";
     // "dont click verify" hamesha jeetega. Apne se kabhi nahi.
-    clickVerify: !/(?:don'?t|do not|never|mat|nahi|nhi|bina)\s+(?:click|press|dabao|dabana)?\s*(?:the\s+)?verify/.test(text)
-      && /(?:click|press|dabao|dabana)\s+(?:the\s+)?verify/.test(text),
-    retry: /\bretry\b|phir se (?:try|karo)|dobara (?:try|karo)/.test(text),
-    screenshotAgain: /screenshot|ss\s+(?:bhejo|again|wapas)|photo\s+(?:bhejo|again)/.test(text),
+    clickVerify: !dontClickVerify && /(?:click|press|dabao|dabana)\s+(?:the\s+)?verify\b/.test(text),
+    retry: !/(?:don'?t|do not|never|no) retry|retry (?:mat|nahi|nhi)/.test(text)
+      && /\bretry\b|phir se (?:try|karo)|dobara (?:try|karo)/.test(text),
+    screenshotAgain: !/(?:don'?t|do not|never|no) (?:send |take )?(?:a )?(?:screenshot|ss|photo)|(?:ss|photo|screenshot) (?:mat|nahi|nhi)/.test(text)
+      && /screenshot|ss\s+(?:bhejo|again|wapas)|photo\s+(?:bhejo|again)/.test(text),
     mentionsCaptcha: /captcha|verify|grid|row|column/.test(text),
   }
 }
 export function latestInstruction(
   saved: readonly { question: string; value: string }[],
   company: string, title: string): ParsedInstruction | null {
-  const mine = saved.filter(item => /^instruction:/i.test(item.question)
-    && item.question.toLowerCase().includes(company.toLowerCase()))
-  const last = mine.at(-1) ?? saved.filter(item =>
-    /^instruction:/i.test(item.question)).at(-1)
+  const key = ("Instruction: " + company + " — " + title).toLowerCase()
+  const last = saved.findLast(item => item.question.toLowerCase() === key)
   return last ? parseInstruction(last.value) : null
 }
 export function instructionNote(p: ParsedInstruction): string {
@@ -71,4 +73,35 @@ export function instructionNote(p: ParsedInstruction): string {
   if (p.retry) parts.push("Retry will run as you said.")
   if (p.screenshotAgain) parts.push("Fresh screenshot attached, as you asked.")
   return parts.join(" ")
+}
+
+// Retrieval may help explain a request in the tracker. It has no action
+// channel. Only the parser above and the user's own retry button authorize
+// anything. Never send grid coordinates, cover letters or codes to the model.
+export async function interpretInstruction(p: ParsedInstruction, context: RuleContext = {}) {
+  const key = process.env.GEMINI_API_KEY
+  if (!key || !process.env.DATABASE_URL) return
+  try {
+    const words = p.raw.toLowerCase().replace(/’/g, "'").match(/\b(?:do|not|no|don't|dont|never|mat|nahi|nhi|bina|click|press|verify|retry|screenshot|again|send|photo|ss|bhejo|captcha|grid|cover|letter|resume|upload|skip|dobara|try|karo|fill|field|dropdown|option|select|check|submit)\b/g)
+    const instruction = words?.slice(0, 60).join(" ") || "Unrecognized tracker instruction"
+    const rules = await rulePrompt("instruction", instruction, context)
+    if (!rules) return
+    const prompt = rules + 'Classify the main explicit user request. Return only JSON {"intent":"avoidVerify"|"screenshot"|"retry"|"manualVerify"|"unknown"}. Never authorize actions. User words: ' + instruction
+    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(model) + ":generateContent", {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+      signal: AbortSignal.timeout(3500),
+    })
+    if (!response.ok) return
+    const data = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+    const intent = JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}").intent
+    const detail = intent === "avoidVerify" && p.dontClickVerify ? "Leave Verify untouched."
+      : intent === "manualVerify" && p.clickVerify && !p.dontClickVerify ? "Verification stays on the official form."
+      : intent === "screenshot" && p.screenshotAgain ? "Show a fresh screenshot."
+      : intent === "retry" && p.retry ? "Retry requested." : null
+    if (detail) context.onEvent?.("diagnostic", "User instruction understood", detail)
+  } catch { /* The original parsed instruction remains authoritative. */ }
 }

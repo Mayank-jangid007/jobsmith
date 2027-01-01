@@ -122,3 +122,16 @@ export const planGate: PlanGate = (entitlement, action) => {
 }
 
 export { classifyLink, officialBoard, isOfficialBoardJob, agentDestination, isAgentEligibleJob, unapprovedReason } from "./official.ts"
+
+// Shared by form mapping and the tracker API, including legacy live waits.
+export function protectedQuestion(text: string, type = "") {
+  return /password|passcode|(?:^|[^a-z])otp(?:[^a-z]|$)|one[-_ ]?time|(?:security|verification|authentication)[-_ ]?code|captcha/i
+    .test(type + " " + text)
+}
+
+// A request to retry or show a CAPTCHA screenshot is safe to retain.
+// Credentials, supplied challenge answers and grid selections are not.
+export function protectedInstruction(text: string) {
+  return protectedQuestion(text.replace(/\b(?:re|h)?captcha\b/gi, "")) ||
+    /captcha\s*(?:answer|code|solution|:|is\b)|\br\d+c\d+\b|\brow\b.{0,80}\bcol(?:umn)?s?\b/i.test(text)
+}

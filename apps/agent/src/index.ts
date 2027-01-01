@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises"
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright"
-import { agentDestination, planGate, unapprovedReason, type Job, type PlanGate } from "@jobsmith/core"
+import { rulePrompt, type RuleContext } from "./rules/retrieve.ts"
+import { protectedInstruction, protectedQuestion, agentDestination, planGate, unapprovedReason, type Job, type PlanGate } from "@jobsmith/core"
 import type { ApplicationTracker, Outcome, Pending, Proof } from "@jobsmith/core/tracker"
 import type { AnswerProvider, ApplicationProfile, SavedAnswer } from "@jobsmith/answers"
 import type { ResumeProvider } from "@jobsmith/resume"
-import { instructionNote, latestInstruction } from "./instruction.ts"
-import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
+import { instructionNote, latestInstruction, interpretInstruction } from "./instruction.ts"
+import { captchaChallengeView, captchaTokenState, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
 import { stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
@@ -216,9 +217,16 @@ export function generateCoverLetter(profile: ApplicationProfile, job: Job): stri
 // a required field. Sends question+options+profile facts, must return an
 // exact option or a value copied from profile; never invents credentials.
 export async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAnswer[], job: Job,
-  question: { text: string; options?: readonly string[] }): Promise<string | null> {
+  question: { text: string; options?: readonly string[]; type?: string }, context: RuleContext = {}): Promise<string | null> {
   const key = process.env.GEMINI_API_KEY
-  if (!key || /password|otp|captcha|verification code/i.test(question.text)) return null
+  if (!key || protectedQuestion(question.text, question.type)) return null
+  const rules = await rulePrompt("field", JSON.stringify({
+    label: question.text, type: question.type, options: question.options,
+  }), context)
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  saved = saved.filter(s => s.userId === profile.userId && !protectedQuestion(s.question) &&
+    (!/^instruction:/i.test(s.question) || (!rules && !protectedInstruction(s.value))) &&
+    (!rules || norm(s.question) === norm(question.text)))
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
   // Send only the facts this field could need. The whole profile (summary,
   // links, every saved answer) never leaves for a single dropdown.
@@ -245,13 +253,14 @@ export async function geminiAnswer(profile: ApplicationProfile, saved: readonly 
   // Resume text is provided data: the mapper may copy employer/degree/
   // college/projects from it instead of pausing to ask what user gave.
   if (profile.resumeText) facts.resumeText = profile.resumeText.slice(0, 6000)
-  const prompt = "Map this job application field to the candidate facts. Reply ONLY JSON {\"value\": string|null}. " +
+  const prompt = rules + (rules ? "Copy the answer directly from a fact, including for choices. " : "") +
+    "Map this job application field to the candidate facts. Reply ONLY JSON {\"value\": string|null}. " +
     "If options are given, value must be exactly one option. Use only facts given; if unknown return null. " +
     "Country/phone-country: derive from phone/location (India +91 if Indian). Yes/No: answer from facts only.\n" +
     JSON.stringify({ job: job.title, company: (job as {company?:string}).company, question: question.text, options: question.options ?? null, facts })
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: "POST", headers: { "content-type": "application/json" },
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
       signal: AbortSignal.timeout(20_000),
@@ -261,19 +270,30 @@ export async function geminiAnswer(profile: ApplicationProfile, saved: readonly 
     const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
     const value = (JSON.parse(text) as { value?: unknown }).value
     if (typeof value !== "string" || !value.trim()) return null
-    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-    if (question.options && !question.options.includes(value)) {
-      return question.options.find(o => norm(o) === norm(value)) ?? null
-    }
-    if (question.options) return value
+    if (!rules && question.options) return question.options.includes(value)
+      ? value : question.options.find(o => norm(o) === norm(value)) ?? null
     // Free-text values must be grounded: copied from a profile fact or a
     // saved answer. An invented sentence is rejected and the field pauses
     // for the user instead of submitting something the candidate never said.
-    const grounded = [...Object.values(facts).flatMap(v =>
-        Array.isArray(v) ? v.map(item => typeof item === "string" ? item : (item as {a?:string}).a ?? "") : [String(v ?? "")]),
-      ...saved.map(item => item.value)]
+    const grounded = Object.values(facts).flatMap(v =>
+      Array.isArray(v) ? v.map(item => typeof item === "string" ? item : (item as {a?:string}).a ?? "") : [String(v ?? "")])
     const wanted = norm(value)
-    if (!grounded.some(fact => fact && (norm(fact) === wanted || norm(fact).includes(wanted)))) return null
+    if (!wanted) return null
+    if (rules) {
+      // An offered option alone is not evidence. A retrieved example
+      // cannot be copied as a candidate fact, even for a Yes/No choice.
+      const exact = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ")
+      const fact = grounded.find(fact => fact && exact(fact) === exact(value))
+      if (!fact) return null
+      if (/^(yes|no|true|false)$/.test(wanted) && !saved.some(s => norm(s.value) === wanted)) return null
+      if (question.options) {
+        const matches = question.options.filter(o => exact(o) === exact(value))
+        return matches.length === 1 ? matches[0]! : null
+      }
+      // Return the supplied spelling. Normalization must not let a model
+      // change punctuation in an email address, link or number.
+      return fact.trim().slice(0, 2000)
+    } else if (!grounded.some(fact => fact && norm(fact).includes(wanted))) return null
     return value.trim().slice(0, 2000)
   } catch { return null }
 }
@@ -302,7 +322,7 @@ const CAPTCHA_SUBMIT_ERROR = [
 // field while the OTP sat in the inbox. A security-code prompt is
 // NEVER a captcha: it wins over every captcha wording below.
 export function securityCodeText(pageText: string): boolean {
-  return /(?:security|verification) code was sent|sent (?:you )?(?:a )?(?:security|verification) code|enter the (?:\d+-character )?(?:security|verification) code|security code/i
+  return /(?:security|verification|authentication) code|\botp\b|one[- ]time (?:code|passcode|password)/i
     .test(pageText)
 }
 export function captchaSubmitError(pageText: string): string | null {
@@ -420,15 +440,21 @@ export interface ConfirmationRead {
   reason?: string
 }
 export async function geminiConfirmation(job: Job, pageText: string, finalPath: string,
-  signals: { formFields: number; submitButton: boolean; network?: string; alerts?: string }): Promise<ConfirmationRead | null> {
+  signals: { formFields: number; submitButton: boolean; network?: string; alerts?: string },
+  context: RuleContext = {}): Promise<ConfirmationRead | null> {
   const key = process.env.GEMINI_API_KEY
-  if (!key || !pageText.trim()) return null
+  if (!key || !pageText.trim() || securityCodeText(pageText) || captchaSubmitError(pageText) ||
+      /\b(?:enter|type|confirm|create) (?:a |your |the )?(?:password|passcode)\b/i.test(pageText)) return null
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
   const text = pageText
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
     .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
     .slice(0, 6000)
-  const prompt = "A job application form was just submitted by clicking its submit button. " +
+  const rules = await rulePrompt("confirmation", "Post-submit receipt check. " +
+    "Remaining fields: " + signals.formFields + ", submit button: " + signals.submitButton +
+    ", alerts: " + Boolean(signals.alerts) + ", page indicators: " +
+    [...new Set(text.toLowerCase().match(/\b(?:received|application|submitted|thank|review|error|failed|required|invalid|confirmation|success|complete|rejected)\b/g))].join(" "), context)
+  const prompt = rules + "A job application form was just submitted by clicking its submit button. " +
     "Read the page text now shown and decide whether the board confirms the application was received/submitted. " +
     "Reply ONLY JSON {\"verdict\": \"submitted\"|\"not_submitted\"|\"unclear\", \"evidence\": string, \"reason\": string}. " +
     "Reason is one exact sentence saying what happened and why (validation, captcha, security code, board rejection, confirmation, or truly unclear), grounded only in the page text, alerts and submit-network classification given. " +
@@ -443,8 +469,8 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
       submitNetwork: signals.network ?? "no submit request captured",
       pageAlerts: signals.alerts ?? "", pageText: text })
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-      method: "POST", headers: { "content-type": "application/json" },
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
       signal: AbortSignal.timeout(20_000),
@@ -453,7 +479,8 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     const data = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
     const raw = data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("") ?? ""
     const parsed = JSON.parse(raw) as { verdict?: unknown; evidence?: unknown; reason?: unknown }
-    const reason = typeof parsed.reason === "string" && parsed.reason.trim()
+    const reason = typeof parsed.reason === "string" && parsed.reason.trim() &&
+      (!rules || text.includes(parsed.reason.trim()))
       ? sanitizeBoardText(parsed.reason) : undefined
     if (parsed.verdict !== "submitted" && parsed.verdict !== "not_submitted" &&
         parsed.verdict !== "unclear") return null
@@ -461,7 +488,7 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     if (parsed.verdict === "not_submitted") {
       // Board reason must be verbatim on the page too, else unclear.
       const norm0 = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-      return evidence.length >= 8 && norm0(pageText).includes(norm0(evidence))
+      return evidence.length >= 8 && (rules ? text.includes(evidence) : norm0(pageText).includes(norm0(evidence)))
         ? { verdict: "not_submitted", evidence, ...(reason && { reason }) }
         : { verdict: "unclear", evidence, ...(reason && { reason }) }
     }
@@ -471,7 +498,14 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
     // security-code prompt. Anything else stays unconfirmed.
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
     const negated = /not (?:yet )?(?:submitted|received|sent)|submission (?:failed|was not)|failed to submit/i
-    if (evidence.length < 8 || negated.test(evidence) ||
+    const receiptWording = /\b(?:application|candidacy|submission|profile)\b/i.test(evidence) &&
+      /\b(?:received|submitted|accepted|recorded|sent|completed|is complete|in our system|(?:will|shall) review)\b/i.test(evidence)
+    if ((rules && (!text.includes(evidence) ||
+        !(receiptWording || /\b(?:successfully applied|thank(?:s| you) for applying)\b/i.test(evidence)) ||
+        /\b(?:not|never|unable to|couldn['’]t|wasn['’]t|hasn['’]t|will be|can be|must be|once|if)\b[^.\n]{0,45}\b(?:received?|submit(?:ted)?|sent|accept(?:ed)?|completed?)\b/i.test(pageText) ||
+        /\[not submitted\]/i.test(signals.network ?? "") ||
+        /required|invalid|failed|not submitted|rejected|missing|captcha|security code/i.test(signals.alerts ?? ""))) ||
+        evidence.length < 8 || negated.test(evidence) ||
         !norm(pageText).includes(norm(evidence)) || negated.test(pageText) ||
         /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i.test(pageText))
       return { verdict: "unclear", evidence, ...(reason && { reason }) }
@@ -867,7 +901,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // silently discarded on hydration (resume state empty at submit).
   if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {})
   const { profile, saved, job } = request
-  const personal = saved.filter(item => item.userId === profile.userId)
+  const personal = saved.filter(item => item.userId === profile.userId && !protectedQuestion(item.question))
   const values: string[] = []
   // Where each planned value came from, shown in the pre-submit check so
   // the user can see profile vs saved-answer vs resume per field.
@@ -883,8 +917,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const uploads = new Map<number, { name: string; mimeType: string; buffer: Buffer }>()
   // User instruction text overrides generation; a plain saved cover
   // letter answer belongs to a previous job and is never reused.
-  const savedCover = personal.find(item => /^instruction:/i.test(item.question) && /cover letter/i.test(item.value))
-      ?.value.replace(/^[^:]*cover letter[^:]*:\s*/i, "").trim()
+  const coverInstruction = latestInstruction(personal, job.company, job.title)?.raw
+    ?? personal.find(item => /^instruction: cover letter$/i.test(item.question))?.value
+  const savedCover = coverInstruction && /cover letter/i.test(coverInstruction)
+    ? coverInstruction.replace(/^[^:]*cover letter[^:]*:\s*/i, "").trim() : undefined
   const generatedCover = savedCover && !/^skip$/i.test(savedCover) ? null
     : generateCoverLetter(profile, job)
   for (const [fieldIndex, field] of initial.form.fields.entries()) {
@@ -958,7 +994,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         : await deps.answer(profile, personal, job, question)
       let viaGemini = false
       if (!weakLabel && (answer.kind === "input" || !answer.value.trim()) && field.required) {
-        const g = await geminiAnswer(profile, personal, job, question)
+        const g = await geminiAnswer(profile, personal, job, { ...question, type: field.type }, deps)
         if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
       }
       const optionOk = !field.options || field.type === "combobox" ||
@@ -1019,7 +1055,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   type FillResult = { state: "paused"; pending: Pending } | { state: "failed"; reason: string }
   const askAndFill = async (qsIn: { text: string; options?: readonly string[]; type?: string }[],
       indices: number[]): Promise<FillResult | "answered" | null> => {
-    if (!deps.askUser) return null
+    if (qsIn.some(q => protectedQuestion(q.text, q.type)) || !deps.askUser) return null
     const qs = [...qsIn]
     for (const [k, fieldIdx] of indices.entries()) {
       if (qs[k]!.options?.length) continue
@@ -1598,7 +1634,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const question = { text: field.text, ...(field.options && { options: field.options }) }
       let answer = await deps.answer(profile, personal, job, question)
       if ((answer.kind === "input" || !answer.value.trim())) {
-        const g = await geminiAnswer(profile, personal, job, question)
+        const g = await geminiAnswer(profile, personal, job, { ...question, type: field.type }, deps)
         if (g) answer = { kind: "answer", value: g, source: "saved" }
       }
       const optionOk = !field.options || field.type === "combobox" ||
@@ -1833,6 +1869,11 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     } } as const
 }
 
+function browserEnv() {
+  const { DATABASE_URL, GEMINI_API_KEY, AGENT_WORKER_SECRET, ...env } = process.env
+  return env
+}
+
 export function restrictTabs(context: Pick<BrowserContext, "on">, page: Page) {
   context.on("page", extra => { if (extra !== page) void extra.close().catch(() => {}) })
   return page.addInitScript(() => { window.open = () => null })
@@ -1884,7 +1925,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
   let stage = "opening an isolated browser context"
   try {
     const { getBrowser, serveOffline } = deps
-    const browser = getBrowser ? await getBrowser() : await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
+    const browser = getBrowser ? await getBrowser() : await chromium.launch({ env: browserEnv(), args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
     if (!getBrowser) ownedBrowser = browser
     context = await browser.newContext({ serviceWorkers: "block", offline: !!serveOffline })
     context.setDefaultTimeout(10_000)
@@ -2006,6 +2047,9 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       return parts.join("\n")
     }
 
+    const instruction = latestInstruction(request.saved.filter(s => s.userId === request.profile.userId),
+      request.job.company, request.job.title)
+    if (instruction) await interpretInstruction(instruction, deps)
     const prepared = await prepare(page, url, request, deps)
     if (prepared.state !== "ready") return await finish(prepared)
     if (await page.evaluate(receipt, prepared.url.origin)) {
@@ -2034,7 +2078,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     if (preSignals.challengeText) {
       const preCaptcha = preSignals.challengeText
       await page.evaluate(captchaChallengeView, true).catch(() => {})
-      const instruction = latestInstruction(request.saved, request.job.company, request.job.title)
       const monitor = await monitorCaptcha(preSignals, {
         probe: captchaProbe,
         screenshot: (label, detail) => proofShot(page, deps, instruction?.screenshotAgain
@@ -2060,8 +2103,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     attempted = true
     let confirmation: string | undefined
     let codePrompt = false
-    let codeAsked = false
-    let codeEntered = false
     let captchaError: string | null = null
     let aiRead: ConfirmationRead | null = null
     let aiProof = false
@@ -2096,18 +2137,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
     submitLoop:
     for (let attempt = 0; attempt < 5; attempt++) {
-      deps.onEvent?.("submitting", codeEntered ? "Submitting with your security code"
-        : attempt ? "Resubmitting after fixing field errors" : "Submitting application")
+      deps.onEvent?.("submitting", attempt ? "Resubmitting after fixing field errors" : "Submitting application")
       capturingSubmit = true
-      // After the user-entered security code was filled and submitted
-      // on this same page, only the confirmation wait runs again -
-      // never re-inspect (the code boxes would pause as OTP) and
-      // never refill the form.
-      const result = codeEntered ? { kind: "codeSubmitted" as const }
-        : await page.evaluate(inspect, {
-          url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
-          allowCaptcha: false,
-        })
+      const result = await page.evaluate(inspect, {
+        url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
+        allowCaptcha: false,
+      })
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       if (result.kind === "readyToSubmit") {
         // REAL trusted click, not synthetic el.click(): Lever's JS
@@ -2154,7 +2189,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         const alerts = await page.evaluate(pageAlerts).catch(() => [])
         aiRead = await geminiConfirmation(request.job,
           [snap.text, await frameText()].join("\n"), path,
-          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") })
+          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") }, deps)
         if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
           "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : "") +
           (aiRead.reason ? " reason=\"" + aiRead.reason + "\"" : ""))
@@ -2166,6 +2201,14 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       let fallbackAt = 0
       fieldErrors = []
       for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+        // A board can show its code gate on a confirmation URL.
+        codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
+        const visibleText = await frameText()
+        if (!codePrompt) codePrompt = securityCodeText(visibleText)
+        if (codePrompt) break
+        captchaError = captchaSubmitError(visibleText) ??
+          await page.evaluate(expandedCaptchaChallenge).catch(() => null)
+        if (captchaError) break
         confirmation = await page.evaluate(receipt, prepared.url.origin).catch(() => undefined)
         // Confirmation can render inside an embedded board iframe.
         if (!confirmation) for (const frame of page.frames()) {
@@ -2174,13 +2217,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           if (confirmation) break
         }
         if (confirmation) break
-        codePrompt = await page.evaluate(securityCodePrompt, prepared.url.origin).catch(() => false)
-        if (!codePrompt) codePrompt = /(?:security|verification) code was sent|enter the (?:\d+-character )?(?:security|verification) code/i
-          .test(await frameText())
-        if (codePrompt) break
-        captchaError = captchaSubmitError(await frameText()) ??
-          await page.evaluate(expandedCaptchaChallenge).catch(() => null)
-        if (captchaError) break
         const net = submitNetwork[submitNetwork.length - 1]
         // Network-accepted is proof, but let the board's own
         // confirmation wording win if the page repaints in time.
@@ -2199,7 +2235,12 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         // so act on them instead of waiting out the confirmation window.
         if (Date.now() - startedAt >= 1_500) {
           const errors = await page.evaluate(validationErrors).catch(() => [])
-          const captchaField = errors.find(e => /captcha/i.test(e.message))
+          if (errors.some(e => protectedQuestion(e.label) && !/captcha|password/i.test(e.label))) {
+            codePrompt = true; break
+          }
+          if (errors.some(e => /password/i.test(e.label)))
+            return await finish({ state: "paused", pending: { kind: "login", text: "Complete login only on the official form." } })
+          const captchaField = errors.find(e => /captcha/i.test(e.label + " " + e.message))
           if (captchaField) { captchaError = captchaField.message; break }
           if (errors.length) { fieldErrors = errors; break }
           const netLate = submitNetwork[submitNetwork.length - 1]
@@ -2235,53 +2276,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           if (confirmation) break
         }
         await page.waitForTimeout(500)
-      }
-      // Emailed security code (Greenhouse 8 boxes): keep THIS page
-      // open, ask for the code in the tracker, fill the boxes here
-      // and submit again - the form never restarts and the resume is
-      // never re-uploaded. The code is used once, never stored.
-      if (!confirmation && codePrompt && !codeAsked && deps.askUser) {
-        codeAsked = true
-        await proofShot(page, deps,
-          "Security code screenshot — enter the code from your email",
-          "The board emailed a security code; enter it in the tracker field.")
-        deps.onEvent?.("waiting",
-          "Waiting for your security code — the form is open on this page",
-          "The board sent a security code to your email (check spam too). " +
-          "Enter it in the tracker field; the agent will fill it on this same page and submit. " +
-          "This is a security code step, not a CAPTCHA.")
-        let pairs: { question: string; answer: string }[] | null = null
-        try {
-          pairs = await deps.askUser([{ text: "Security code from your email",
-            type: "security-code" }])
-        } catch { pairs = null }
-        const code = pairs?.[0]?.answer?.trim() ?? ""
-        if (code) {
-          const filled = await page.evaluate(enterSecurityCode, code).catch(() => 0)
-          if (filled > 0) {
-            deps.onEvent?.("answered", "Security code received — filling it on this page",
-              "Filled " + filled + " code box" + (filled === 1 ? "" : "es") + " and submitting.")
-            const submit = page.locator(
-              "button[type=submit], input[type=submit], button").filter(
-              { hasText: /submit|verify|confirm|continue/i }).first()
-            await submit.click({ timeout: 5_000 }).catch(async () => {
-              await page.evaluate(() => {
-                const el = Array.from(document.querySelectorAll(
-                  "button, input[type=submit]")).find(e =>
-                  /submit|verify|confirm|continue/i.test(
-                    (e as HTMLElement).innerText || (e as HTMLInputElement).value || ""))
-                ;(el as HTMLElement | undefined)?.click()
-              }).catch(() => {})
-            })
-            codePrompt = false
-            captchaError = null
-            codeEntered = true
-            await page.waitForTimeout(1_000)
-            continue
-          }
-          deps.onEvent?.("diagnostic", "Security code field not found",
-            "The code could not be filled on this page; pausing with the exact reason.")
-        }
       }
       // Board said not-submitted but pointed at no field the agent could
       // read (Greenhouse react-select dropdowns, Robinhood live 30 Dec
@@ -2437,7 +2431,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         const alerts = await page.evaluate(pageAlerts).catch(() => [])
         aiRead = await geminiConfirmation(request.job,
           [snap.text, await frameText()].join("\n"), path,
-          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") })
+          { ...snap, network: networkSummary(), alerts: alerts.join(" | ") }, deps)
         if (aiRead) deps.onEvent?.("diagnostic", "Gemini read the page after submit",
           "verdict=" + aiRead.verdict + (aiRead.evidence ? " evidence=\"" + aiRead.evidence + "\"" : "") +
           (aiRead.reason ? " reason=\"" + aiRead.reason + "\"" : ""))
@@ -2455,9 +2449,9 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       // user with the exact truth instead of a generic unconfirmed.
       deps.onEvent?.("check", "Submit check — NOT submitted yet, board wants an emailed security code",
         "Final page: " + finalPath + "\nSubmit was clicked and the board answered with a security-code prompt instead of a confirmation.")
-      await shotEvent("Security code screenshot — enter the code from your email", finalPath)
+      await shotEvent("Security code screenshot — finish on the official form", finalPath)
       return await finish({ state: "paused", pending: { kind: "otp", text:
-        "Board sent a security code to your email after submit. The application is not submitted until that code is entered. Press Retry agent and enter the new code in the tracker field when asked (check spam too), or enter the code on the official form and submit there." } } as const)
+        "Board sent a security code to your email after submit. The application is not submitted until that code is entered. Complete this step only on the official form. Never send a code to Jobsmith." } } as const)
     }
     if (!confirmation && captchaError) {
       // Definite not-submitted: the board rejected the submit on its
@@ -2480,7 +2474,6 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         monitor.state + "." +
         "\nThe agent stopped here. Open the official form from the tracker, solve the CAPTCHA there and submit yourself.")
       await page.evaluate(captchaChallengeView, true).catch(() => {})
-      const instruction = latestInstruction(request.saved, request.job.company, request.job.title)
       await shotEvent(instruction?.screenshotAgain
         ? "CAPTCHA screenshot again \u2014 as you asked, Verify not clicked"
         : "CAPTCHA screenshot \u2014 agent stopped here", finalPath)
@@ -2597,7 +2590,7 @@ export async function stopProofShot(request: Application, deps: Dependencies, re
   let context: BrowserContext | undefined
   try {
     const browser = deps.getBrowser ? await deps.getBrowser()
-      : owned = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
+      : owned = await chromium.launch({ env: browserEnv(), args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] })
     context = await browser.newContext({ serviceWorkers: "block", offline: true })
     const page = await context.newPage()
     await page.setViewportSize({ width: 900, height: 620 })

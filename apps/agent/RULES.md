@@ -290,7 +290,7 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   `unconfirmed`: the application is not submitted until the code is
   entered on the board form, each new submit sends a new code, and
   the agent never reads mail or codes. The pause text says exactly
-  that so the user can submit manually with the code or resume.
+  that so the user can finish verification on the official form.
 - Board field validation after the submit click (Task 58): if the
   board does not submit and instead points out a missing/wrong field
   (aria-invalid, native :invalid, or a visible error message tied to
@@ -767,3 +767,28 @@ regression test:
   class/id; Decline/Reject first, then Close, then Accept. Multi-step
   Next/Continue (even type=submit) is never the final submit.
   Every outcome still leaves screenshot proof.
+
+## 12. Rule retrieval and user instructions (1 Jan 2027)
+
+- The Markdown in this file, RULES-upgrade.md, docs/tailored-resume-rules.md
+  and the Rules section of AGENTS.md is authoritative. Re-run
+  `npm run seed:agent-rules` from the same revision after rule or embedding
+  model changes. Only matches present in the deployed files may be used.
+- Retrieve up to three sections by cosine similarity for an unanswered
+  required field, the current job's user instruction or a post-submit
+  confirmation check. Log the file and section in the tracker. Use only
+  field metadata, instruction keywords or page-state indicators for search.
+  Never embed candidate facts, saved answers, screenshots or credentials.
+- Rules are reference material. Examples cannot supply answers, change
+  actions or serve as evidence. Use provided data first. If a mapping is
+  unsupported, ask the exact unknown questions together on the same page.
+  A Gemini receipt needs a real quote from the board and no contrary signal.
+- Only the user's own instruction can request Verify, retry or a fresh
+  screenshot. A refusal wins. Interpretation can explain a request in the
+  tracker but cannot click, retry or suppress required proof. Never solve,
+  request, save or fill a CAPTCHA answer, OTP or password. Reject
+  challenge answers and grid selections in saved instructions. Direct the
+  user to the official form even if a code gate appears after submit.
+- No key, no database, missing extension, no matching rows, timeout or
+  retrieval failure leaves the existing code rules and prompts in charge.
+  The rules database is optional for every application.

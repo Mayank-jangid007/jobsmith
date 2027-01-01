@@ -1,4 +1,4 @@
-import type { Job, Profile } from "@jobsmith/core"
+import { protectedQuestion, type Job, type Profile } from "@jobsmith/core"
 
 export interface ApplicationProfile extends Profile {
   fullName?: string
@@ -274,7 +274,7 @@ function fromResume(profile: ApplicationProfile, label: string): string | undefi
 export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, question) => {
   const input = { kind: "input", question } as const
   const label = key(question.text)
-  if (!label || /password|passcode|\botp\b|one[- ]time|verification code|captcha/.test(label)) return input
+  if (!label || protectedQuestion(label)) return input
   const unit = unitOf(question.text)
   // A start/notice question asked in days/months wants a number derived
   // from availability, never the word "Immediate" typed into a days box

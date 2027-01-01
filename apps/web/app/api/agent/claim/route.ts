@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
+import { protectedInstruction, protectedQuestion } from "@jobsmith/core"
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm"
 import { nextUserJob, secretMatches } from "../../../../lib/paid/logic"
 import { cleanActiveRunIds, LEASE_STALE_MS } from "../../../../lib/paid/lease"
@@ -6,7 +7,7 @@ import { applicationRuns, entitlementFor, subscriptions, profiles, savedAnswers 
 import { getDb } from "../../../../lib/db"
 import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
-import { ensureWaitingColumns } from "../../../../lib/paid/activity"
+import { ensureAgentRules, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { cleanProfileResumeText, ensureTailoredResumeColumns, TAILORED_RESUME_VERSION } from "../../../../lib/paid/tailored-resume"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
   // submitted email the user (two-email rule, 30 Dec 2026).
   void stale
   if (body.heartbeatOnly) return NextResponse.json({ run: null, stoppedRunIds })
+  after(() => ensureAgentRules(db)) // Optional. Never hold up a lease or claim for pgvector.
   const busy = await db.select({ userId: runs.userId }).from(runs).where(inArray(runs.status, ["claimed", "submitting"]))
   if (busy.length >= 6) return NextResponse.json({ run: null, stoppedRunIds })
   const history = db.select({ userId: runs.userId, last: sql<Date | null>`max(${runs.claimedAt})`.mapWith(runs.claimedAt).as("last") })
@@ -78,7 +80,10 @@ export async function POST(request: Request) {
     // version (older generator) is dropped so it tailors once more.
     if ((claimed.tailoredResumeVersion ?? 0) < TAILORED_RESUME_VERSION)
       claimed.tailoredResumeData = null
-    return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null, savedAnswers: answers, stoppedRunIds })
+    return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null,
+      savedAnswers: answers.filter((answer: { question: string; value: string }) =>
+        /^instruction:/i.test(answer.question) ? !protectedInstruction(answer.value) : !protectedQuestion(answer.question)),
+      stoppedRunIds })
   }
   return NextResponse.json({ run: null, stoppedRunIds })
 }

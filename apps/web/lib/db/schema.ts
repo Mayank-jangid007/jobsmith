@@ -1,7 +1,17 @@
 import {
-  pgTable, text, timestamp, primaryKey, integer, jsonb, real, boolean, uniqueIndex, index,
+  pgTable, text, timestamp, primaryKey, integer, jsonb, real, boolean, uniqueIndex, index, vector,
 } from "drizzle-orm/pg-core"
 import type { AdapterAccountType } from "next-auth/adapters"
+
+export const agentRules = pgTable("agent_rule", {
+  id: text("id").primaryKey(),
+  sourceFile: text("source_file").notNull(),
+  section: text("section").notNull(),
+  text: text("text").notNull(),
+  embeddingModel: text("embedding_model").notNull(),
+  embedding: vector("embedding", { dimensions: 768 }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+})
 
 export const users = pgTable("user", {
   id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),

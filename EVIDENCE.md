@@ -2318,3 +2318,38 @@ production build pass. Live refresh count recorded after deploy.
   193 pass, 0 fail, 71 skip (Chromium missing on this machine, so
   browser fixture skipped); typecheck pass. Live Zoho verify pending
   Railway deploy.
+
+## 1 Jan 2027 — Jobsmith agent rule retrieval (build, debug and test)
+
+- Prompt — Index the four Markdown rule sources in Neon pgvector using
+  Gemini embeddings. Retrieve relevant rules for unknown fields, user
+  instructions and post-submit checks. Keep code fallback, tracker
+  attribution and hard safety checks. Verify and document rollout.
+- Model and reasoning — Codex (GPT-6), high reasoning requested.
+- Result — Adapted the earlier local rag-backup2 work to 39a95f2 without
+  replacing the newer stuck recovery or Zoho handling. Added migration
+  0011, optional claim-route setup, a resumable batched seed and bounded
+  top-three cosine lookup. Only rule IDs matching the deployed Markdown
+  can supply prompt text. The tracker lists the sources and sections.
+- What was wrong and how it was handled — The instruction path was a
+  parser. Gemini can now explain a parser-confirmed intent when retrieval
+  succeeds, with no action authority. A previous post-submit path asked
+  for emailed codes and could save them as screening answers. Removed the
+  code input and automated entry, blocked protected questions and kept
+  verification on the official form. These safety changes apply even
+  when retrieval is disabled. Invalid vectors, partial batches and stale
+  IDs have explicit checks.
+- Checks — The offline seed processed 169 chunks in seven batches and
+  changed zero on repeat. Migration and self-heal DDL matched. Focused
+  strict TypeScript passed, along with 12 rule tests and five targeted
+  agent, tracker and provider checks. Full suite before edits had 181
+  passes, seven failures and 70 skips. After edits it had 195 passes,
+  the same seven failures and 70 skips (272 total). Root typecheck
+  stopped at missing pdf-lib. Web typecheck also lacked Drizzle, Neon
+  and auth dependencies. The production build stopped at drizzle-orm.
+- Blockers — Registry DNS failed in the sandbox. Playwright Chromium
+  was missing and the cached headless browser exited before the OTP
+  fixtures ran. Approval requests failed for installing dependencies,
+  running the browser outside the sandbox and staging in the main
+  checkout. Used a separate local clone for single-commit delivery.
+  No live Neon migration, Gemini seed, Railway deploy or employer run.

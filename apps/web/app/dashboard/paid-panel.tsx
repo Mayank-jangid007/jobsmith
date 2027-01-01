@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import type { Listing } from "@jobsmith/core"
+import { protectedQuestion, type Listing } from "@jobsmith/core"
 import { approveJobs, approveLink, captchaBlocked, captchaNotice, groupRuns, latestScreenshot, loginNotice, mergeRuns, retryableRun, splitSubmitted, securityCodeRun, unapprovedUrl, runProgress, type Approval } from "../../lib/paid/approval"
 import { ApprovalNotice } from "../approval-notice"
 
@@ -445,7 +445,7 @@ export function PaidPanel() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={latestScreenshot(run)} alt="Screenshot proof of where the agent stopped" className="w-full rounded-lg border border-neutral-800" />
                   <span className="mt-1 block text-xs text-neutral-400">{securityCodeRun(run)
-                    ? "Security code screenshot — enter the code from your email. Tap to open full size."
+                    ? "Security code screenshot — finish on the official form. Tap to open full size."
                     : "Screenshot proof — where the agent stopped. Tap to open full size."}</span>
                 </a>
               )}
@@ -517,11 +517,11 @@ export function PaidPanel() {
                     ? "Security code step — not a CAPTCHA"
                     : "The agent stopped here"}</p>
                   <p className="mt-1 text-sm text-amber-200">{run.stopReason === "otp"
-                    ? "The board emailed a security code and the application is not submitted until it is entered. Press Retry agent below; when the code step comes, a code field will appear here — enter the code from your email (check spam too) and the agent fills it on the same page and submits. Or open the official form and enter the code there."
+                    ? "Finish verification and submit on the official form. Never send your code to Jobsmith."
                     : <>The agent stopped here: {run.pendingQuestion || run.stopReason}. Open the official form and complete this step, then tell us here and the agent will retry.</>}</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <a className="secondary px-4 py-2" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Open official form</a>
-                    <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>
+                    {run.stopReason === "resume" && <button className="secondary" disabled={busy} onClick={() => captchaDone(run)}>Done — resume agent</button>}
                   </div>
                 </div>
               )}
@@ -535,13 +535,12 @@ export function PaidPanel() {
                   : run.waitingQuestion?.length ? run.waitingQuestion
                   : [{ text: run.pendingQuestion, options: run.proof?.pending?.options,
                       type: run.proof?.pending?.type }]
+                if (questions.some(q => protectedQuestion(q.text, q.type))) return null
                 const allAnswered = questions.every(q => answers[run.id + "|" + q.text]?.trim())
                 return (
                 <div className="mt-3 flex flex-col gap-3">
                   {live
-                    ? <p className="text-sm text-amber-200">{questions.some(q => q.type === "security-code")
-                      ? "The board sent a security code to your email (check spam too). Enter it below — the agent is waiting on that same page and will fill the code there and submit. This is a security code step, not a CAPTCHA."
-                      : "The agent has filled the form and is waiting on this page — answer them all together, and it will fill only these fields and submit from here. The form will not restart and the resume will not be uploaded again."}</p>
+                    ? <p className="text-sm text-amber-200">The agent is waiting on this page. Answer the questions together and it will fill only these fields.</p>
                     : questions.length > 1 && <p className="text-sm text-amber-200">The agent found {questions.length} questions — answer them all together.</p>}
                   {/* Every question together, each with the board's own
                       control: dropdown stays dropdown, radio stays
@@ -580,12 +579,6 @@ export function PaidPanel() {
                           <option value="">Choose your answer</option>
                           {options.map(option => <option key={option}>{option}</option>)}
                         </select>
-                      ) : q.type === "security-code" ? (
-                        <input className="field mt-0 font-mono text-lg tracking-[0.3em]" aria-label={q.text}
-                          placeholder="Enter code from your email" autoComplete="one-time-code"
-                          autoCapitalize="characters" spellCheck={false} maxLength={16}
-                          value={answers[run.id + "|" + q.text] ?? ""}
-                          onChange={event => set(event.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase())} />
                       ) : q.type === "textarea" || q.type === "richtext" ? (
                         <textarea className="field mt-0" aria-label={q.text} rows={4} placeholder="Your answer" value={answers[run.id + "|" + q.text] ?? ""}
                           onChange={event => set(event.target.value)} />
@@ -607,13 +600,7 @@ export function PaidPanel() {
                   answer: a dropdown question must show as the same
                   dropdown here, never beside a free-text instruction
                   (Robinhood live, 30 Dec 2026). */}
-              {/* Instruction field on EVERY stopped run (edge sweep,
-                  1 Jan 2027): captcha/login/otp/review/failed/
-                  unconfirmed all get it, so the user can always tell
-                  the agent what to do differently on retry. Only an
-                  exact unanswered question or an unapproved link
-                  hides it. */}
-              {(retryableRun(run) && !unapprovedUrl(run) &&
+              {(retryableRun(run) && !unapprovedUrl(run) && !securityCodeRun(run) &&
                 !run.proof?.pending?.questions?.length &&
                 !(run.status === "paused" && run.stopReason === "question")) && (
                 <div className="mt-3 flex flex-col gap-2">

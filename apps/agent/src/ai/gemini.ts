@@ -1,5 +1,7 @@
 import type { AiDecision } from "./schema.ts";
 import { verifyAiDecision } from "./schema.ts";
+import { protectedQuestion } from "@jobsmith/core";
+import { rulePrompt, type RuleContext } from "../rules/retrieve.ts";
 
 // Gemini only when rules + answer bank fail. Only needed facts sent;
 // never password/OTP/captcha/cookies. Key from env, never logged.
@@ -17,22 +19,28 @@ export function buildPrompt(label: string, kind: string,
 
 export async function geminiDecide(label: string, kind: string,
   options: readonly string[] | undefined, facts: string,
-  fetchFn: typeof fetch = fetch)
+  fetchFn: typeof fetch = fetch, context: RuleContext = {})
   : Promise<{ ok: true; value: string } | { ok: false; reason: string }> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return { ok: false, reason: "gemini_not_configured" };
+  if (protectedQuestion(label, kind)) return { ok: false, reason: "protected_field" };
   const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash-lite";
   try {
+    const rules = await rulePrompt("field", JSON.stringify({ label, kind, options }), context);
     const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-      { method: "POST", headers: { "content-type": "application/json" },
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: buildPrompt(label, kind, options, facts) }] }],
+          contents: [{ parts: [{ text: rules + buildPrompt(label, kind, options, facts) }] }],
           generationConfig: { temperature: 0, responseMimeType: "application/json" } }) });
     if (!res.ok) return { ok: false, reason: `gemini_http_${res.status}` };
     const data = await res.json() as
       { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    return verifyAiDecision(JSON.parse(text) as AiDecision, facts, options);
-  } catch (e) { return { ok: false, reason: `gemini_error:${String(e)}` }; }
+    const decision = JSON.parse(text) as AiDecision;
+    const result = verifyAiDecision(decision, facts, options);
+    if (rules && result.ok && (decision.decision !== "answer" || result.value !== decision.evidence.quote))
+      return { ok: false, reason: "answer_not_in_evidence" };
+    return result;
+  } catch { return { ok: false, reason: "gemini_error" }; }
 }

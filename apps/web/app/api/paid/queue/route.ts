@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { protectedInstruction } from "@jobsmith/core"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { applicationRuns, currentJobs, currentUser, enqueueJobs, enqueueLink, entitlementFor, profiles, savedAnswers } from "../../../../lib/paid/server"
 import { isLiveWaiting, screeningAnswer, screeningAnswers, pausedResume } from "../../../../lib/paid/logic"
@@ -95,11 +96,15 @@ async function resumeApplication(request: Request) {
     // with it. Saved as an instruction answer the agent reads when
     // planning cover-letter/unknown fields.
     const instruction = String(body.instruction ?? "").trim().slice(0, 4000)
+    if (protectedInstruction(instruction))
+      return NextResponse.json({ error: "Enter credentials, codes and CAPTCHA answers only on the official form." }, { status: 400 })
     if (!instruction) return NextResponse.json({ error: "Write an instruction first." }, { status: 400 })
     const [run] = await db.select().from(applicationRuns)
       .where(and(eq(applicationRuns.id, runId), eq(applicationRuns.userId, user.id))).limit(1)
     if (!run || !["unconfirmed", "failed", "paused"].includes(run.status))
       return NextResponse.json({ error: "Only unconfirmed, failed or paused applications can retry with an instruction." }, { status: 409 })
+    if (run.stopReason === "otp")
+      return NextResponse.json({ error: "Complete verification on the official form." }, { status: 409 })
     await db.execute(sql`
       INSERT INTO saved_answer (id, "userId", question, value)
       VALUES (${crypto.randomUUID()}, ${user.id}, ${"Instruction: " + run.company + " — " + run.title}, ${instruction})

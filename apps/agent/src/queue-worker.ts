@@ -99,20 +99,19 @@ export function eventPoster(post: (event: object) => Promise<unknown>,
 function runChild(claim: Claim, systemd: boolean, onEvent?: (event: object) => void, onAsk?: AskHandler, signal?: AbortSignal): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     const script = import.meta.dirname + "/run.ts"
-    // The child gets browser runtime settings plus the Gemini mapping
-    // key/model (the agent's field-mapping fallback reads them in the
-    // child). The queue secret never leaves the supervisor. Without
-    // this, GEMINI_API_KEY set on Railway silently never reached the
-    // agent and every unknown field paused (Task 45).
+    // The Node child performs rule lookup. Keep the queue secret here
+    // and pass only names (never secret values) on the systemd command line.
     const { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH,
-      GEMINI_API_KEY, GEMINI_MODEL } = process.env
+      GEMINI_API_KEY, GEMINI_MODEL, DATABASE_URL, GEMINI_EMBEDDING_MODEL } = process.env
     const child = systemd
       ? spawn("systemd-run", ["--user", "--pipe", "--quiet", "--wait", "--collect",
+          ...["GEMINI_API_KEY", "GEMINI_MODEL", "DATABASE_URL", "GEMINI_EMBEDDING_MODEL"]
+            .filter(name => process.env[name]).map(name => "--setenv=" + name),
           ...limits.map(value => "--property=" + value), process.execPath, script],
           { stdio: ["pipe", "pipe", "pipe"] })
       : spawn(process.execPath, [script], {
           env: { HOME, PATH, TMPDIR, PLAYWRIGHT_BROWSERS_PATH, LD_LIBRARY_PATH,
-            GEMINI_API_KEY, GEMINI_MODEL },
+            GEMINI_API_KEY, GEMINI_MODEL, DATABASE_URL, GEMINI_EMBEDDING_MODEL },
           timeout: 900_000, killSignal: "SIGKILL", stdio: ["pipe", "pipe", "pipe"],
         })
     // User pressed Stop in the tracker: kill the browser child now.

@@ -104,8 +104,7 @@ export function captchaNotice(company: string, title: string) {
 const CAPTCHA_BLOCKED = /problem verifying (?:this|your) submission with captcha|captcha (?:verification )?(?:failed|error|required|was not|not verified|check failed)|(?:failed|error|unable)[^.\n]{0,80}captcha|captcha[^.\n]{0,80}(?:try again|ad ?blocker)/i
 // Emailed security-code run (Greenhouse, 1 Jan 2027): "enter the
 // 8-character code to confirm you're a human" is a code step, never
-// a CAPTCHA - the tracker must show the code field and a security
-// code screenshot label, not a CAPTCHA box with no field.
+// a CAPTCHA - the tracker directs the user to verify on the official form.
 export function securityCodeRun(run: {
   stopReason?: string | null; pendingQuestion?: string | null
   proof?: { reason?: string } | null

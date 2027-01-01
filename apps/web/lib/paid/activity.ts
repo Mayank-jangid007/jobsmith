@@ -74,3 +74,21 @@ export async function appendActivity(db: Db, runId: string, event: ActivityEvent
       WHERE "id" = ${runId}`)
   }
 }
+
+// Same DDL as 0011_agent_rule.sql. Hand-provisioned Neon may lack the
+// extension or DDL privileges. Try once per process, outside the claim path.
+let rulesReady: Promise<void> | undefined
+export function ensureAgentRules(db: Db) {
+  return rulesReady ??= (async () => {
+    await db.execute(sql`CREATE EXTENSION IF NOT EXISTS vector`)
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS "agent_rule" (
+      "id" text PRIMARY KEY,
+      "source_file" text NOT NULL,
+      "section" text NOT NULL,
+      "text" text NOT NULL,
+      "embedding_model" text NOT NULL,
+      "embedding" vector(768) NOT NULL,
+      "updated_at" timestamptz NOT NULL DEFAULT now()
+    )`)
+  })().catch(() => {})
+}

@@ -170,9 +170,9 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // Greenhouse emailed security code (1 Jan 2027 screenshot): the
     // board says "enter the 8-character code to confirm you're a
     // human" - that is a security-code step, NOT a CAPTCHA. Name it
-    // exactly so the tracker shows a code field, never a CAPTCHA box.
+    // exactly and leave it to the user on the official form.
     return pause({ kind: "otp", text:
-      "The board sent a security code to your email. Enter that code in the tracker field and the agent will fill it on this same page and submit. Nothing is submitted until the code is entered." })
+      "The board sent a security code to your email. Enter it only on the official form. Never send a code to Jobsmith. Nothing is submitted until the code is entered." })
   }
   if (visibleControl('input[type="password"], input[autocomplete*="password"]')) {
     // Login/signup wall (Mayank, 30 Dec 2026): some boards demand an
@@ -330,6 +330,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // never ours; an unowned button beside the form can be (Lever).
     if (!synthetic && owner && owner !== form) return []
     const text = submitText(el)
+    if (/\bverify\b/i.test(text + " " + (el.getAttribute("aria-label") ?? ""))) return []
     if (/linkedin|indeed|google|facebook|search|save|draft|sign in|log in|subscribe|newsletter|job alerts?/i.test(text)) return []
     // Multi-step Next/Continue (often type=submit) is never the final
     // submit: clicking it as submit ended email-gate steps as a fake
@@ -665,6 +666,12 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     const legend = clean(textOf(control.closest("fieldset")?.querySelector("legend"))) ??
       clean(control.closest('[role="radiogroup"], [role="group"]')?.getAttribute("aria-label")) ??
       (type === "radio" || type === "checkbox" ? clean(blockLabel) : undefined)
+    // Playwright serializes inspect, so this mirrors protectedQuestion in core.
+    const identity = [label, legend, control.name, control.id].join(" ")
+    if (/password/i.test(identity)) return pause({ kind: "login", text: "Enter credentials only on the official form." })
+    if (/passcode|(?:^|[^a-z])otp(?:[^a-z]|$)|one[-_ ]?time|(?:security|verification|authentication)[-_ ]?code/i.test(identity))
+      return pause({ kind: "otp", text: "Complete verification only on the official form. Never send a code to Jobsmith." })
+    if (/captcha/i.test(identity)) return pause({ kind: "captcha", text: "Complete the CAPTCHA on the official form." })
     const starRequired = (() => {
       let node: Element | null = control
       for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
@@ -954,6 +961,7 @@ export function receipt(origin: string): string | undefined {
   const lines = (document.body?.innerText ?? "").split(/\n/)
     .map(line => line.trim().replace(/^[^\p{L}\p{N}]+/u, "")).filter(Boolean)
   const negated = /not (?:yet )?(?:submitted|received|sent)|submission (?:failed|was not)|failed to submit|application (?:was )?not\b/i
+  if (lines.some(line => negated.test(line))) return
   const strong = new RegExp([
     "thank(?:s| you) for (?:applying|your application)\\b",
     "(?:your )?application (?:has been |have been |was |is )?(?:successfully )?(?:submitted|received|sent|complete|completed)\\b",
@@ -969,7 +977,7 @@ export function receipt(origin: string): string | undefined {
     "application confirmation(?: number| id)?[:#]?\\s*\\S+",
   ].join("|"), "i")
   const weak = /^(?:we will (?:be )?in touch|application (?:is )?complete)[.!]?$/i
-  const line = lines.find(l => !negated.test(l) && (strong.test(l) || weak.test(l)))
+  const line = lines.find(l => strong.test(l) || weak.test(l))
   if (line) return line.slice(0, 200)
   if (/\/(?:confirmation|thank-you|thanks|success)\/?$/i.test(location.pathname))
     return (lines.find(l => /thank|application|submitted|received/i.test(l)) ??
@@ -991,6 +999,8 @@ export function securityCodePrompt(origin: string): boolean {
   const fam = family(originHost)
   if (location.hostname !== originHost && (!fam || family(location.hostname) !== fam)) return false
   const text = document.body?.innerText ?? ""
+  if (Array.from(document.querySelectorAll('input[autocomplete="one-time-code"], input[aria-label*="security code" i], input[aria-label*="verification code" i]'))
+    .some(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)) return true
   return /(?:security|verification) code was sent|sent (?:you )?(?:a )?(?:security|verification) code|enter the (?:\d+-character )?(?:security|verification) code/i.test(text)
 }
 
@@ -1210,51 +1220,4 @@ export function captchaChallengeView(center: boolean): {
     viewportWidth, viewportHeight,
     fullyVisible: r.left >= 0 && r.top >= 0 &&
       r.right <= viewportWidth && r.bottom <= viewportHeight }
-}
-
-
-// Fill an emailed security/verification code on the SAME page the
-// board is showing (Greenhouse 8 single-character boxes, 1 Jan 2027),
-// serialized by Playwright: self-contained. Handles the split-box
-// design (one maxlength=1 input per character), a single code input,
-// and autocomplete="one-time-code". The code comes from the user via
-// the tracker field; the agent never reads mail and never stores it.
-// Returns how many boxes were filled (0 = no code field found).
-export function enterSecurityCode(code: string): number {
-  const clean = code.replace(/[^A-Za-z0-9]/g, "")
-  if (!clean) return 0
-  const shown = (el: Element) => {
-    const r = el.getBoundingClientRect(), st = getComputedStyle(el)
-    return r.width > 0 && r.height > 0 && st.display !== "none" &&
-      st.visibility !== "hidden" && !(el as HTMLInputElement).disabled
-  }
-  const setValue = (el: HTMLInputElement, value: string) => {
-    const setter = Object.getOwnPropertyDescriptor(
-      Object.getPrototypeOf(el), "value")?.set
-    if (setter) setter.call(el, value); else el.value = value
-    el.dispatchEvent(new Event("input", { bubbles: true }))
-    el.dispatchEvent(new Event("change", { bubbles: true }))
-  }
-  const inputs = Array.from(document.querySelectorAll("input"))
-    .filter(el => shown(el) &&
-      !/hidden|checkbox|radio|file|submit|button|password/i.test(el.type))
-  // Split boxes: several maxlength=1 inputs in a row.
-  const boxes = inputs.filter(el => el.maxLength === 1)
-  if (boxes.length >= 4) {
-    let filled = 0
-    boxes.slice(0, clean.length).forEach((box, i) => {
-      box.focus(); setValue(box, clean[i]!); filled++
-    })
-    return filled
-  }
-  const single = inputs.find(el =>
-    el.autocomplete === "one-time-code" ||
-    /otp|security.?code|verification.?code|one.?time/i.test(
-      el.name + " " + el.id + " " + (el.getAttribute("aria-label") ?? "") +
-      " " + (el.placeholder ?? ""))) ??
-    // The only empty text box left on a code-prompt page is the code box.
-    (inputs.length === 1 ? inputs[0] : undefined)
-  if (!single) return 0
-  single.focus(); setValue(single, clean)
-  return 1
 }

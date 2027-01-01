@@ -172,7 +172,7 @@ function fill(data,resume){
       .indexOf(type)>-1)return;
     if(el.getAttribute&&el.getAttribute("tabindex")==="-1")return;
     var hay=labelOf(el)+" | "+(el.name||"")+" "+(el.id||"");
-    if(/captcha|otp|one time|password|honeypot|verification code/i.test(hay))return;
+    if(/captcha|otp|one[-_ ]?time|password|passcode|honeypot|(?:security|verification|authentication)[-_ ]?code/i.test(hay))return;
     for(var r=0;r<data.rules.length;r++){
       var rule=data.rules[r];
       if(new RegExp(rule.match,"i").test(hay)&&

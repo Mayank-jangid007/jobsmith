@@ -41,6 +41,13 @@ test("unknown, other-user, conflicting, unsupported and sensitive answers reques
   }
 })
 
+test("legacy saved codes never become answers to protected fields", async () => {
+  for (const text of ["Security code", "verificationCode", "Authentication code", "OTP", "CAPTCHA", "Password"]) {
+    const result = await answer(profile, [{ ...saved, question: text }], job, { text })
+    assert.equal(result.kind, "input")
+  }
+})
+
 test("same saved answer in different spellings is not a conflict (Phone Country loop)", async () => {
   const rich = { ...profile, phone: "8875705668", location: "Gurugram, Haryana" }
   const variants = [

@@ -6,3 +6,5 @@
 - Honeypot/hidden fields kabhi mat bharo. Captcha/OTP/login = pause.
 - Dry-run me submit POST block. Submitted sirf exact confirmation quote par.
 - Har fixed bug = fixture + test + yahan ek line.
+- Rule retrieval is advisory. Code gates, user instructions and board
+  proof always win. OTP and other credentials stay on the official form.

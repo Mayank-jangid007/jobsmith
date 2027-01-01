@@ -8,6 +8,7 @@
     "@jobsmith/core": "*",
     "@jobsmith/resume": "*",
     "pdf-lib": "^1.17.1",
-    "playwright": "1.57.0"
+    "playwright": "1.57.0",
+    "postgres": "3.4.7"
   }
 }
