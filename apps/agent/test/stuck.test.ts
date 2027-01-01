@@ -149,3 +149,42 @@ test("gemini field understanding: screenshot + facts sent, answer validated", as
   assert.match(body, /Gurugram/)
   delete process.env.GEMINI_API_KEY
 })
+
+test("gemini API check: 429 quota retries fallback model, status reported", async () => {
+  process.env.GEMINI_API_KEY = "test-key"
+  const urls: string[] = []
+  const statuses: string[] = []
+  const fetchFn = (async (url: string) => {
+    urls.push(url)
+    if (urls.length === 1) return { ok: false, status: 429 }
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [
+      { text: JSON.stringify({ action: "click",
+        targetLabel: "Apply now", reason: "opens form" }) },
+    ] } }] }) }
+  }) as unknown as typeof fetch
+  const got = await geminiStuckInstruction({
+    jobTitle: "Developer", company: "Sisco", reason: "form closed",
+    labels, pageText: "Apply now",
+    screenshotJpeg: Buffer.from([0xff, 0xd8, 0xff]),
+    onStatus: status => statuses.push(status.detail),
+  }, fetchFn)
+  assert.equal(got?.targetLabel, "Apply now")
+  assert.match(urls[0]!, /gemini-2\.5-flash-lite/)
+  assert.match(urls[1]!, /gemini-2\.5-flash:/)
+  assert.match(statuses.join(" "), /429.*quota\/rate limit/)
+  assert.match(statuses.join(" "), /Gemini answered/)
+  delete process.env.GEMINI_API_KEY
+})
+
+test("gemini API check: missing key is reported, never silent", async () => {
+  delete process.env.GEMINI_API_KEY
+  const statuses: string[] = []
+  const got = await geminiStuckInstruction({
+    jobTitle: "Developer", company: "Sisco", reason: "form closed",
+    labels, pageText: "Apply now",
+    screenshotJpeg: Buffer.from([0xff, 0xd8, 0xff]),
+    onStatus: status => statuses.push(status.detail),
+  }, (async () => { throw new Error("must not fetch") }) as unknown as typeof fetch)
+  assert.equal(got, null)
+  assert.match(statuses.join(" "), /GEMINI_API_KEY is not set/)
+})

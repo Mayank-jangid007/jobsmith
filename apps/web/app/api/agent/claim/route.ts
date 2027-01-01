@@ -73,6 +73,9 @@ export async function POST(request: Request) {
     const [claimed] = await db.update(applicationRuns).set({ status: "claimed", claimedBy: workerId, claimedAt: new Date(), updatedAt: new Date(), waitingQuestion: null, waitingAnswers: null, waitingUntil: null })
       .where(and(eq(runs.id, run.id), eq(runs.status, "queued"))).returning()
     if (!claimed) return NextResponse.json({ run: null })
+    // passportStatus column self-heal (added 1 Jan 2027, Zoho
+    // Passport Status kept asking - it had no profile home).
+    await db.execute(sql`ALTER TABLE "profile" ADD COLUMN IF NOT EXISTS "passportStatus" text`).catch(() => {})
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)
     const answers = await db.select().from(savedAnswers).where(eq(savedAnswers.userId, run.userId))
     if (profile) profile.resumeText = cleanProfileResumeText(profile)

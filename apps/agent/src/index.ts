@@ -96,8 +96,10 @@ export function normalizeFieldValue(type: string, value: string, label = ""): st
     const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
     if (lpa) return String(Math.round(Number(lpa[1]) * 100000))
     const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
-    // "25000/month" (Zoho screenshot) is not a valid salary either.
-    if (n && /[₹$]|rs\.?|inr|per month|\/month|\bpm\b/i.test(v)) return n[0]
+    // Salary box wants a plain number, always: "25000/month",
+    // "₹25,000/month", "25k per month" all read invalid on Zoho
+    // (Sisco live) and came back as a tracker question.
+    if (n) return n[0]
   }
   // Mobile with separate country-code selector (Zoho flag +91):
   // "+91 8875705668" read invalid; the box wants the 10-digit number.
@@ -1042,7 +1044,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // A placeholder-named field ("Select...") has no real question to
       // match a saved answer against; trusting one filled a guess and
       // died bare. Ask it exactly (with board options) instead.
-      const weakLabel = /^(?:select|choose|please select|please choose)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
+      const weakLabel = /^(?:select|choose|please select|please choose|loading|please wait|processing)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
         .test(field.text.trim()) ||
         /(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(field.text) ||
         /^board message$/i.test(field.text.trim())
@@ -1056,7 +1058,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           onEvent: deps.onEvent }).catch(() => null)
         if (recovered) field.text = recovered
       }
-      const stillWeak = /^(?:select|choose|please select|please choose)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
+      const stillWeak = /^(?:select|choose|please select|please choose|loading|please wait|processing)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
         .test(field.text.trim()) ||
         /(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(field.text)
       let answer = stillWeak ? { kind: "input" as const }
@@ -1208,6 +1210,55 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (deferredIdx.includes(i)) return
     deferredIdx.push(i); deferredAsk.push(q)
   }
+
+  // Zoho Sisco live: mobile box had a US flag / +1 country selector
+  // beside it, so the correct Indian 10-digit number read "Please
+  // enter a valid Mobile" and came back as a question. When the
+  // planned number is Indian, set the board's country selector to
+  // India (+91) first - native select, intl-tel-input flag list, or
+  // a Zoho-style flag dropdown - then fill the number.
+  const setPhoneCountryIndia = async (control: ReturnType<Page["locator"]>) => {
+    const done = await control.evaluate(el => {
+      const scope = el.closest("div, td, li, fieldset")?.parentElement ?? el.parentElement
+      const root: ParentNode = scope ?? document
+      const selects = Array.from(root.querySelectorAll("select"))
+      for (const sel of selects) {
+        const opt = Array.from(sel.options).find(o =>
+          /india/i.test(o.label) || o.value === "IN" || o.value === "+91" || o.value === "91")
+        const looksCountry = Array.from(sel.options).some(o =>
+          /india|united states|\+91|\+1\b/i.test(o.label)) &&
+          sel.options.length > 5
+        if (opt && looksCountry) {
+          sel.value = opt.value
+          sel.dispatchEvent(new Event("input", { bubbles: true }))
+          sel.dispatchEvent(new Event("change", { bubbles: true }))
+          return "select:" + opt.label
+        }
+      }
+      return ""
+    }).catch(() => "")
+    if (done) { deps.onEvent?.("diagnostic", "Phone country set", done); return }
+    // Flag dropdown (intl-tel-input / Zoho): open it, pick India.
+    const flag = page.locator(
+      ".iti__selected-flag, .iti__selected-country, [class*='flag' i][role='button'], " +
+      "[class*='country-code' i], [class*='dial-code' i]").first()
+    if (await flag.count().catch(() => 0)) {
+      const shown = (await flag.innerText().catch(() => "")) +
+        (await flag.getAttribute("title").catch(() => "") ?? "") +
+        (await flag.getAttribute("aria-label").catch(() => "") ?? "")
+      if (/india|\+91/i.test(shown)) return
+      await flag.click({ timeout: 3_000 }).catch(() => {})
+      await page.waitForTimeout(500)
+      const india = page.locator(
+        "li[data-country-code='in'], li[data-dial-code='91'], " +
+        "[role='option']:has-text('India'), li:has-text('India (+91)'), li:has-text('India')").first()
+      if (await india.count().catch(() => 0)) {
+        await india.click({ timeout: 3_000 }).catch(() => {})
+        await page.waitForTimeout(300)
+        deps.onEvent?.("diagnostic", "Phone country set", "India (+91) picked in the flag dropdown")
+      } else await page.keyboard.press("Escape").catch(() => {})
+    }
+  }
   const fillIndices = async (only: Set<number> | null): Promise<FillResult | null> => {
   await dismissOverlays(page, deps)
   const order = initial.form.fields.map((field, i) => ({ field, i }))
@@ -1311,9 +1362,21 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         catch {
           const id = await box.getAttribute("id").catch(() => null)
           const label = id ? page.locator(`label[for=${JSON.stringify(id)}]`) : null
-          if (label && await label.count()) await label.first().click({ timeout: 3_000 })
-          else await box.evaluate(el => (el as HTMLElement).click())
+          if (label && await label.count()) await label.first().click({ timeout: 3_000 }).catch(() => {})
+          else await box.evaluate(el => (el as HTMLElement).click()).catch(() => {})
         }
+        // Zoho Terms box (Sisco live) stayed unticked behind its
+        // custom overlay and came back as a question. Last resort:
+        // set checked + fire input/change/click so board state sees it.
+        if (!await box.isChecked().catch(() => false))
+          await box.evaluate(el => {
+            const input = el as HTMLInputElement
+            input.checked = true
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+            input.dispatchEvent(new Event("change", { bubbles: true }))
+            input.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+            if (!input.checked) input.checked = true
+          }).catch(() => {})
         if (await box.isChecked().catch(() => false)) checked++
       }
       deps.onEvent?.("diagnostic", "Checkbox check",
@@ -1568,13 +1631,39 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       await control.selectOption(values[i]!.split(",").map(v => v.trim())
         .filter(Boolean).map(label => ({ label })))
     }
-    else if (field.options) await control.selectOption({ label: values[i]! }).catch(async () => {
-      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-      const labels = await control.locator("option").allInnerTexts()
-      const match = labels.find(l => norm(l) === norm(values[i]!))
-      if (match) await control.selectOption({ label: match }); else throw new Error("option not found: " + field.text)
-    })
-    else await control.fill(values[i]!)
+    else if (field.options) {
+      await control.selectOption({ label: values[i]! }).catch(async () => {
+        const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+        const labels = await control.locator("option").allInnerTexts()
+        const match = labels.find(l => norm(l) === norm(values[i]!))
+        if (match) await control.selectOption({ label: match }); else throw new Error("option not found: " + field.text)
+      })
+      // Zoho dropdowns (Willing/Passport, Sisco live) can revert a
+      // programmatic pick without a change event: verify the shown
+      // option and re-set by value + dispatch if it fell back.
+      const shown = await control.evaluate(el => {
+        const sel = el as HTMLSelectElement
+        return sel.selectedOptions[0]?.label ?? ""
+      }).catch(() => "")
+      const normS = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+      if (normS(shown) !== normS(values[i]!))
+        await control.evaluate((el, wanted) => {
+          const sel = el as HTMLSelectElement
+          const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+          const opt = Array.from(sel.options).find(o => norm(o.label) === norm(wanted))
+          if (opt) {
+            sel.value = opt.value
+            sel.dispatchEvent(new Event("input", { bubbles: true }))
+            sel.dispatchEvent(new Event("change", { bubbles: true }))
+          }
+        }, values[i]!).catch(() => {})
+    }
+    else {
+      if ((field.type === "tel" || /mobile|phone/i.test(field.text)) &&
+          /^[6-9]\d{9}$/.test(values[i]!.replace(/\D/g, "")))
+        await setPhoneCountryIndia(control)
+      await control.fill(values[i]!)
+    }
     } catch (error) {
       deps.onEvent?.("diagnostic", "Fill error", field.text + ": " +
         ((error instanceof Error ? error.message.split("\n")[0] : String(error)) ?? "").slice(0, 160))
@@ -2238,7 +2327,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         const lpa = v.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?)/i)
         const n = v.replace(/,/g, "").match(/\d+(?:\.\d+)?/)
         if (lpa) v = String(Math.round(Number(lpa[1]) * 100000))
-        else if (n && /[₹$]|rs\.?|inr|per month|\/month/i.test(v)) v = n[0]
+        else if (n) v = n[0]
       }
       if (type === "email") v = v.toLowerCase()
       const maxChars = message.match(/at most\s*(\d+)\s*characters/i)
@@ -2507,7 +2596,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           // Internal ids / "Board message" are never tracker questions.
           const label = error.label.replace(/\*+$/, "").trim()
           if (!/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(label) &&
-              !/^board message$/i.test(label))
+              !/^board message$/i.test(label) &&
+              !/^(?:loading|please wait|processing)[.…]*$/i.test(label))
             unfixable.push({ text: label })
           continue
         }

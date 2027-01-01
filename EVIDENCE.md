@@ -2406,3 +2406,37 @@ production build pass. Live refresh count recorded after deploy.
 - Checks — typecheck pass; full suite 286 tests / 214 pass /
   0 fail / 72 skip (browser fixtures skip, Chromium missing here).
   Live form verify pending Railway deploy.
+
+## 1 Jan 2027 — Zoho Sisco live form: Loading question, US-flag mobile, passport home
+
+- Prompt — Sisco Zoho form still asked Loading, Mobile, Willing to
+  Work Abroad, Passport Status, Current Salary, Terms & Conditions;
+  First Name empty, mobile invalid. Check API limit issue too.
+  Live-form fixture test. One commit.
+- Model and reasoning — Muse (subagent), high.
+- Root causes — div-layout label read board status text "Loading"
+  as the First Name field; mobile country selector sat on US (+1)
+  so the Indian number read invalid; Passport Status had no profile
+  field at all (only a saved answer could answer it); saved
+  "Willing to relocate" did not match board wording "Willing to
+  Work Abroad"; salary "25000/month" was not always normalized;
+  Terms checkbox behind a custom overlay stayed unticked; every
+  Gemini failure (no key, 429 quota, model error) was swallowed, so
+  the tracker showed no Gemini activity and no reason.
+- Result — status text (Loading/please wait/processing) is never a
+  label or tracker question; text box beside a salutation select is
+  First Name; Indian mobile sets the country selector to India
+  (+91) first (native select or flag dropdown); salary always plain
+  number; Terms checkbox direct-set fallback with events; Zoho
+  dropdown pick verified and re-set with change event; saved
+  relocate/passport/current-CTC answers match board wording;
+  passportStatus added end to end (profile UI, schema, migration
+  0012 + self-heal in profile/claim routes, agent claim payload).
+  Gemini calls share one helper: tracker "Gemini API check" event
+  with exact status (missing key, 429 quota, model), 429/503
+  retries once on fallback model gemini-2.5-flash.
+- Checks — typecheck pass, build pass, full suite 291 tests /
+  218 pass / 0 fail / 73 skip (Chromium missing here, browser
+  fixtures including new Sisco div-layout test skipped; download
+  failed). Live verify pending Railway/Vercel deploy + profile
+  passport status filled once.

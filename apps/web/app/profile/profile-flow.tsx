@@ -102,7 +102,8 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         workMode: profile.workMode, expectedCtc: profile.expectedCtc,
         availability: profile.availability, workAuthorization: profile.workAuthorization,
         sponsorshipRequired: profile.sponsorshipRequired,
-        willingToRelocate: profile.willingToRelocate, noticePeriod: profile.noticePeriod,
+        willingToRelocate: profile.willingToRelocate, passportStatus: profile.passportStatus,
+        noticePeriod: profile.noticePeriod,
         currentCtc: profile.currentCtc, gender: profile.gender,
         disabilityStatus: profile.disabilityStatus, veteranStatus: profile.veteranStatus }
       setProfile(next)
@@ -253,6 +254,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
             {field("Work authorization", "workAuthorization", "India")}
             {selectField("Sponsorship required", "sponsorshipRequired", ["Yes", "No"])}
             {selectField("Willing to relocate", "willingToRelocate", ["Yes", "No"])}
+            {selectField("Passport status", "passportStatus", ["Have Passport", "No Passport"])}
             {field("Notice period", "noticePeriod", "Immediate / 0 days")}
             {field("Current CTC", "currentCtc", "₹25,000/month")}
             {selectField("Gender", "gender", ["Male", "Female", "Non-binary", "Prefer not to say"])}

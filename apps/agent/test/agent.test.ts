@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright"
 import { ApplicationTracker } from "@jobsmith/core/tracker"
 import { paidAnswerProvider } from "@jobsmith/answers"
 import { paidResumeProvider } from "@jobsmith/resume"
-import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, registrableDomain, type Application, type Dependencies } from "../src/index.ts"
+import { apply, captchaSubmitError, cssId, geminiAnswer, geminiConfirmation, generateCoverLetter, isUploadService, normalizeFieldValue, registrableDomain, type Application, type Dependencies } from "../src/index.ts"
 import { validationErrors } from "../src/form.ts"
 
 const key = { userId: "candidate", jobId: "canonical" }
@@ -306,6 +306,73 @@ test("Zoho Recruit internal rec_form ids are not questions: table labels fill fr
   assert.deepEqual(submissions, [JSON.stringify(
     ["", "Sam", "Example", "sam@example.test", "8875705668", "Gurugram, Haryana",
      "Yes", "Have Passport", "25000", "500000", "true", "resume.pdf", ""])])
+})
+
+test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms tick", async t => {
+  if (!await hasBrowser(t)) return
+  // Sisco live (1 Jan 2027 screenshot): div labels above boxes,
+  // salutation select + first-name box in one row with a Loading
+  // spinner, US flag (+1) country selector beside the mobile box,
+  // -None- dropdowns, ₹ salary prefix, custom Terms checkbox.
+  // Tracker asked: Loading, Mobile, Willing to Work Abroad,
+  // Passport Status, Current Salary, Terms & Conditions.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">
+      <div class="field"><div class="label">First Name *</div>
+        <div class="row"><select name="rec-form_696108000000063541">
+          <option value="">-None-</option><option>Mr</option><option>Mrs</option><option>Ms</option></select>
+          <span class="loading-label">Loading</span>
+          <input name="rec-form_696108000000063542" type="text"></div></div>
+      <div class="field"><div class="label">Last Name *</div>
+        <input name="rec-form_696108000000063544" type="text"></div>
+      <div class="field"><div class="label">Email *</div>
+        <input name="rec-form_696108000000063548" type="email"></div>
+      <div class="field"><div class="label">Mobile *</div>
+        <div class="row"><select name="country" aria-label="Country code">
+          <option value="US">United States (+1)</option>
+          <option value="IN">India (+91)</option>
+          <option value="GB">United Kingdom (+44)</option>
+          <option value="AE">UAE (+971)</option>
+          <option value="SG">Singapore (+65)</option>
+          <option value="AU">Australia (+61)</option></select>
+          <input name="rec-form_696108000000528043" type="tel"></div></div>
+      <div class="field"><div class="label">Willing to Work Abroad *</div>
+        <select name="rec-form_696108000000063580"><option value="">-None-</option>
+          <option>Yes</option><option>No</option></select></div>
+      <div class="field"><div class="label">Passport Status *</div>
+        <select name="rec-form_696108000000063581"><option value="">-None-</option>
+          <option>Have Passport</option><option>No Passport</option></select></div>
+      <div class="field"><div class="label">Current Salary</div>
+        <span>₹</span><input name="rec-form_696108000000063582" type="text"></div>
+      <div class="field"><div class="label">Terms &amp; Conditions *</div>
+        <label class="terms"><input name="rec-form_696108000000063584" type="checkbox">
+          By submitting this application, I agree to the Terms and Conditions.</label></div>
+      <div class="field"><div class="label">Resume *</div>
+        <input name="rec-form_696108000000063599" type="file"></div>
+      <button type="submit">Submit Application</button>
+    </form>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([...document.querySelectorAll("input, select")].map(
+          el => el.type === "file" ? el.files[0].name
+            : el.type === "checkbox" ? String(el.checked) : el.value)))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    phone: "+91 8875705668", currentCtc: "₹25,000/month",
+    willingToRelocate: "Yes", passportStatus: "Have Passport" } }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [])
+  assert.deepEqual(submissions, [JSON.stringify(
+    ["", "Sam", "Example", "sam@example.test", "IN", "8875705668",
+     "Yes", "Have Passport", "25000", "true", "resume.pdf"])])
 })
 
 test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {
@@ -2119,4 +2186,12 @@ test("Zoho validation errors: rec-form ids and Board message are never questions
   assert.ok(labels.includes("Willing to Work Abroad"), JSON.stringify(errors))
   assert.ok(!labels.some(l => /rec[-_]form|\d{6,}|board message/i.test(l)),
     JSON.stringify(errors))
+})
+
+
+test("normalize: Zoho salary and mobile formats become plain numbers", () => {
+  assert.equal(normalizeFieldValue("text", "₹25,000/month", "Current Salary"), "25000")
+  assert.equal(normalizeFieldValue("text", "25000/month", "Current Salary"), "25000")
+  assert.equal(normalizeFieldValue("text", "5 LPA", "Expected Salary"), "500000")
+  assert.equal(normalizeFieldValue("tel", "+91 8875705668", "Mobile"), "8875705668")
 })

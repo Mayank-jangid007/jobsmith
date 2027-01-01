@@ -16,7 +16,8 @@ interface Claimed {
     name?: string; email?: string; phone?: string; skills?: string[]; yearsExperience?: number | null
     location?: string; headline?: string; links?: string[]; summary?: string; education?: string
     expectedCtc?: string; availability?: string; workAuthorization?: string
-    sponsorshipRequired?: string; willingToRelocate?: string; noticePeriod?: string
+    sponsorshipRequired?: string; willingToRelocate?: string; passportStatus?: string
+    noticePeriod?: string
     currentCtc?: string; gender?: string; disabilityStatus?: string; veteranStatus?: string
     resumeText?: string; targetRoles?: string[]; preferredCities?: string[]; workMode?: string
     resumeFileName?: string; resumeData?: string; resumeMediaType?: string
@@ -99,6 +100,7 @@ export async function execute(claimed: Claim, offline?: Required<Pick<Dependenci
       workAuthorization: profile.workAuthorization || undefined,
       sponsorshipRequired: profile.sponsorshipRequired || undefined,
       willingToRelocate: profile.willingToRelocate || undefined,
+      passportStatus: profile.passportStatus || undefined,
       noticePeriod: profile.noticePeriod || undefined,
       currentCtc: profile.currentCtc || undefined, gender: profile.gender || undefined,
       disabilityStatus: profile.disabilityStatus || undefined,

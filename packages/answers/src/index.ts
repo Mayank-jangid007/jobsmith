@@ -438,8 +438,24 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
         (got.endsWith(" " + wanted) || wanted.endsWith(" " + got) ||
          got.startsWith(wanted + " ") || wanted.startsWith(got + " ")))
   }
+  // Same fact, board wording differs (Zoho Sisco live): profile/saved
+  // "Willing to relocate: Yes" must answer "Willing to Work Abroad",
+  // and a saved "Passport: Yes" must answer "Passport Status" - exact
+  // question matching asked both again while the answer sat saved.
+  const semanticSaved = (question: string) => {
+    const q = canon(question)
+    if (/willing to work (?:abroad|overseas)|work abroad|overseas/.test(label))
+      return /relocat|work abroad|overseas/.test(q)
+    if (/passport/.test(label)) return /passport/.test(q)
+    if (/relocat/.test(label)) return /relocat|work abroad|overseas/.test(q)
+    if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label))
+      return /^(?:current|present|last|previous) compensation$/.test(q)
+    if (/terms|consent|i agree/.test(label)) return /terms|consent|i agree/.test(q)
+    return false
+  }
   const savedValues = saved
-    .filter(item => item.userId === profile.userId && sameQuestion(item.question))
+    .filter(item => item.userId === profile.userId &&
+      (sameQuestion(item.question) || semanticSaved(item.question)))
     // Polluted saves from the old buggy dropdown (dial codes saved for
     // Yes/No questions) must never be reused on a non-country field.
     .filter(item => /phone|country|dial|calling code/.test(label) ||
@@ -459,7 +475,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   if (savedValues.length) {
     const distinct = new Map(savedValues.map(v => [norm(v), v]))
     const stamped = saved.some(item => item.userId === profile.userId &&
-      sameQuestion(item.question) && item.updatedAt)
+      (sameQuestion(item.question) || semanticSaved(item.question)) && item.updatedAt)
     if (distinct.size > 1 && !stamped) return input
     raw = stamped ? [savedValues[savedValues.length - 1]!] : [...distinct.values()]
     source = "saved"

@@ -19,6 +19,61 @@ import type { Page } from "playwright"
 // - Page text se email/phone redact hote hain; profile/resume data
 //   kabhi nahi bheja jata, sirf board ka apna page + screenshot.
 
+
+// Gemini API health, surfaced in the tracker instead of swallowed:
+// no key on the agent host, quota/rate-limit (429), or a model error
+// all read as "Gemini did nothing" live (1 Jan 2027). Every call now
+// reports its exact status, and a 429/503 on the primary model
+// retries once on the fallback model (separate free quota).
+export type GeminiStatus = { ok: boolean; detail: string }
+export async function geminiGenerate(parts: unknown[],
+  fetchFn: typeof fetch = fetch,
+  onStatus?: (status: GeminiStatus) => void): Promise<string | null> {
+  const key = process.env.GEMINI_API_KEY
+  if (!key) {
+    onStatus?.({ ok: false, detail:
+      "GEMINI_API_KEY is not set on the agent host, so Gemini was not called. " +
+      "Set it on Railway and redeploy; deterministic profile/saved answers still run." })
+    return null
+  }
+  const primary = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const models = [...new Set([primary,
+    process.env.GEMINI_FALLBACK_MODEL || "gemini-2.5-flash"])]
+  for (const [at, model] of models.entries()) {
+    try {
+      const res = await fetchFn(
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(model) + ":generateContent", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ contents: [{ parts }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+          signal: AbortSignal.timeout(25_000),
+        })
+      if (!res.ok) {
+        const quota = res.status === 429
+        onStatus?.({ ok: false, detail:
+          "Gemini API " + res.status + " on " + model +
+          (quota ? " (quota/rate limit reached)" : "") +
+          (at + 1 < models.length ? "; retrying fallback model " + models[at + 1] : "") + "." })
+        if ((quota || res.status === 503) && at + 1 < models.length) continue
+        return null
+      }
+      const data = await res.json() as
+        { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      const raw = data.candidates?.[0]?.content?.parts?.map(x => x.text ?? "").join("") ?? ""
+      onStatus?.({ ok: true, detail: "Gemini answered (" + model + ")." })
+      return raw
+    } catch (error) {
+      onStatus?.({ ok: false, detail:
+        "Gemini call failed on " + model + ": " +
+        (error instanceof Error ? error.message.slice(0, 160) : "network error") })
+      return null
+    }
+  }
+  return null
+}
+
 export interface StuckInstruction {
   action: "click" | "scroll" | "wait" | "give_up"
   targetLabel: string
@@ -68,33 +123,21 @@ export function validateStuckInstruction(raw: unknown,
 export async function geminiStuckInstruction(input: {
   jobTitle: string; company: string; reason: string
   labels: readonly string[]; pageText: string; screenshotJpeg: Buffer
+  onStatus?: (status: GeminiStatus) => void
 }, fetchFn: typeof fetch = fetch): Promise<StuckInstruction | null> {
-  const key = process.env.GEMINI_API_KEY
-  if (!key) return null
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
   const text = input.pageText
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
     .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
     .slice(0, 6000)
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [
-          { text: stuckPrompt(input.jobTitle, input.company, input.reason,
-              input.labels, text) },
-          { inline_data: { mime_type: "image/jpeg",
-              data: input.screenshotJpeg.toString("base64") } },
-        ] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
-        signal: AbortSignal.timeout(25_000),
-      })
-    if (!res.ok) return null
-    const data = await res.json() as
-      { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-    const raw = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
-    return validateStuckInstruction(JSON.parse(raw), input.labels)
-  } catch { return null }
+  const raw = await geminiGenerate([
+    { text: stuckPrompt(input.jobTitle, input.company, input.reason,
+        input.labels, text) },
+    { inline_data: { mime_type: "image/jpeg",
+        data: input.screenshotJpeg.toString("base64") } },
+  ], fetchFn, input.onStatus)
+  if (!raw) return null
+  try { return validateStuckInstruction(JSON.parse(raw), input.labels) }
+  catch { return null }
 }
 
 // One recovery attempt on the live page: collect visible clickable
@@ -138,7 +181,8 @@ export async function stuckRecovery(page: Page, input: {
     "data:image/jpeg;base64," + shot.toString("base64"))
   const instruction = await (input.ask ?? geminiStuckInstruction)({
     jobTitle: input.jobTitle, company: input.company, reason: input.reason,
-    labels: seen.labels, pageText: seen.text, screenshotJpeg: shot })
+    labels: seen.labels, pageText: seen.text, screenshotJpeg: shot,
+    onStatus: status => input.onEvent?.("diagnostic", "Gemini API check", status.detail) })
   if (!instruction || instruction.action === "give_up") {
     input.onEvent?.("diagnostic", "Stuck check (Gemini)",
       "Gemini could not find a safe click to clear this" +
@@ -226,10 +270,9 @@ export async function geminiFieldLabel(input: {
   jobTitle: string; company: string; fieldType: string
   options?: readonly string[]; candidates: readonly string[]
   pageText: string; screenshotJpeg: Buffer
+  onStatus?: (status: GeminiStatus) => void
 }, fetchFn: typeof fetch = fetch): Promise<string | null> {
-  const key = process.env.GEMINI_API_KEY
-  if (!key || !input.candidates.length) return null
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  if (!input.candidates.length) return null
   const text = input.pageText
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
     .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
@@ -245,24 +288,14 @@ export async function geminiFieldLabel(input: {
     `CANDIDATE LABELS: ${JSON.stringify(input.candidates)}`,
     `PAGE TEXT: ${text}`,
   ].join("\n")
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [
-          { text: prompt },
-          { inline_data: { mime_type: "image/jpeg",
-              data: input.screenshotJpeg.toString("base64") } },
-        ] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
-        signal: AbortSignal.timeout(25_000),
-      })
-    if (!res.ok) return null
-    const data = await res.json() as
-      { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-    const raw = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
-    return validateFieldLabel(JSON.parse(raw), input.candidates)
-  } catch { return null }
+  const raw = await geminiGenerate([
+    { text: prompt },
+    { inline_data: { mime_type: "image/jpeg",
+        data: input.screenshotJpeg.toString("base64") } },
+  ], fetchFn, input.onStatus)
+  if (!raw) return null
+  try { return validateFieldLabel(JSON.parse(raw), input.candidates) }
+  catch { return null }
 }
 
 // Collect visible label-like texts, screenshot to Gemini, return the
@@ -301,7 +334,10 @@ export async function fieldLabelRecovery(page: Page, input: {
   const label = await (input.ask ?? geminiFieldLabel)({
     jobTitle: input.jobTitle, company: input.company,
     fieldType: input.fieldType, options: input.options,
-    candidates: seen.candidates, pageText: seen.text, screenshotJpeg: shot })
+    candidates: seen.candidates, pageText: seen.text, screenshotJpeg: shot,
+    onStatus: status => input.onEvent?.("diagnostic", "Gemini API check", status.detail) })
+  if (!label) input.onEvent?.("diagnostic", "Gemini field label check",
+    "Gemini could not name this field from the screenshot (see Gemini API check above); the exact question will be asked instead.")
   if (label) input.onEvent?.("diagnostic", "Gemini ne field pehchana",
     "Gemini screenshot dekh kar bola ye field \"" + label + "\" hai; jawab profile/saved answers se bharega.")
   return label
@@ -404,28 +440,17 @@ export async function geminiFieldUnderstanding(input: {
   jobTitle: string; company: string; label: string; fieldType: string
   options?: readonly string[]; candidates: readonly string[]
   facts: Record<string, string>; screenshotJpeg: Buffer
+  onStatus?: (status: GeminiStatus) => void
 }, fetchFn: typeof fetch = fetch): Promise<FieldUnderstanding | null> {
-  const key = process.env.GEMINI_API_KEY
-  if (!key || !Object.keys(input.facts).length) return null
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts: [
-          { text: fieldUnderstandingPrompt(input) },
-          { inline_data: { mime_type: "image/jpeg",
-              data: input.screenshotJpeg.toString("base64") } },
-        ] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
-        signal: AbortSignal.timeout(25_000),
-      })
-    if (!res.ok) return null
-    const data = await res.json() as
-      { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-    const raw = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? "").join("") ?? ""
-    return validateFieldUnderstanding(JSON.parse(raw), input)
-  } catch { return null }
+  if (!Object.keys(input.facts).length) return null
+  const raw = await geminiGenerate([
+    { text: fieldUnderstandingPrompt(input) },
+    { inline_data: { mime_type: "image/jpeg",
+        data: input.screenshotJpeg.toString("base64") } },
+  ], fetchFn, input.onStatus)
+  if (!raw) return null
+  try { return validateFieldUnderstanding(JSON.parse(raw), input) }
+  catch { return null }
 }
 
 // Visible label-like texts on the page (shared by label recovery and
@@ -473,7 +498,11 @@ export async function fieldUnderstanding(page: Page, input: {
   const got = await (input.ask ?? geminiFieldUnderstanding)({
     jobTitle: input.jobTitle, company: input.company, label: input.label,
     fieldType: input.fieldType, options: input.options,
-    candidates: seen.candidates, facts: input.facts, screenshotJpeg: shot })
+    candidates: seen.candidates, facts: input.facts, screenshotJpeg: shot,
+    onStatus: status => input.onEvent?.("diagnostic", "Gemini API check", status.detail) })
+  if (!got) input.onEvent?.("diagnostic", "Gemini field check",
+    "Gemini could not ground a value for \"" + input.label.slice(0, 120) +
+    "\" in your profile/resume (see Gemini API check above); only this missing detail will be asked.")
   if (got) input.onEvent?.("diagnostic", "Gemini ne field samjha",
     "Gemini screenshot dekh kar bola ye field \"" + got.label +
     "\" hai; jawab tumhare profile/resume (" + got.factKey + ") se bhara jayega.")

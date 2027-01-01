@@ -250,3 +250,19 @@ test("Zoho labels: -None- stripped, abroad from relocate, passport status", asyn
     { text: "Passport Status -None-", options: ["Have Passport", "No Passport"] }),
     { kind: "answer", value: "Have Passport", source: "profile" })
 })
+
+test("Zoho Sisco: saved relocate/passport answer board wording", async () => {
+  const saved = [
+    { userId: profile.userId, question: "Willing to relocate", value: "Yes" },
+    { userId: profile.userId, question: "Passport", value: "Yes" },
+    { userId: profile.userId, question: "Current CTC", value: "25000/month" },
+  ]
+  assert.deepEqual(await answer(profile, saved, job,
+    { text: "Willing to Work Abroad", options: ["Yes", "No"] }),
+    { kind: "answer", value: "Yes", source: "saved" })
+  assert.deepEqual(await answer(profile, saved, job,
+    { text: "Passport Status", options: ["Have Passport", "No Passport"] }),
+    { kind: "answer", value: "Have Passport", source: "saved" })
+  assert.deepEqual(await answer(profile, saved, job, { text: "Current Salary" }),
+    { kind: "answer", value: "25000/month", source: "saved" })
+})

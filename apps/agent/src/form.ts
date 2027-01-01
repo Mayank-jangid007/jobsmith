@@ -414,7 +414,11 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   // "Select...", so the field was named that, no saved answer matched
   // the real question, and the run died "Could not fill required
   // field: Select..." with no exact question or options shown.
-  const weakName = /^(?:attach|upload|choose file|browse|select file|field|input|answer|response|enter.*|type.*|select(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|choose(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|please (?:select|choose).*)$/i
+  // Board status text ("Loading", spinner captions) is never a field
+  // label: Zoho Sisco live (1 Jan 2027) the First Name input read as
+  // "Loading", stayed empty, and the tracker asked "Loading" as a
+  // question while the real label sat right above the box.
+  const weakName = /^(?:attach|upload|choose file|browse|select file|field|input|answer|response|loading[.…]*|please wait[.…]*|processing[.…]*|uploading[.…]*|analy[sz]ing[.…]*|enter.*|type.*|select(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|choose(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*|please (?:select|choose).*)$/i
   const stripWeak = (value: string | undefined) => {
     if (!value) return undefined
     const stripped = value
@@ -437,6 +441,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
     // "No, I need sponsorship" after a correct pick, so pre-submit
     // verify could not find the question and paused forever.
     copy.querySelectorAll("style, script, input, textarea, select, svg, " +
+      "[class*='loading' i], [class*='spinner' i], [aria-busy='true'], " +
       '[role="alert"], [class*="error" i], [class*="invalid" i], ' +
       "[class*='singleValue' i], [class*='single-value' i], " +
       "[class*='multiValue' i], [class*='multi-value' i], " +
@@ -594,6 +599,25 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       return undefined
     })()
     const semantic = hint + " " + (ancestorLabel ?? "") + " " + (nearby ?? "")
+    // Zoho div layout (Sisco live): salutation select (-None-/Mr/Mrs)
+    // and the first-name text box share one row under a "First Name"
+    // label div. The text box beside a salutation picker IS the first
+    // name, whatever status text ("Loading") the row also carries.
+    const salutationSibling = type === "text" && (() => {
+      let node: Element | null = control
+      for (let depth = 0; depth < 4 && node?.parentElement; depth++) {
+        node = node.parentElement
+        const selects = Array.from(node.querySelectorAll("select"))
+        if (selects.some(sel => {
+          const opts = Array.from(sel.options).map(o => o.label.trim())
+            .filter(o => o && !/^-?\s*none\s*-?$/i.test(o))
+          return opts.length >= 2 &&
+            opts.every(o => /^(?:mr|mrs|ms|miss|dr|mx)\.?$/i.test(o))
+        })) return true
+        if (node.querySelectorAll("input, textarea, select").length > 3) break
+      }
+      return false
+    })()
     const inferred =
       type === "file" ? (/cover/.test(semantic)
         ? "Cover Letter"
@@ -602,6 +626,7 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
       type === "tel" || /phone|mobile|telephone|whatsapp/.test(hint) ? "Phone" :
       /cover.?letter/.test(hint) ? "Cover Letter" :
       /resume|\bcv\b/.test(hint) ? "Resume" :
+      salutationSibling ? "First Name" :
       /first.?name/.test(hint) ? "First name" :
       /last.?name|surname/.test(hint) ? "Last name" :
       /full.?name|your name|candidate.?name/.test(hint) ? "Name" :
@@ -1111,8 +1136,14 @@ export function validationErrors(): FieldError[] {
       clean(el.closest("label")?.textContent ?? "") ||
       clean(el.getAttribute("aria-label") ?? "") || rowLabel || nearLabel ||
       clean(el.placeholder ?? "")
-    const label = (rawLabel && !internalId(rawLabel) ? rawLabel : "") ||
-      rowLabel || nearLabel || type || "field"
+    const statusLabel = /^(?:loading|please wait|processing|uploading)[.…]*$/i
+    const label = (rawLabel && !internalId(rawLabel) && !statusLabel.test(rawLabel.trim()) ? rawLabel : "") ||
+      (rowLabel && !statusLabel.test(rowLabel.trim()) ? rowLabel : "") ||
+      (nearLabel && !statusLabel.test(nearLabel.trim()) ? nearLabel : "") ||
+      // "First Name cannot be empty" names the field even when the
+      // control's own label read as board status text ("Loading").
+      (messages.join(" ").match(/^(.{2,60}?)\s+(?:cannot be empty|is required|is invalid)/i)?.[1] ?? "") ||
+      type || "field"
     const message = (messages[0] ?? el.validationMessage ?? "This field is required or invalid.").slice(0, 200)
     // The error div often sits inside the wrapping label, so the label
     // text carries the message too ("Expected salaryPlease enter...").

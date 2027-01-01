@@ -191,6 +191,14 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   label ("Current Salary") is shown and filled from profile CTC as a
   plain number (5 LPA = 500000). A salutation select (Mr/Mrs/Ms)
   inside the First Name cell is a Title picker, not First Name.
+  Board status text ("Loading", please wait, processing) is never
+  a field label or tracker question; the text box beside a
+  salutation select is First Name. Indian mobile sets the country
+  selector to India (+91) before filling (US-flag default made the
+  correct number invalid, Zoho Sisco live). Salary boxes always get
+  a plain number. Passport status lives in the profile. Gemini API
+  status (missing key, 429 quota, model error) is shown in the
+  tracker, never swallowed; 429/503 retries the fallback model once.
   Mobile with a separate country-code selector fills the 10-digit
   Indian number, not "+91 ...". Saved dropdown answers match board
   wording (Passport -> "Have Passport") and label variants
