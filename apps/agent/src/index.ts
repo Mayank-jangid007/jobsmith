@@ -662,7 +662,8 @@ type Prepared =
       url: URL;
       refillPlanned: (indices: number[]) => Promise<boolean>;
       fillAnswered: (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
-        Promise<number[] | null> }
+        Promise<number[] | null>;
+      userAnsweredTexts: Set<string> }
 
 // Overlay dismissal (31 Dec 2026 screenshots): a cookie popup
 // ("Your Cookie Choices... ACCEPT / DECLINE") rendered over the
@@ -1206,6 +1207,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Unknowns do NOT pause yet: known fields (resume included) fill
   // first on this page, then the agent waits on the same page for the
   // tracker answers and fills only the answered fields.
+  // Fields user already answered this run: board flags them again
+  // after submit -> never ask the same question again.
+  const userAnsweredTexts = new Set<string>()
   const pausedQuestions = (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
     ({ state: "paused", pending: {
       kind: "question", text: qs[0]!.text,
@@ -1275,6 +1279,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     deps.onEvent?.("answered", "Answer received — filling only that field",
       qs.map(q => q.text).join(" · "))
     const failure = await fillIndices(new Set(indices))
+    if (!failure) qs.forEach(q => userAnsweredTexts.add(q.text))
     return failure ?? ("answered" as const)
   }
 
@@ -2135,8 +2140,16 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     await dismissOverlays(page, deps)
     continue
   }
-  if (verify?.kind === "paused" && verify.pending.kind === "review" && stopAsk.length)
-    return pausedQuestions(stopAsk)
+  if (verify?.kind === "paused" && verify.pending.kind === "review" && stopAsk.length) {
+    // Jawab bharne ke baad wahi sawal dobara nahi (2 Jan 2027):
+    // jo field user pehle hi answer kar chuka, Gemini use phir
+    // askUser me de to hata do; sab purane hon to exact review pause.
+    const fresh = stopAsk.filter(q =>
+      !allAsk.some(a => a.text === q.text))
+    if (fresh.length) return pausedQuestions(fresh)
+    return { state: "paused", pending: { kind: "review",
+      text: verify.pending.text + " Your earlier answer was already filled; the same question will not be asked again. Nothing was submitted." } } as const
+  }
   if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
   if (verify?.kind === "ready") {
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
@@ -2329,7 +2342,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       const failure = await askAndFill(qs, indices)
       if (failure !== "answered") return null
       return indices
-    } } as const
+    }, userAnsweredTexts } as const
 }
 
 function browserEnv() {
@@ -2632,6 +2645,10 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     }
     const refilledOnce = new Map<string, number>()
     const askedPostSubmit = new Set<string>()
+    // Fields the user already answered on this page: board flags
+    // them again -> exact review pause, never the same question
+    // again (2 Jan 2027: "jawab fill baad bhi wahi na aaye").
+    const userAnswered = new Set<string>(prepared.userAnsweredTexts)
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
     let codeAsked = false
     let codeEntered = false
@@ -2884,7 +2901,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
               ask.map(q => "✗ " + q.text).join("\n") +
               "\nAsking these exact questions in the tracker; the form stays open on this page.")
             const filledIdx = await prepared.fillAnswered(ask).catch(() => null)
-            if (filledIdx) { await page.waitForTimeout(500); continue }
+            if (filledIdx) { ask.forEach(q => userAnswered.add(q.text))
+              await page.waitForTimeout(500); continue }
             await proofShot(page, deps, "Page after submit (required fields empty)", ask[0]!.text)
             return await finish({ state: "paused", pending: {
               kind: "question",
@@ -2952,8 +2970,17 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         // Board clearly did not submit and the agent cannot fix the field
         // from provided data: ask about that exact field instead of
         // reporting unconfirmed. The saved answer drives the retry.
-        const ask: { text: string; options?: readonly string[]; type?: string }[] = unfixable.length ? unfixable
+        const askAll: { text: string; options?: readonly string[]; type?: string }[] = unfixable.length ? unfixable
           : refills.map(r => ({ text: r.label }))
+        const ask = askAll.filter(q => !userAnswered.has(q.text))
+        if (!ask.length) {
+          await proofShot(page, deps, "Page after submit (field errors)", askAll[0]!.text)
+          return await finish({ state: "paused", pending: { kind: "review",
+            text: "Not submitted — board still rejects " +
+              askAll.map(q => q.text).join(" + ") +
+              " after your answer was filled on this page, so the same question will not be asked again. " +
+              errorLines.join("; ") } } as const)
+        }
         deps.onEvent?.("check", "Submit check — NOT submitted, board pointed out field errors",
           errorLines.join("\n") +
           "\nThe agent could not fix these from your provided data, so it is asking about the exact field. Nothing was submitted.")
@@ -2961,7 +2988,8 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         // resubmit. Only timeout/no-live-channel falls back to paused.
         if (attempt < 4) {
           const filledIdx = await prepared.fillAnswered(ask).catch(() => null)
-          if (filledIdx) { await page.waitForTimeout(500); continue }
+          if (filledIdx) { ask.forEach(q => userAnswered.add(q.text))
+            await page.waitForTimeout(500); continue }
         }
         await proofShot(page, deps, "Page after submit (field errors)", ask[0]!.text)
         return await finish({ state: "paused", pending: {

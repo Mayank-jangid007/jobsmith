@@ -436,3 +436,10 @@ test("ask user same format: dropdown options and tick carried, not bare text", a
   const p = stuckPrompt("Dev", "Sisco", "stuck", labels, "text", {}, fields)
   assert.match(p, /same format as the board: dropdown with its options, checkbox as a tick/)
 })
+
+test("playbook: decide from screenshot+facts, same question never again after fill", () => {
+  const p = stuckPrompt("Dev", "Sisco", "stuck", labels, "text",
+    { phone: "8875705668" }, [])
+  assert.match(p, /Decide from the screenshot plus the candidate facts/)
+  assert.match(p, /do NOT ask the same question again/)
+})

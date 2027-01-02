@@ -2595,3 +2595,15 @@ production build pass. Live refresh count recorded after deploy.
 - Checks: typecheck pass, build pass, 304 tests — 228 pass, 0 fail,
   76 skip (browser fixtures, hosted CI runs them). Live proof
   pending deploy + Retry.
+
+## 2 Jan 2027 — answered question never repeats
+- Prompt: Mayank — Gemini screenshot + resume/profile data se
+  decision le; jawab fill ke baad wahi sawal dobara na aaye.
+- Fix: playbook decision line (screenshot+facts, shown value match,
+  same error par cause badlo, same question dobara nahi); fields
+  user ne answer kiye wo run bhar yaad - board phir flag kare to
+  exact review pause, same question nahi; Gemini stopAsk pehle
+  answered fields se dedupe.
+- Checks: typecheck/build pass, 306 tests — 229 pass, 0 fail,
+  77 skip (browser fixtures incl. naya answered-field fixture,
+  hosted CI chalata hai). Live proof pending deploy + Retry.

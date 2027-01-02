@@ -1744,6 +1744,43 @@ test("unfixable board field error pauses as a question for that field, not uncon
   assert.equal(submits, 2)
 })
 
+test("answered field flagged again: same question never asked twice", async t => {
+  if (!await hasBrowser(t)) return
+  // User answers Father name same-page, board keeps rejecting it.
+  // Agent must not ask the same question again - exact review pause.
+  const { deps } = setup(t)
+  deps.getBrowser = async () => browser
+  let fatherAsks = 0
+  deps.askUser = async questions => questions.map(q => {
+    if (/father/i.test(q.text)) fatherAsks++
+    return { question: q.text, answer: "Ramesh Example" }
+  })
+  deps.serveOffline = async route => {
+    const req = route.request()
+    if (req.url() !== request.job.applyUrl || req.method() !== "GET") return route.abort()
+    await route.fulfill({ contentType: "text/html", body: `<!doctype html><form method="post">${standard}
+      <label>Father name<input id="father" required></label>
+      <button type="submit">Submit application</button></form>
+      <script>
+        document.forms[0].addEventListener("submit", event => {
+          event.preventDefault()
+          document.querySelectorAll(".field-error").forEach(e => e.remove())
+          const father = document.querySelector("#father")
+          father.setAttribute("aria-invalid", "true")
+          const error = document.createElement("div")
+          error.className = "field-error"
+          error.textContent = "Father name is not accepted"
+          father.parentElement.append(error)
+        })
+      </script>` })
+  }
+  const proof = await apply(request, deps)
+  assert.equal(fatherAsks, 1, JSON.stringify(proof))
+  assert.equal(proof.state, "paused", JSON.stringify(proof))
+  assert.equal(proof.pending.kind, "review")
+  assert.match(proof.pending.text, /same question will not be asked again/)
+})
+
 test("submit network classification proves accepted, rejected, captcha (Task 67)", async () => {
   const { classifySubmitResponse, isSubmitRequest } = await import("../src/index.ts")
   assert.equal(classifySubmitResponse(201, "application/json",
