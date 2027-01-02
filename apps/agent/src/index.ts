@@ -222,7 +222,7 @@ export function generateCoverLetter(profile: ApplicationProfile, job: Job): stri
 // exact option or a value copied from profile; never invents credentials.
 export async function geminiAnswer(profile: ApplicationProfile, saved: readonly SavedAnswer[], job: Job,
   question: { text: string; options?: readonly string[]; type?: string }, context: RuleContext = {}): Promise<string | null> {
-  const key = process.env.GEMINI_API_KEY
+  const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key || protectedQuestion(question.text, question.type)) return null
   const rules = await rulePrompt("field", JSON.stringify({
     label: question.text, type: question.type, options: question.options,
@@ -497,7 +497,7 @@ export interface ConfirmationRead {
 export async function geminiConfirmation(job: Job, pageText: string, finalPath: string,
   signals: { formFields: number; submitButton: boolean; network?: string; alerts?: string },
   context: RuleContext = {}): Promise<ConfirmationRead | null> {
-  const key = process.env.GEMINI_API_KEY
+  const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key || !pageText.trim() || securityCodeText(pageText) || captchaSubmitError(pageText) ||
       /\b(?:enter|type|confirm|create) (?:a |your |the )?(?:password|passcode)\b/i.test(pageText)) return null
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"

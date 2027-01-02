@@ -316,3 +316,24 @@ test("stop loop: screenshot to tracker+Gemini, grounded fill, after screenshot, 
       fields: [{ text: "Passport Status", type: "select-one",
         options: ["Have Passport", "No Passport"] }] })?.fills.length, 0)
 })
+
+test("gemini 401: key cleaned, google error reason in status; location star guard", async () => {
+  const { geminiGenerate, validateInstructionPlan } = await import("../src/stuck.ts")
+  process.env.GEMINI_API_KEY = '  "test-key-123" \n'
+  let sentKey = ""
+  const statuses: string[] = []
+  const fetchFn = (async (_url: string, init: { headers: Record<string,string> }) => {
+    sentKey = init.headers["x-goog-api-key"] ?? ""
+    return { ok: false, status: 401,
+      text: async () => JSON.stringify({ error: { message: "API key not valid" } }) }
+  }) as unknown as typeof fetch
+  assert.equal(await geminiGenerate([{ text: "hi" }], fetchFn,
+    s => statuses.push(s.detail)), null)
+  assert.equal(sentKey, "test-key-123")
+  assert.match(statuses.join(" "), /401.*API key not valid/)
+  const plan = validateInstructionPlan({ reply: "ok", clicks: [], fills: [
+    { field: "Current Location *", value: "8875705668", factKey: "phone" }] },
+    { fields: [{ text: "Current Location *", type: "text" }],
+      facts: { phone: "8875705668" }, labels: [] })
+  assert.deepEqual(plan?.fills, [])
+})

@@ -473,7 +473,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     if (/salary|ctc|compensation/.test(label)) return /\d/.test(v)
     if (/passport/.test(label) && /(expir|valid)/.test(label))
       return /\d{4}|\d{1,2}[/-]\d{1,2}/.test(v)
-    if (/^(?:current )?(?:location|city)$|where (?:are you|do you)/.test(label))
+    if (/(?:location|city|address)/.test(label) || /where (?:are you|do you)/.test(label))
       return /[a-z]/i.test(v) && !/^\+?[\d\s-]{7,}$/.test(v)
     if (/^(?:your )?(?:phone|mobile|telephone|contact number|whatsapp)/.test(label) &&
         !/type|country|code/.test(label))

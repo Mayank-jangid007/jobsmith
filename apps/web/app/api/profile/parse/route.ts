@@ -5,7 +5,7 @@ import { parseResumeText, sanitizeProfile, uniqueSkills } from "../../../../lib/
 export const runtime = "nodejs"
 
 async function geminiEnrich(text: string) {
-  const key = process.env.GEMINI_API_KEY
+  const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key) return null
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
   try {

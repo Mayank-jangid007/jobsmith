@@ -21,7 +21,7 @@ export async function geminiDecide(label: string, kind: string,
   options: readonly string[] | undefined, facts: string,
   fetchFn: typeof fetch = fetch, context: RuleContext = {})
   : Promise<{ ok: true; value: string } | { ok: false; reason: string }> {
-  const key = process.env.GEMINI_API_KEY;
+  const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "");
   if (!key) return { ok: false, reason: "gemini_not_configured" };
   if (protectedQuestion(label, kind)) return { ok: false, reason: "protected_field" };
   const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash-lite";

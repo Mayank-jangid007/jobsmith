@@ -272,6 +272,10 @@ export function cleanProfileData<T extends object>(profileIn: T): T {
     .filter(v => /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(v) || /^https?:\/\//i.test(v))
     .map(v => /^https?:\/\//i.test(v) ? v : "https://" + v))]
   return { ...profileIn,
+    // Polluted profile location holding a phone number (live
+    // 2 Jan 2027) must never reach the agent as a location fact.
+    location: /^\+?[\d\s-]{7,}$/.test((profile.location ?? "").trim())
+      ? "" : profile.location,
     summary: (profile.summary ?? "")
       .replace(/group expense management application/gi, "subscription cost-sharing marketplace")
       .replace(/group-expense app/gi, "subscription cost-sharing marketplace"),

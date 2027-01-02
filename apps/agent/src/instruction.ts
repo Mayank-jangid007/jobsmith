@@ -79,7 +79,7 @@ export function instructionNote(p: ParsedInstruction): string {
 // channel. Only the parser above and the user's own retry button authorize
 // anything. Never send grid coordinates, cover letters or codes to the model.
 export async function interpretInstruction(p: ParsedInstruction, context: RuleContext = {}) {
-  const key = process.env.GEMINI_API_KEY
+  const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key || !process.env.DATABASE_URL) return
   try {
     const words = p.raw.toLowerCase().replace(/’/g, "'").match(/\b(?:do|not|no|don't|dont|never|mat|nahi|nhi|bina|click|press|verify|retry|screenshot|again|send|photo|ss|bhejo|captcha|grid|cover|letter|resume|upload|skip|dobara|try|karo|fill|field|dropdown|option|select|check|submit)\b/g)

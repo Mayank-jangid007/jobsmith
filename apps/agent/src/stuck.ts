@@ -29,7 +29,11 @@ export type GeminiStatus = { ok: boolean; detail: string }
 export async function geminiGenerate(parts: unknown[],
   fetchFn: typeof fetch = fetch,
   onStatus?: (status: GeminiStatus) => void): Promise<string | null> {
-  const key = process.env.GEMINI_API_KEY
+  // Railway paste can carry quotes/space/newline around the key;
+  // Google answers 401 for that while the key itself is fine
+  // (live 2 Jan 2027). Clean before every call.
+  const key = (process.env.GEMINI_API_KEY ?? "").trim()
+    .replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key) {
     onStatus?.({ ok: false, detail:
       "GEMINI_API_KEY is not set on the agent host, so Gemini was not called. " +
@@ -52,9 +56,17 @@ export async function geminiGenerate(parts: unknown[],
         })
       if (!res.ok) {
         const quota = res.status === 429
+        // Google's own error message (never the key) so a 401 says
+        // WHY - bad key, restricted key, or wrong format.
+        const why = await (typeof res.text === "function"
+          ? res.text() : Promise.resolve("")).then(t => {
+          try { return String(JSON.parse(t)?.error?.message ?? "") }
+          catch { return "" }
+        }).catch(() => "")
         onStatus?.({ ok: false, detail:
           "Gemini API " + res.status + " on " + model +
           (quota ? " (quota/rate limit reached)" : "") +
+          (why ? ": " + why.slice(0, 200) : "") +
           (at + 1 < models.length ? "; retrying fallback model " + models[at + 1] : "") + "." })
         if ((quota || res.status === 503) && at + 1 < models.length) continue
         return null
@@ -683,7 +695,9 @@ export function validateInstructionPlan(raw: unknown, input: {
     if (/salary|ctc|compensation/i.test(field.text) && !/\d/.test(grounded)) grounded = ""
     if (/passport/i.test(field.text) && /(expir|valid)/i.test(field.text) &&
         !/\d{4}|\d{1,2}[/-]\d{1,2}/.test(grounded)) grounded = ""
-    if (/^(?:current )?(?:location|city)$/i.test(field.text.trim()) &&
+    // "Current Location *" - the required star broke the anchored
+    // regex live, phone landed in location again (2 Jan 2027).
+    if (/(?:location|city|address)/i.test(field.text) &&
         /^\+?[\d\s-]{7,}$/.test(grounded)) grounded = ""
     if (grounded && !fills.some(x => x.field === field.text))
       fills.push({ field: field.text, value: grounded.slice(0, 2000), factKey })
