@@ -103,6 +103,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
         availability: profile.availability, workAuthorization: profile.workAuthorization,
         sponsorshipRequired: profile.sponsorshipRequired,
         willingToRelocate: profile.willingToRelocate, passportStatus: profile.passportStatus,
+        passportExpiry: profile.passportExpiry,
         noticePeriod: profile.noticePeriod,
         currentCtc: profile.currentCtc, gender: profile.gender,
         disabilityStatus: profile.disabilityStatus, veteranStatus: profile.veteranStatus }
@@ -255,6 +256,7 @@ export function ProfileFlow({ jobs, initialNow, signedIn, initialProfile }: {
             {selectField("Sponsorship required", "sponsorshipRequired", ["Yes", "No"])}
             {selectField("Willing to relocate", "willingToRelocate", ["Yes", "No"])}
             {selectField("Passport status", "passportStatus", ["Have Passport", "No Passport"])}
+            {field("Passport expiry date", "passportExpiry", "2030-08-07")}
             {field("Notice period", "noticePeriod", "Immediate / 0 days")}
             {field("Current CTC", "currentCtc", "₹25,000/month")}
             {selectField("Gender", "gender", ["Male", "Female", "Non-binary", "Prefer not to say"])}

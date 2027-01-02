@@ -5,7 +5,7 @@ export interface PreparedProfile {
   skills?: string[]; yearsExperience?: number | null; education?: string
   expectedCtc?: string; currentCtc?: string; noticePeriod?: string
   availability?: string; workAuthorization?: string; sponsorshipRequired?: string
-  willingToRelocate?: string; passportStatus?: string; workMode?: string; links?: string[]
+  willingToRelocate?: string; passportStatus?: string; passportExpiry?: string; workMode?: string; links?: string[]
 }
 export function preparedAnswers(p: PreparedProfile): { question: string; value: string }[] {
   const out: { question: string; value: string }[] = []
@@ -28,6 +28,7 @@ export function preparedAnswers(p: PreparedProfile): { question: string; value: 
   add("Do you require sponsorship?", p.sponsorshipRequired)
   add("Are you willing to relocate?", p.willingToRelocate)
   add("Passport Status", p.passportStatus)
+  add("Passport Expiry Date", p.passportExpiry)
   add("What work mode do you prefer?", p.workMode)
   for (const link of p.links ?? []) {
     if (/linkedin\.com/i.test(link)) add("What is your LinkedIn profile?", link)

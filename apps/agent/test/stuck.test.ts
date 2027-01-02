@@ -13,6 +13,27 @@ test("stuck prompt: job, reason, labels and guardrails are in the prompt", () =>
   assert.match(p, /No application form was found/)
   assert.match(p, /Accept all cookies/)
   assert.match(p, /NEVER choose a CAPTCHA/)
+  // Mode 1 (form samajhna) is named in the prompt itself, with the
+  // conditional-field and Loading/dial-code warnings (2 Jan 2027).
+  assert.match(p, /MODE 1 - UNDERSTAND THE FORM/)
+  assert.match(p, /Passport Expiry Date/)
+  assert.match(p, /\(\+1\)/)
+})
+
+test("field understanding prompt: mode 2 named, conditional + Loading explained", () => {
+  const p = fieldUnderstandingPrompt({
+    jobTitle: "Front-End Developer", company: "Sisco Jobs",
+    label: "(+1) Loading", fieldType: "tel",
+    candidates: ["Mobile", "Passport Expiry Date"],
+    facts: { phone: "8875705668", passportExpiry: "2030-08-07" } })
+  assert.match(p, /MODE 2 - ANSWER THE QUESTION/)
+  assert.match(p, /Conditional fields count/)
+  assert.match(p, /spinner caption/)
+  // "(+1) Loading" can never come back as the question label.
+  assert.equal(validateFieldUnderstanding(
+    { label: "(+1) Loading", value: "8875705668", factKey: "phone" },
+    { label: "Mobile", candidates: ["Mobile", "(+1) Loading"],
+      facts: { phone: "8875705668" } }), null)
 })
 
 test("validate: exact visible label click passes, invented label rejected", () => {

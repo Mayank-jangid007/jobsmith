@@ -191,6 +191,17 @@ Pause kinds: `question`, `captcha`, `otp`, `login`, `resume`, `review`.
   label ("Current Salary") is shown and filled from profile CTC as a
   plain number (5 LPA = 500000). A salutation select (Mr/Mrs/Ms)
   inside the First Name cell is a Title picker, not First Name.
+  Board status text ("Loading", please wait, processing) and phone
+  dial codes ("(+1)") are never a field label or tracker question,
+  alone or combined ("(+1) Loading", Sisco 2 Jan 2027). Conditional
+  fields revealed by an earlier answer (Have Passport -> Passport
+  Expiry Date) are re-scanned, understood (Gemini mode 2 when
+  unclear) and filled from profile facts (passportExpiry) or asked
+  clearly by their real name in the same one batch. Gemini has two
+  named modes: mode 1 understand-the-form (where to click so the
+  form opens/moves on), mode 2 answer-the-question (which profile/
+  resume fact fills this field). Tracker screenshots open in an
+  in-page overlay - data: URLs do not open in a new tab.
   Board status text ("Loading", please wait, processing) is never
   a field label or tracker question; the text box beside a
   salutation select is First Name. Indian mobile sets the country

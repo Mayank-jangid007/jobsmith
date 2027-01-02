@@ -400,6 +400,14 @@ export function inspect(expected: { url: string; form?: Form; values?: string[];
   )
   const clean = (value: string | null | undefined) =>
     value?.replace(/\s+/g, " ")
+      // "(+1) Loading" (Sisco live, 2 Jan 2027): the phone country
+      // selector's dial code plus a spinner caption became the field
+      // label and then a tracker question nobody could understand.
+      // Dial codes and board status words are never label text, at
+      // either edge or alone.
+      .replace(/\(\+\d{1,4}\)/g, " ")
+      .replace(/^(?:loading|please wait|processing|uploading|analy[sz]ing)[.…]*\s+/i, " ")
+      .replace(/\s+(?:loading|please wait|processing|uploading|analy[sz]ing)[.…]*$/i, " ")
       // Zoho placeholder option text ("-None-") rides along in the
       // container text and renamed First Name / dropdown fields, so
       // no profile or saved answer matched (1 Jan 2027 screenshot).
@@ -1042,7 +1050,13 @@ export function securityCodePrompt(origin: string): boolean {
 // those fields and submit again, or ask the user about that exact field.
 export interface FieldError { label: string; message: string; id?: string; name?: string }
 export function validationErrors(): FieldError[] {
-  const clean = (v: string) => v.replace(/\s+/g, " ").trim()
+  // Same label hygiene as inspect(): "(+1) Loading" is a dial code
+  // plus spinner caption, never the field's name (Sisco, 2 Jan 2027).
+  const clean = (v: string) => v.replace(/\s+/g, " ")
+    .replace(/\(\+\d{1,4}\)/g, " ")
+    .replace(/^(?:loading|please wait|processing|uploading)[.…]*\s+/i, " ")
+    .replace(/\s+(?:loading|please wait|processing|uploading)[.…]*$/i, " ")
+    .trim()
   const visible = (el: Element) => {
     const rect = el.getBoundingClientRect()
     const style = getComputedStyle(el)

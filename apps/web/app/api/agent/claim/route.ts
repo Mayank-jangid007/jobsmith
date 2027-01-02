@@ -76,6 +76,9 @@ export async function POST(request: Request) {
     // passportStatus column self-heal (added 1 Jan 2027, Zoho
     // Passport Status kept asking - it had no profile home).
     await db.execute(sql`ALTER TABLE "profile" ADD COLUMN IF NOT EXISTS "passportStatus" text`).catch(() => {})
+    // passportExpiry self-heal (2 Jan 2027): Have Passport reveals an
+    // expiry-date field on Zoho; it needs a profile home too.
+    await db.execute(sql`ALTER TABLE "profile" ADD COLUMN IF NOT EXISTS "passportExpiry" text`).catch(() => {})
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)
     const answers = await db.select().from(savedAnswers).where(eq(savedAnswers.userId, run.userId))
     if (profile) profile.resumeText = cleanProfileResumeText(profile)

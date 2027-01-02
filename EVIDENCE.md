@@ -2469,3 +2469,34 @@ production build pass. Live refresh count recorded after deploy.
   fixtures skipped; download failed). Live proof still pending:
   Railway deployment must show the new commit Active, then Retry
   must show Agent version + Gemini lines in the tracker.
+
+## 2 Jan 2027 — "(+1) Loading" question, screenshot not opening, passport expiry
+
+- Prompt — agent stopped again with an unclear "(+1) Loading"
+  question; tracker screenshot would not open; Gemini must get
+  screenshot + prompt in two modes (understand the form / answer
+  the question from profile data); Passport select reveals an
+  expiry-date field the agent must understand first. Test on a
+  Sisco-Zoho-like form on our own system, one commit.
+- Model and reasoning — Muse (subagent), high.
+- Root causes — label hygiene only rejected a bare "Loading"; the
+  dial code "(+1)" beside the mobile box plus the spinner caption
+  combined into a label that passed every filter. Screenshots are
+  data: URLs and Chrome blocks top-level navigation to them, so
+  tap-to-open in a new tab silently did nothing. Passport expiry
+  had no profile home, so the conditional field could only ask.
+- Result — dial codes and status words are stripped from labels in
+  inspect() and validationErrors(); Gemini prompts name mode 1
+  (understand the form, where to click) and mode 2 (answer the
+  question from candidate facts), both explaining conditional
+  fields and Loading/dial-code noise; "(+1) Loading" can never
+  validate back as a question label. passportExpiry is a profile
+  fact end to end (profile UI, schema, migration 0013, self-heal,
+  claim payload, answers/prepared, Gemini facts). Tracker
+  screenshots open in an in-page overlay.
+- Checks — typecheck pass, build pass, full suite with real
+  Chromium (sandboxed executable): 292 tests, 292 pass, 0 fail,
+  0 skip. The Sisco fixture now carries "(+1) Loading" beside the
+  mobile box and a Passport Expiry Date field revealed only after
+  Have Passport; submitted values assert expiry filled and zero
+  questions asked. Live proof pending deploy + Retry.

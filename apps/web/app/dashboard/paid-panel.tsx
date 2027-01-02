@@ -48,6 +48,39 @@ function elapsed(createdAt: string|undefined, now: number){
   return `${Math.floor(m/60)}h ${m%60}m ago`
 }
 
+// Screenshot proof opens in an overlay, never a new tab: screenshots
+// are data: URLs and Chrome blocks top-level navigation to them, so
+// tap-to-open silently did nothing (Sisco tracker, 2 Jan 2027).
+function Shot({ src, alt, className, imgClassName, caption }: {
+  src: string; alt: string; className?: string; imgClassName?: string
+  caption?: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        className={className ?? "block w-full text-left"}
+        title="Tap to open full size" aria-label={alt}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={alt} className={imgClassName} />
+        {caption && <span className="mt-1 block text-xs text-neutral-400">{caption}</span>}
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+          role="dialog" aria-label={alt} onClick={() => setOpen(false)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={alt}
+            className="max-h-full max-w-full rounded-lg border border-neutral-700 object-contain" />
+          <button type="button" onClick={() => setOpen(false)}
+            className="absolute right-4 top-4 rounded-full bg-neutral-800 px-4 py-2 text-sm text-white">
+            Close ✕
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
 // Filled official form inside Jobsmith (Task 80, Mayank's middle
 // path): no live-photo takeover, no extension, no script paste.
 // The official board form opens here in a sandboxed iframe with
@@ -409,12 +442,9 @@ export function PaidPanel() {
     return (
       <article key={run.id} className="flex items-center gap-3 rounded-xl border border-emerald-400/40 p-3">
         {shot && (
-          <a href={shot} target="_blank" rel="noopener noreferrer" className="shrink-0"
-            title="Confirmation screenshot — tap to open full size">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={shot} alt="Confirmation page screenshot — tap to open full size"
-              className="h-14 w-20 rounded-md border border-neutral-800 object-cover object-top" />
-          </a>
+          <Shot src={shot} alt="Confirmation page screenshot — tap to open full size"
+            className="shrink-0"
+            imgClassName="h-14 w-20 rounded-md border border-neutral-800 object-cover object-top" />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -457,11 +487,9 @@ export function PaidPanel() {
                   <p className="text-sm font-semibold text-emerald-300">Submitted ✓ — application complete</p>
                   {run.proof?.confirmation && <p className="mt-1 text-sm text-neutral-300">Board said: “{run.proof.confirmation}”</p>}
                   {latestScreenshot(run)
-                    ? <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={latestScreenshot(run)} alt="Screenshot of the confirmation page after submit" className="mt-2 w-full rounded-lg border border-neutral-800" />
-                        <span className="mt-1 block text-xs text-neutral-400">Confirmation page screenshot — tap to open full size</span>
-                      </a>
+                    ? <Shot src={latestScreenshot(run)!} alt="Screenshot of the confirmation page after submit"
+                        imgClassName="mt-2 w-full rounded-lg border border-neutral-800"
+                        caption="Confirmation page screenshot — tap to open full size" />
                     : <p className="mt-1 text-sm text-neutral-400">Confirmation screenshot is saved in the activity thread below.</p>}
                   <button type="button" className="secondary mt-3 px-4 py-2"
                     onClick={() => markSeen(run.id)}>
@@ -475,13 +503,13 @@ export function PaidPanel() {
                   (31 Dec 2026). Captcha keeps its own box below. */}
               {["paused","failed","unconfirmed"].includes(run.status) &&
                 run.stopReason !== "captcha" && !captchaBlocked(run) && latestScreenshot(run) && (
-                <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer" className="mt-3 block rounded-xl border border-neutral-700 p-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={latestScreenshot(run)} alt="Screenshot proof of where the agent stopped" className="w-full rounded-lg border border-neutral-800" />
-                  <span className="mt-1 block text-xs text-neutral-400">{securityCodeRun(run)
-                    ? "Security code screenshot — enter the code from your email. Tap to open full size."
-                    : "Screenshot proof — where the agent stopped. Tap to open full size."}</span>
-                </a>
+                <div className="mt-3 rounded-xl border border-neutral-700 p-3">
+                  <Shot src={latestScreenshot(run)!} alt="Screenshot proof of where the agent stopped"
+                    imgClassName="w-full rounded-lg border border-neutral-800"
+                    caption={securityCodeRun(run)
+                      ? "Security code screenshot — enter the code from your email. Tap to open full size."
+                      : "Screenshot proof — where the agent stopped. Tap to open full size."} />
+                </div>
               )}
               <p className="mt-1 text-sm text-neutral-400">{run.company} · {run.location} · <a className="underline" href={run.applyUrl} target="_blank" rel="noopener noreferrer">Official form</a></p>
               {run.proof?.confirmation && <p className="mt-2 text-sm">Proof: {run.proof.confirmation}</p>}
@@ -496,10 +524,9 @@ export function PaidPanel() {
                         ? <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-neutral-900 p-2 font-mono text-[12px] leading-relaxed text-neutral-300">{event.detail}</pre>
                         : <p className={`whitespace-pre-wrap break-words text-sm ${event.step === "diagnostic" ? "text-neutral-500" : "text-neutral-400"}`}>{event.detail}</p>)}
                       {event.screenshot && (
-                        <a href={event.screenshot} target="_blank" rel="noopener noreferrer">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={event.screenshot} alt="Screenshot of the board page the agent saw" className="mt-2 max-h-64 rounded-lg border border-neutral-800" />
-                        </a>
+                        <Shot src={event.screenshot} alt="Screenshot of the board page the agent saw"
+                          className="block text-left"
+                          imgClassName="mt-2 max-h-64 rounded-lg border border-neutral-800" />
                       )}
                     </li>
                   ))}
@@ -521,11 +548,9 @@ export function PaidPanel() {
                   <p className="text-sm font-semibold text-amber-200">{notice.heading}</p>
                   <p className="mt-1 text-sm text-amber-100/90">{notice.body}</p>
                   {run.stopReason !== "login" && latestScreenshot(run) && (
-                    <a href={latestScreenshot(run)} target="_blank" rel="noopener noreferrer">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={latestScreenshot(run)} alt="CAPTCHA screenshot where the agent stopped" className="mt-2 w-full rounded-lg border border-neutral-700" />
-                      <span className="mt-1 block text-xs text-neutral-400">CAPTCHA screenshot — tap to open full size</span>
-                    </a>
+                    <Shot src={latestScreenshot(run)!} alt="CAPTCHA screenshot where the agent stopped"
+                      imgClassName="mt-2 w-full rounded-lg border border-neutral-700"
+                      caption="CAPTCHA screenshot — tap to open full size" />
                   )}
                   {/* One Open official form button only (Mayank): when the
                       filled-form fallback below renders its own, hide this

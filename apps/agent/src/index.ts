@@ -327,6 +327,7 @@ export function understandingFacts(profile: ApplicationProfile,
   put("sponsorshipRequired", profile.sponsorshipRequired)
   put("willingToRelocate", profile.willingToRelocate)
   put("passportStatus", profile.passportStatus)
+  put("passportExpiry", (profile as { passportExpiry?: unknown }).passportExpiry)
   put("education", profile.education); put("skills", profile.skills)
   put("targetRoles", profile.targetRoles)
   put("preferredCities", profile.preferredCities); put("workMode", profile.workMode)

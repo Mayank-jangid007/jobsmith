@@ -71,7 +71,7 @@ export const profiles = pgTable("profile", {
   workMode: text("workMode"), expectedCtc: text("expectedCtc"),
   availability: text("availability"), workAuthorization: text("workAuthorization"),
   sponsorshipRequired: text("sponsorshipRequired"),
-  willingToRelocate: text("willingToRelocate"), passportStatus: text("passportStatus"),
+  willingToRelocate: text("willingToRelocate"), passportStatus: text("passportStatus"), passportExpiry: text("passportExpiry"),
   noticePeriod: text("noticePeriod"),
   currentCtc: text("currentCtc"), gender: text("gender"),
   disabilityStatus: text("disabilityStatus"), veteranStatus: text("veteranStatus"),

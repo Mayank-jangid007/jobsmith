@@ -18,6 +18,7 @@ export interface CandidateProfile {
   sponsorshipRequired: string
   willingToRelocate: string
   passportStatus: string
+  passportExpiry: string
   noticePeriod: string
   currentCtc: string
   gender: string
@@ -34,7 +35,7 @@ export const emptyProfile: CandidateProfile = {
   yearsExperience: null, skills: [], links: [], summary: "", education: "",
   targetRoles: [], preferredCities: [], workMode: "Any", expectedCtc: "",
   availability: "Immediate", workAuthorization: "India", sponsorshipRequired: "",
-  willingToRelocate: "", passportStatus: "", noticePeriod: "", currentCtc: "", gender: "",
+  willingToRelocate: "", passportStatus: "", passportExpiry: "", noticePeriod: "", currentCtc: "", gender: "",
   disabilityStatus: "", veteranStatus: "", resumeFileName: "", resumeText: "",
 }
 
@@ -235,6 +236,7 @@ export function sanitizeProfile(input: unknown): CandidateProfile {
     sponsorshipRequired: text("sponsorshipRequired", 40),
     willingToRelocate: text("willingToRelocate", 40),
     passportStatus: text("passportStatus", 40),
+    passportExpiry: text("passportExpiry", 40),
     noticePeriod: text("noticePeriod", 80), currentCtc: text("currentCtc", 80),
     gender: text("gender", 80), disabilityStatus: text("disabilityStatus", 120),
     veteranStatus: text("veteranStatus", 120),

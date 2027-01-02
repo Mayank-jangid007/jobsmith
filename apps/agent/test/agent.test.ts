@@ -335,6 +335,7 @@ test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms ti
           <option value="AE">UAE (+971)</option>
           <option value="SG">Singapore (+65)</option>
           <option value="AU">Australia (+61)</option></select>
+          <span>(+1) Loading</span>
           <input name="rec-form_696108000000528043" type="tel"></div></div>
       <div class="field"><div class="label">Willing to Work Abroad *</div>
         <select name="rec-form_696108000000063580"><option value="">-None-</option>
@@ -342,6 +343,12 @@ test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms ti
       <div class="field"><div class="label">Passport Status *</div>
         <select name="rec-form_696108000000063581"><option value="">-None-</option>
           <option>Have Passport</option><option>No Passport</option></select></div>
+      <div class="field" id="expiry-wrap" style="display:none"><div class="label">Passport Expiry Date *</div>
+        <input name="rec-form_696108000000063583" type="date"></div>
+      <script>document.querySelector('[name="rec-form_696108000000063581"]')
+        .addEventListener("change", e => {
+          document.getElementById("expiry-wrap").style.display =
+            e.target.value === "Have Passport" ? "" : "none" })</script>
       <div class="field"><div class="label">Current Salary</div>
         <span>₹</span><input name="rec-form_696108000000063582" type="text"></div>
       <div class="field"><div class="label">Terms &amp; Conditions *</div>
@@ -369,7 +376,8 @@ test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms ti
   deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
   const proof = await apply({ ...request, profile: { ...request.profile,
     phone: "+91 8875705668", currentCtc: "₹25,000/month",
-    willingToRelocate: "Yes", passportStatus: "Have Passport" } }, deps)
+    willingToRelocate: "Yes", passportStatus: "Have Passport",
+    passportExpiry: "2030-08-07" } }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
   assert.deepEqual(asked, [])
   // Version + Gemini status lead every run's tracker thread, and the
@@ -382,7 +390,7 @@ test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms ti
   assert.ok(events.some(e => /Phone country set/.test(e)), events.join(";"))
   assert.deepEqual(submissions, [JSON.stringify(
     ["", "Sam", "Example", "sam@example.test", "IN", "8875705668",
-     "Yes", "Have Passport", "25000", "true", "resume.pdf"])])
+     "Yes", "Have Passport", "2030-08-07", "25000", "true", "resume.pdf"])])
 })
 
 test("Lever real structure: type=button btn-submit outside form fills and submits (Task 71)", async t => {

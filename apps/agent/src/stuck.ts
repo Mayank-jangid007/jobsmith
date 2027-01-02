@@ -87,6 +87,7 @@ export function stuckPrompt(jobTitle: string, company: string,
   reason: string, labels: readonly string[], pageText: string): string {
   return [
     "You are helping an automated agent that is applying to a job on a company board.",
+    "MODE 1 - UNDERSTAND THE FORM: your job is to read the screenshot and say where the agent should click so the application form opens or moves to the next step. You do not answer form questions in this mode.",
     `Job: ${jobTitle}${company ? " at " + company : ""}.`,
     `The agent is stuck. Reason: ${reason}`,
     "The attached screenshot and the page text below show what is on screen right now.",
@@ -94,6 +95,8 @@ export function stuckPrompt(jobTitle: string, company: string,
     'Reply ONLY JSON {"action":"click"|"scroll"|"wait"|"give_up","targetLabel":string,"reason":string}.',
     "For click, targetLabel must be EXACTLY one of the visible clickable labels listed below, copied verbatim. Never invent a label.",
     "Typical fixes: dismiss/accept a cookie or newsletter popup, close a modal, click Apply / Apply now / Continue / Next / Proceed, open the application form.",
+    "Some forms reveal extra fields only after an earlier choice (for example Passport Status = Have Passport reveals a Passport Expiry Date field). If the screenshot shows such a newly revealed field blocking progress, that is a question for the profile data, not a click - return give_up so the agent fills it from the candidate facts instead of clicking around it.",
+    "A spinner caption such as Loading, or a phone dial code such as (+1), is never a button or a question - ignore it.",
     "NEVER choose a CAPTCHA, verify, OTP/security-code, password, login, payment or submit button - those are forbidden; if the only way forward is one of those, return give_up.",
     "scroll: the needed control is probably below the fold. wait: the page is still loading. give_up: no safe click can fix this.",
     "Reason: one short sentence grounded in the screenshot/page text.",
@@ -375,8 +378,11 @@ export function fieldUnderstandingPrompt(input: {
 }): string {
   return [
     "You are helping an automated agent applying to a job on a company board.",
+    "MODE 2 - ANSWER THE QUESTION FROM CANDIDATE DATA: read the screenshot, understand what this field asks, then tell the agent exactly which candidate fact goes in it and what to fill or select. You do not navigate or click in this mode.",
     `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
     "The agent could not tell what this form field asks, or which candidate detail belongs in it.",
+    "Conditional fields count: a field may exist only because an earlier answer revealed it (Passport Status = Have Passport reveals Passport Expiry Date; willing to relocate reveals visa type). Understand it from the screenshot and the fields around it, then match it to the facts.",
+    "A label that reads like a spinner caption (Loading) or a phone dial code ((+1)) is not the question - find the real field beside it in the screenshot (usually the phone/mobile box) and name that.",
     "Look at the attached screenshot: find this field on the form and understand what it asks (for example first name, current city, willing to relocate, passport status, current salary).",
     `Field label as read by the agent: ${JSON.stringify(input.label)} (type ${input.fieldType}` +
       (input.options?.length ? `, options ${JSON.stringify(input.options)}` : "") + ").",
@@ -432,6 +438,9 @@ export function validateFieldUnderstanding(raw: unknown, input: {
   if (/(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(label) &&
       label !== input.label) return null
   if (/captcha|password|\botp\b|security code|verification code/i.test(label))
+    return null
+  // "(+1) Loading" is never a question label (Sisco, 2 Jan 2027).
+  if (/^\(?\+?\d{0,4}\)?\s*(?:loading|please wait|processing|uploading)[.…]*$/i.test(label.trim()))
     return null
   return { label, value: grounded.slice(0, 2000), factKey }
 }
