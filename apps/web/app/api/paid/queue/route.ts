@@ -20,10 +20,19 @@ async function loadQueue(request: Request) {
   const entitlement = await entitlementFor(user.id), db = getDb()
   if (!db) return NextResponse.json({ error: "Database is not configured" }, { status: 503 })
   if (entitlement.migrationPending) return NextResponse.json({ error: "Could not verify your Paid plan. Try again later." }, { status: 503 })
-  await ensureActivityColumn(db)
-  await ensurePauseNotifiedColumn(db)
-  await ensureWaitingColumns(db)
-  await ensureTailoredResumeColumns(db)
+  // Plan check stays light: the jobs board only needs plan + run
+  // statuses. Loading full runs (activity screenshots), profile,
+  // saved answers and column checks here made "Checking your
+  // plan…" hang for seconds on every visit.
+  if (new URL(request.url).searchParams.has("plan")) {
+    const runs = await db.select({ id: applicationRuns.id,
+      jobId: applicationRuns.jobId, status: applicationRuns.status })
+      .from(applicationRuns).where(eq(applicationRuns.userId, user.id))
+    return NextResponse.json({ runs, entitlement,
+      queueReady: queueReady(), checkoutMode: checkoutMode() })
+  }
+  await Promise.all([ensureActivityColumn(db), ensurePauseNotifiedColumn(db),
+    ensureWaitingColumns(db), ensureTailoredResumeColumns(db)])
   const rows = await db.select().from(applicationRuns).where(eq(applicationRuns.userId, user.id)).orderBy(desc(applicationRuns.updatedAt))
   // Filled-form autofill per run: owner's own profile + saved answers
   // as a bookmarklet for the official form (boards ignore URL

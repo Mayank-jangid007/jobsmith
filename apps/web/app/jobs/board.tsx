@@ -38,7 +38,7 @@ export function JobBoard({ jobs, available, initialNow, children }: {
       if (Array.isArray(data.profile?.skills) && data.profile.skills.length)
         setInput(data.profile.skills.join(", "))
     }).catch(() => {})
-    fetch("/api/paid/queue?tracker", { cache: "no-store" }).then(async response => {
+    fetch("/api/paid/queue?plan", { cache: "no-store" }).then(async response => {
       if (response.status === 401) { setPaid({ signedIn: false, active: false, queueReady: false, checkoutMode: "unavailable", demo: false }); return }
       const data = await response.json()
       if (!response.ok || !Array.isArray(data?.runs) || !data.entitlement) {

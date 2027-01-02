@@ -22,10 +22,10 @@ interface State {
   entitlement: { plan: string; active: boolean; demo?: boolean; currentPeriodEnd?: string | null }
   queueReady: boolean
   checkoutMode: "demo" | "razorpay" | "unavailable"
-  totalJobs: number
+  totalJobs?: number
   autofillBookmarklet?: string | null
   runs: Run[]
-  jobs: Listing[]
+  jobs?: Listing[]
 }
 
 declare global { interface Window { Razorpay?: new (options: Record<string, unknown>) => { open: () => void } } }
@@ -167,18 +167,22 @@ export function PaidPanel() {
   const tracker = useRef<HTMLDivElement>(null)
 
   const latest = useRef(0)
-  async function load(trackerOnly = false) {
+  // Tracker + link box first, eligible-jobs list after: the full
+  // queue payload (507 jobs) used to gate the whole dashboard, so
+  // the tracker and paste-a-link box appeared very late and only
+  // after selecting a job elsewhere.
+  async function load(trackerOnly = true) {
     const id = ++latest.current
     try {
       const response = await fetch(trackerOnly ? "/api/paid/queue?tracker" : "/api/paid/queue", { cache: "no-store" })
       const data = await response.json()
       if (id !== latest.current) return
       if (response.ok && Array.isArray(data?.runs) && data.entitlement && (trackerOnly || Array.isArray(data.jobs))) {
-        setState(previous => trackerOnly ? { ...previous, ...data } : data); setLastChecked(new Date())
+        setState(previous => previous ? { ...previous, ...data } : data); setLastChecked(new Date())
       } else setMessage(data?.error || "Could not load Paid. Reload to try again.")
     } catch { if (id === latest.current) setMessage("Could not refresh the tracker. Reload to check its status.") }
   }
-  useEffect(() => { void load() }, [])
+  useEffect(() => { void (async () => { await load(true); void load(false) })() }, [])
   const loaded = state !== null
   useEffect(() => {
     if (loaded && window.location.hash === "#tracker") tracker.current?.scrollIntoView()
@@ -354,11 +358,41 @@ export function PaidPanel() {
           : "Answers saved and application re-queued.")
       }
     } catch { setMessage("Queue status unknown. Check the tracker before retrying.") }
-    finally { await load(); setBusy(false) }
+    finally { await load(true); setBusy(false) }
   }
 
-  if (!state) return <section className="panel mt-10 p-6">{message
-    ? <p role="alert" className="text-sm text-red-300">{message}</p> : "Loading Paid…"}</section>
+  if (!state) return (
+    <section className="mt-10 grid gap-6">
+      <div className="panel p-6">
+        <p className="label">Paid auto-apply</p>
+        <p className="mt-2 text-neutral-400" role="status">{message
+          ? <span role="alert" className="text-red-300">{message}</span>
+          : "Checking your plan…"}</p>
+      </div>
+      <div className="panel p-6">
+        <h2 className="text-xl font-semibold">Have a job link? Agent applies on your link</h2>
+        <p className="mt-2 text-sm leading-6 text-neutral-400">Paid only. Paste the job link you already know — the agent opens it, tailors your resume for that role, fills the form and saves screenshot proof in your tracker below.</p>
+        <div className="mt-4 grid gap-3">
+          <input className="field mt-0" type="url" inputMode="url" placeholder="Paste job link (https://…)"
+            aria-label="Job link" value={linkUrl}
+            onChange={event => setLinkUrl(event.target.value)} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input className="field mt-0" placeholder="Job title (optional, helps resume tailoring)"
+              aria-label="Job title (optional)" value={linkTitle}
+              onChange={event => setLinkTitle(event.target.value)} />
+            <input className="field mt-0" placeholder="Company (optional)"
+              aria-label="Company (optional)" value={linkCompany}
+              onChange={event => setLinkCompany(event.target.value)} />
+          </div>
+        </div>
+        <p className="mt-4 text-sm text-neutral-400">Checking your plan — the apply button appears here in a moment.</p>
+      </div>
+      <div id="tracker" ref={tracker} className="panel p-6">
+        <h2 className="text-xl font-semibold">Application tracker &amp; proof</h2>
+        <p className="mt-2 text-sm text-neutral-400" role="status">Loading your tracker…</p>
+      </div>
+    </section>
+  )
   const active = state.entitlement.active
   // Running applications stay on top; submitted ones move into their
   // own section below (groupRuns in lib/paid/approval).
@@ -713,12 +747,15 @@ export function PaidPanel() {
         </div>
       )}
 
-      {active && state.queueReady && (
+      {active && state.queueReady && !state.jobs && (
+        <div className="panel p-6"><p className="text-sm text-neutral-400" role="status">Loading eligible jobs… your tracker and link box above are ready.</p></div>
+      )}
+      {active && state.queueReady && state.jobs && (
         <details className="panel p-6">
-          <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs.length} of {state.totalJobs} jobs eligible</summary>
+          <summary className="cursor-pointer text-xl font-semibold">Approve applications · {state.jobs!.length} of {state.totalJobs ?? state.jobs!.length} jobs eligible</summary>
           <p className="mt-2 text-sm leading-6 text-neutral-400">Select up to 10 official forms. Approval sends real applications with your saved resume.</p>
           <div className="mt-5 grid gap-3">
-            {state.jobs.map(job => (
+            {state.jobs!.map(job => (
               <label key={job.id} className="flex cursor-pointer gap-3 rounded-xl border border-neutral-800 p-4 hover:border-neutral-600">
                 <input type="checkbox" className="mt-1 size-4 accent-emerald-400" checked={selected.includes(job.id)} disabled={busy || (selected.length >= 10 && !selected.includes(job.id))}
                   onChange={event => {
@@ -729,7 +766,7 @@ export function PaidPanel() {
                 <span><strong>{job.title}</strong><span className="block text-sm text-neutral-400">{job.company} · {job.location} · {job.source}</span></span>
               </label>
             ))}
-            {!state.jobs.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
+            {!state.jobs!.length && <p className="text-neutral-400">No official-form jobs are available in the current refresh.</p>}
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <ApprovalNotice result={approval} />
