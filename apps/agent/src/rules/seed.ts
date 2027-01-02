@@ -27,9 +27,29 @@ export async function seedRules(rules: Map<string, Rule>, model: string,
   return { total: rules.size, changed: changed.length, removed: stale.length }
 }
 
-async function main() {
-  const url = process.env.DATABASE_URL?.trim(), key = process.env.GEMINI_API_KEY?.trim()
-  if (!url || !key) throw new Error("configuration")
+// Self-heal (2 Jan 2027): migration 0011 + seed never ran by hand, so
+// RAG stayed code-only. The worker now creates the table and seeds it
+// once at startup when DATABASE_URL + GEMINI_API_KEY are set; until
+// then retrieval falls back to code rules and says so in the tracker.
+let seeding: Promise<string> | undefined
+export function ensureAgentRulesSeeded(): Promise<string> {
+  return seeding ??= (async () => {
+    const url = process.env.DATABASE_URL?.trim(), key = process.env.GEMINI_API_KEY?.trim()
+    if (!url || !key) return "RAG off: DATABASE_URL/GEMINI_API_KEY not set on agent host, code rules fallback"
+    const sql = ruleDatabase(url, 2)
+    try {
+      await sql`CREATE EXTENSION IF NOT EXISTS vector`
+      await sql`CREATE TABLE IF NOT EXISTS agent_rule (
+        id text PRIMARY KEY, source_file text NOT NULL, section text NOT NULL,
+        text text NOT NULL, embedding_model text NOT NULL,
+        embedding vector(768) NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())`
+    } finally { await sql.end({ timeout: 2 }).catch(() => {}) }
+    const result = await runSeed(url, key)
+    return `RAG live: ${result.total} rule chunks indexed (${result.changed} embedded this start)`
+  })().catch(() => "RAG seed failed, code rules fallback")
+}
+
+async function runSeed(url: string, key: string) {
   const rules = await readCorpus(), model = embeddingModel()
   const sql = ruleDatabase(url, 10)
   try {
@@ -45,8 +65,14 @@ async function main() {
       },
       async remove(ids) { await sql`DELETE FROM agent_rule WHERE id IN ${sql(ids)}` },
     }, batch => embedRules(batch, model, key, AbortSignal.timeout(30_000)))
-    console.log("Jobsmith agent rules", result)
+    return result
   } finally { await sql.end({ timeout: 2 }) }
+}
+
+async function main() {
+  const url = process.env.DATABASE_URL?.trim(), key = process.env.GEMINI_API_KEY?.trim()
+  if (!url || !key) throw new Error("configuration")
+  console.log("Jobsmith agent rules", await runSeed(url, key))
 }
 
 if (import.meta.main) main().catch(error => {

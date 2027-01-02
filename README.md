@@ -113,7 +113,7 @@ The profile flow at `/profile` parses PDF, DOCX and TXT resumes with a built-in 
 
 - Razorpay KYC is pending. **Demo payment (test mode)** is the only checkout offered during this test window.
 - The owner verified Railway polling on 29 December 2026. A heartbeat does not establish a successful browser submission. The agent supports a single native form with labeled inputs. It stops for custom controls, embedded forms and unsupported destinations.
-- Per-job resume tailoring, a LinkedIn browser extension and priority apply are coming later inside the same Paid plan.
+- Per-job resume tailoring and priority apply are inside the same Paid plan. LinkedIn postings come from public guest job-search pages (no login); a blocked page returns empty with its reason. Real payment waits on Razorpay KYC; until then demo payment is labelled test mode. Agent rules RAG (Neon pgvector) seeds itself at worker startup when DATABASE_URL and GEMINI_API_KEY are set on the agent host, otherwise code rules are the fallback. The reliability scan/resolve modules are tested but not yet wired into the live apply flow.
 - Foreign listings carry a work-authorization/sponsorship warning; remote
   listings say to check country eligibility. Jobsmith does not verify
   sponsorship for you.

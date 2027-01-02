@@ -2,7 +2,7 @@ import { desc } from "drizzle-orm"
 import { NextResponse } from "next/server"
 import type { BoardSource, CompanySlug, Listing, SourceConnector } from "@jobsmith/core"
 import { filterGlobalStages, jobRegion } from "@jobsmith/core/eligibility"
-import { ashby, fetchPortalJobs, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
+import { ashby, fetchLinkedInJobs, fetchPortalJobs, fetchRemoteJobs, greenhouse, headcount, lever, recruitee, smartrecruiters, workable } from "@jobsmith/sources"
 import type { HeadcountWindow } from "@jobsmith/sources"
 import { headcountWindow, listingFromJob, mergeListings, secretMatches } from "../../../../lib/paid/logic"
 import { refreshRuns, storeJobs } from "../../../../lib/paid/server"
@@ -100,7 +100,10 @@ async function refresh(request: Request) {
       stored: 0, error: error instanceof Error ? error.message : "remote feeds failed",
     }))
 
-  const portalWork = withTimeout(fetchPortalJobs(), 40_000, "portal sources")
+  const portalWork = withTimeout(Promise.all([fetchPortalJobs(), fetchLinkedInJobs()])
+    .then(([portal, linkedin]) => ({ jobs: [...portal.jobs, ...linkedin.jobs],
+      returned: portal.returned + linkedin.returned,
+      feeds: [...portal.feeds, ...linkedin.feeds] })), 40_000, "portal sources")
     .then(async portal => {
       const jobs = filterGlobalStages(portal.jobs).jobs.map(listingFromJob)
       return { returned: portal.returned, eligible: jobs.length,

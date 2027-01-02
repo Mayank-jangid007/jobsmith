@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { parsePortalJobs } from "../src/index.ts"
+import { parseLinkedInGuest, parsePortalJobs } from "../src/index.ts"
 
 const fixture = {
   "@type": "JobPosting", title: "React Developer",
@@ -47,4 +47,18 @@ test("portal pages parse live listing HTML with source names", async () => {
   assert.equal(cutshort.length, 1)
   assert.equal(cutshort[0]?.source, "cutshort")
   assert.equal(cutshort[0]?.location, "Pune")
+})
+
+test("linkedin guest cards parse with company, location and posting link", () => {
+  const html = `<ul><li><div class="base-card">
+    <a class="base-card__full-link" href="https://in.linkedin.com/jobs/view/full-stack-developer-at-acme-123456?trk=x"></a>
+    <h3 class="base-search-card__title"> Full Stack Developer </h3>
+    <h4 class="base-search-card__subtitle"><a>Acme Labs</a></h4>
+    <span class="job-search-card__location">Bengaluru, Karnataka, India</span>
+    <time datetime="2027-01-01"></time></div></li></ul>`
+  const jobs = parseLinkedInGuest(html)
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0]!.source, "linkedin")
+  assert.equal(jobs[0]!.company, "Acme Labs")
+  assert.match(jobs[0]!.applyUrl, /linkedin\.com\/jobs\/view\//)
 })

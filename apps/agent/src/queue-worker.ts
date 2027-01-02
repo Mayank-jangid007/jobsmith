@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
 import type { Outcome } from "@jobsmith/core/tracker"
 import type { Claim } from "./run.ts"
+import { ensureAgentRulesSeeded } from "./rules/seed.ts"
 
 export function config(env: NodeJS.ProcessEnv) {
   const secret = env.AGENT_WORKER_SECRET?.trim()
@@ -277,7 +278,9 @@ export async function poll(options: ReturnType<typeof config>, signal: AbortSign
           const user = claim.run.userId
           if (active.has(user)) await finish(claim)
           else {
-            const stop = new AbortController()
+            void ensureAgentRulesSeeded().then(line =>
+    console.log(JSON.stringify({ event: "agent-rules", detail: line })))
+  const stop = new AbortController()
             const done = finish(claim, stop).finally(() => active.delete(user))
             active.set(user, { runId: claim.run.id, done, stop })
           }
@@ -305,6 +308,8 @@ if (import.meta.main) {
   console.log(JSON.stringify({ event: "worker-start",
     commit: process.env.RAILWAY_GIT_COMMIT_SHA ?? "unknown",
     deployment: process.env.RAILWAY_DEPLOYMENT_ID ?? "unknown" }))
+  void ensureAgentRulesSeeded().then(line =>
+    console.log(JSON.stringify({ event: "agent-rules", detail: line })))
   const stop = new AbortController()
   for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => stop.abort())
   await poll(config(process.env), stop.signal, process.argv.includes("--container") ? containerRun : isolated, fetch, console.log, process.argv.includes("--loop"))

@@ -9,6 +9,7 @@ import { demoPaymentReady, queueReady } from "../../../../lib/paid/readiness"
 import { ensurePauseNotifiedColumn } from "../../../../lib/paid/notify"
 import { ensureAgentRules, ensureWaitingColumns } from "../../../../lib/paid/activity"
 import { cleanProfileResumeText, ensureTailoredResumeColumns, TAILORED_RESUME_VERSION } from "../../../../lib/paid/tailored-resume"
+import { cleanProfileData, plausibleSavedAnswer } from "../../../../lib/profile/profile"
 export const runtime = "nodejs"
 export async function POST(request: Request) {
   if (!secretMatches(request.headers.get("x-agent-secret"), process.env.AGENT_WORKER_SECRET)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -81,14 +82,15 @@ export async function POST(request: Request) {
     await db.execute(sql`ALTER TABLE "profile" ADD COLUMN IF NOT EXISTS "passportExpiry" text`).catch(() => {})
     const [profile] = await db.select().from(profiles).where(eq(profiles.userId, run.userId)).limit(1)
     const answers = await db.select().from(savedAnswers).where(eq(savedAnswers.userId, run.userId))
-    if (profile) profile.resumeText = cleanProfileResumeText(profile)
+    if (profile) { profile.resumeText = cleanProfileResumeText(profile); Object.assign(profile, cleanProfileData(profile)) }
     // Stored tailored resume is reused on retry as-is; only a stale
     // version (older generator) is dropped so it tailors once more.
     if ((claimed.tailoredResumeVersion ?? 0) < TAILORED_RESUME_VERSION)
       claimed.tailoredResumeData = null
     return NextResponse.json({ run: claimed, entitlement, profile: profile ?? null,
       savedAnswers: answers.filter((answer: { question: string; value: string }) =>
-        /^instruction:/i.test(answer.question) ? !protectedInstruction(answer.value) : !protectedQuestion(answer.question)),
+        plausibleSavedAnswer(answer.question, answer.value) &&
+        (/^instruction:/i.test(answer.question) ? !protectedInstruction(answer.value) : !protectedQuestion(answer.question))),
       stoppedRunIds })
   }
   return NextResponse.json({ run: null, stoppedRunIds })

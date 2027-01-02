@@ -146,3 +146,60 @@ export async function fetchPortalJobs(request: typeof fetch = fetch): Promise<Po
   const jobs = settled.flatMap(s => s.jobs)
   return { jobs, returned: jobs.length, feeds: settled.map(s => s.feed) }
 }
+
+// LinkedIn HR/job postings (Mayank, 2 Jan 2027: do it now). Public
+// guest job-search pages only, no login, no captcha bypass: a blocked
+// page (429/login wall) returns empty with its reason in the feed.
+// Feed HR posts need a logged-in account, so guest postings are the
+// honest public route; the card link opens the real LinkedIn posting.
+const LINKEDIN_PAGES = [
+  "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=full%20stack%20developer&location=India&start=0",
+  "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=frontend%20developer%20react&location=India&start=0",
+  "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=software%20developer%20intern&location=India&start=0",
+]
+export function parseLinkedInGuest(html: string): Job[] {
+  const jobs = new Map<string, Job>()
+  for (const card of html.split(/<li[\s>]/).slice(1)) {
+    try {
+      const link = /href="(https:\/\/[^"]*linkedin\.com\/jobs\/view\/[^"?]+)[^"]*"/.exec(card)?.[1]
+      const title = strip(/base-search-card__title[^>]*>([\s\S]*?)<\//.exec(card)?.[1] ?? "")
+      const company = strip(/base-search-card__subtitle[^>]*>([\s\S]*?)<\//.exec(card)?.[1] ?? "")
+      const location = strip(/job-search-card__location[^>]*>([\s\S]*?)<\//.exec(card)?.[1] ?? "")
+      if (!link || !title || !company || !location) continue
+      const externalId = link.split("/").at(-1)!
+      if (jobs.has(externalId)) continue
+      const date = /datetime="(\d{4}-\d{2}-\d{2})"/.exec(card)?.[1]
+      const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(strip(card))?.[0]
+      jobs.set(externalId, normalizeJob(
+        { source: "linkedin", slug: "jobs", company }, {
+          externalId, title, location,
+          remote: /remote/i.test(location),
+          countries: /india/i.test(location) ? ["IN"] : undefined,
+          ...(date ? { postedAt: new Date(date).toISOString() } : {}),
+          description: `${title} at ${company} via LinkedIn posting` +
+            (email ? `. Apply email in posting: ${email}` : ""),
+          applyUrl: link, linkType: "login-wall",
+        }))
+    } catch { /* skip malformed card */ }
+  }
+  return [...jobs.values()]
+}
+export async function fetchLinkedInJobs(request: typeof fetch = fetch): Promise<PortalResult> {
+  const all = new Map<string, Job>()
+  let error: string | undefined
+  for (const url of LINKEDIN_PAGES) {
+    try {
+      const response = await request(url, {
+        headers: { accept: "text/html",
+          "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36" },
+        signal: AbortSignal.timeout(12000),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      for (const job of parseLinkedInGuest(await response.text())) all.set(job.externalId, job)
+    } catch (e) { error = e instanceof Error ? e.message : "failed" }
+  }
+  const jobs = [...all.values()]
+  return { jobs, returned: jobs.length,
+    feeds: [{ name: "linkedin", returned: jobs.length,
+      ...(jobs.length ? {} : { error: error ?? "no jobs parsed (LinkedIn guest page blocked or empty)" }) }] }
+}

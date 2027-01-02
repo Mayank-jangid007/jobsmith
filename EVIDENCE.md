@@ -2562,3 +2562,17 @@ production build pass. Live refresh count recorded after deploy.
   loop test: stop screenshot to tracker, facts+screenshot to
   Gemini, grounded fill applied, resolved screenshot, askUser
   surfaced. Live proof pending deploy + Retry.
+
+## 2 Jan 2027 — audit fixes, honest state
+- Hosted CI: run 168 on edb229e green (checked via GitHub API).
+- Agent version commit was unset because the Dockerfile never declared
+  the Railway build arg; declared now.
+- RAG: migration 0011 + seed never ran by hand; worker now self-heals
+  table + seed at startup when DATABASE_URL/GEMINI_API_KEY are set.
+  Until those env vars exist on Railway, code rules are the fallback.
+- Profile/saved answers: stale wrong data (Splitza summary, junk
+  links, shifted answers) cleaned/filtered on claim.
+- LinkedIn: public guest postings source added; feed HR posts need a
+  logged-in account and are not scraped. Blocked page = empty + reason.
+- Razorpay real payment still waits on KYC; demo payment is test mode.
+- Reliability scan/resolve modules: tested, not wired into live flow.

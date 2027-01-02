@@ -258,3 +258,38 @@ export function scoreJob(profileSkills: readonly string[], job: MatchableJob) {
     score: requested.length ? Math.round(100 * matchedSkills.length / requested.length) : 0,
   }
 }
+
+// Stored profile cleanup (2 Jan 2027 audit): old saves carried a wrong
+// Splitza summary, concatenated roles/cities and junk links, and the
+// agent faithfully filled forms with them. Clean on the way out so a
+// stale save cannot poison a run; the user can still edit everything.
+export function cleanProfileData<T extends object>(profileIn: T): T {
+  const profile = profileIn as Partial<CandidateProfile>
+  const splitList = (values?: string[]) => [...new Set((values ?? [])
+    .flatMap(v => String(v).split(/[,;|]/)).map(v => v.trim()).filter(Boolean))]
+  const links = [...new Set((profile.links ?? [])
+    .map(v => String(v).trim().replace(/^(mailto|tel):/i, ""))
+    .filter(v => /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(v) || /^https?:\/\//i.test(v))
+    .map(v => /^https?:\/\//i.test(v) ? v : "https://" + v))]
+  return { ...profileIn,
+    summary: (profile.summary ?? "")
+      .replace(/group expense management application/gi, "subscription cost-sharing marketplace")
+      .replace(/group-expense app/gi, "subscription cost-sharing marketplace"),
+    targetRoles: splitList(profile.targetRoles),
+    preferredCities: splitList(profile.preferredCities),
+    skills: [...new Set((profile.skills ?? []).map(canonicalSkill).filter(Boolean))],
+    links } as T
+}
+
+// A saved answer whose shape cannot belong to its question (phone in a
+// location answer, "No Passport" as salary) is a shifted old save:
+// drop it so the agent asks or uses the profile instead of filling junk.
+export function plausibleSavedAnswer(question: string, value: string): boolean {
+  const q = question.toLowerCase(), v = value.trim()
+  if (!v) return false
+  if (/salary|ctc|compensation/.test(q) && !/\d/.test(v)) return false
+  if (/expiry|expiration|date of birth|dob/.test(q) && !/\d/.test(v)) return false
+  if (/location|city|address/.test(q) && /^\+?[\d\s-]{10,}$/.test(v)) return false
+  if (/passport/.test(q) && /salary|expiry/.test(q) && !/\d/.test(v)) return false
+  return true
+}

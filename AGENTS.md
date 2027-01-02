@@ -59,10 +59,12 @@ boards.
    CAPTCHA, OTP, or login wall = stop that application and ask the user.
    Full agent rules: `apps/agent/RULES.md` — code and rules change
    together, and every live agent failure becomes a regression test.
-8. Never scrape Naukri/LinkedIn. Jobs come from official company
-   boards, approved APIs, and the public Internshala/Cutshort listing
-   pages Mayank approved on 31 Dec 2026 (no login, no captcha bypass). Never ask for or store portal
-   passwords.
+8. Never scrape Naukri. Jobs come from official company boards,
+   approved APIs, the public Internshala/Cutshort listing pages
+   Mayank approved on 31 Dec 2026, and LinkedIn public guest
+   job-search pages he approved on 2 Jan 2027 (no login, no captcha
+   bypass; blocked page returns empty with its reason). Never ask
+   for or store portal passwords.
 9. Every application leaves proof: confirmation state + tracker entry.
 10. Matching must show its reason (matched skills, missing skills).
     No silent filtering: if a filter narrows a list, say the counts.
