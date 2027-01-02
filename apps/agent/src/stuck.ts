@@ -78,24 +78,34 @@ export interface StuckInstruction {
   action: "click" | "scroll" | "wait" | "give_up"
   targetLabel: string
   reason: string
+  // Stop-flow loop (2 Jan 2027): Gemini screenshot + profile/resume
+  // facts dekh kar ya to grounded fills deta hai, ya jo detail facts
+  // me nahi hai wo askUser me deta hai taaki user se pucha jaye.
+  fills: { field: string; value: string; factKey: string }[]
+  askUser: string[]
 }
 
 const FORBIDDEN_LABEL =
   /captcha|verify|verification|security code|\botp\b|one[- ]time|password|sign ?in|log ?in|submit|send application|complete application|pay|payment|delete|withdraw/i
 
 export function stuckPrompt(jobTitle: string, company: string,
-  reason: string, labels: readonly string[], pageText: string): string {
+  reason: string, labels: readonly string[], pageText: string,
+  facts: Record<string, string> = {},
+  fields: readonly { text: string; type: string; options?: readonly string[] }[] = []): string {
   return [
     "You are helping an automated agent that is applying to a job on a company board.",
-    "MODE 1 - UNDERSTAND THE FORM: your job is to read the screenshot and say where the agent should click so the application form opens or moves to the next step. You do not answer form questions in this mode.",
+    "MODE 1 - UNDERSTAND THE FORM: your job is to read the screenshot and say where the agent should click so the application form opens or moves to the next step.",
+    "MODE 2 - ANSWER FROM CANDIDATE DATA: if a field blocks progress, match it to the candidate facts below and return it in fills. If the needed detail is NOT in the facts, return the exact question in askUser so the user is asked - never invent.",
     `Job: ${jobTitle}${company ? " at " + company : ""}.`,
     `The agent is stuck. Reason: ${reason}`,
-    "The attached screenshot and the page text below show what is on screen right now.",
-    "Tell the agent the ONE next step so this obstacle goes away, the application form opens, and the application can be submitted.",
-    'Reply ONLY JSON {"action":"click"|"scroll"|"wait"|"give_up","targetLabel":string,"reason":string}.',
+    "The attached screenshot and the page text below show what is on screen right now. Resolve what is stuck so the agent can move forward.",
+    'Reply ONLY JSON {"action":"click"|"scroll"|"wait"|"give_up","targetLabel":string,"reason":string,"fills":[{"field":string,"value":string,"factKey":string}],"askUser":[string]}.',
+    "fills: field must be EXACTLY one field text below; value copied exactly from the fact named by factKey, or exactly one of that field's options backed by that fact.",
+    `FIELDS: ${JSON.stringify(fields)}`,
+    `CANDIDATE FACTS: ${JSON.stringify(facts)}`,
     "For click, targetLabel must be EXACTLY one of the visible clickable labels listed below, copied verbatim. Never invent a label.",
     "Typical fixes: dismiss/accept a cookie or newsletter popup, close a modal, click Apply / Apply now / Continue / Next / Proceed, open the application form.",
-    "Some forms reveal extra fields only after an earlier choice (for example Passport Status = Have Passport reveals a Passport Expiry Date field). If the screenshot shows such a newly revealed field blocking progress, that is a question for the profile data, not a click - return give_up so the agent fills it from the candidate facts instead of clicking around it.",
+    "Some forms reveal extra fields only after an earlier choice (for example Passport Status = Have Passport reveals a Passport Expiry Date field). Fill such a field from the candidate facts in fills; if the fact is missing, put its exact label in askUser.",
     "A spinner caption such as Loading, or a phone dial code such as (+1), is never a button or a question - ignore it.",
     "NEVER choose a CAPTCHA, verify, OTP/security-code, password, login, payment or submit button - those are forbidden; if the only way forward is one of those, return give_up.",
     "scroll: the needed control is probably below the fold. wait: the page is still loading. give_up: no safe click can fix this.",
@@ -106,26 +116,44 @@ export function stuckPrompt(jobTitle: string, company: string,
 }
 
 export function validateStuckInstruction(raw: unknown,
-  labels: readonly string[]): StuckInstruction | null {
+  labels: readonly string[],
+  context: { facts?: Record<string, string>
+    fields?: readonly { text: string; type: string; options?: readonly string[] }[] } = {}):
+    StuckInstruction | null {
   if (!raw || typeof raw !== "object") return null
-  const r = raw as { action?: unknown; targetLabel?: unknown; reason?: unknown }
+  const r = raw as { action?: unknown; targetLabel?: unknown; reason?: unknown
+    fills?: unknown; askUser?: unknown }
   if (r.action !== "click" && r.action !== "scroll" &&
       r.action !== "wait" && r.action !== "give_up") return null
   const reason = typeof r.reason === "string" ? r.reason.trim().slice(0, 300) : ""
+  // Grounded fills only - same validator as the instruction plan.
+  const plan = validateInstructionPlan(
+    { reply: reason, fills: r.fills, clicks: [] },
+    { fields: context.fields ?? [], facts: context.facts ?? {}, labels })
+  const fills = plan?.fills ?? []
+  const askUser = (Array.isArray(r.askUser) ? r.askUser : [])
+    .filter((q): q is string => typeof q === "string")
+    .map(q => q.trim().slice(0, 200))
+    .filter(q => q.length >= 3 &&
+      !/captcha|password|\botp\b|security code|verification code/i.test(q) &&
+      !/^\(?\+?\d{0,4}\)?\s*(?:loading|please wait|processing)[.…]*$/i.test(q))
+    .slice(0, 10)
   if (r.action !== "click")
-    return { action: r.action, targetLabel: "", reason }
+    return { action: r.action, targetLabel: "", reason, fills, askUser }
   const wanted = typeof r.targetLabel === "string" ? r.targetLabel.trim() : ""
   if (!wanted || FORBIDDEN_LABEL.test(wanted)) return null
   const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
   const hit = labels.find(l => l === wanted) ??
     labels.find(l => norm(l) === norm(wanted))
   if (!hit || FORBIDDEN_LABEL.test(hit)) return null
-  return { action: "click", targetLabel: hit, reason }
+  return { action: "click", targetLabel: hit, reason, fills, askUser }
 }
 
 export async function geminiStuckInstruction(input: {
   jobTitle: string; company: string; reason: string
   labels: readonly string[]; pageText: string; screenshotJpeg: Buffer
+  facts?: Record<string, string>
+  fields?: readonly { text: string; type: string; options?: readonly string[] }[]
   onStatus?: (status: GeminiStatus) => void
 }, fetchFn: typeof fetch = fetch): Promise<StuckInstruction | null> {
   const text = input.pageText
@@ -134,12 +162,13 @@ export async function geminiStuckInstruction(input: {
     .slice(0, 6000)
   const raw = await geminiGenerate([
     { text: stuckPrompt(input.jobTitle, input.company, input.reason,
-        input.labels, text) },
+        input.labels, text, input.facts ?? {}, input.fields ?? []) },
     { inline_data: { mime_type: "image/jpeg",
         data: input.screenshotJpeg.toString("base64") } },
   ], fetchFn, input.onStatus)
   if (!raw) return null
-  try { return validateStuckInstruction(JSON.parse(raw), input.labels) }
+  try { return validateStuckInstruction(JSON.parse(raw), input.labels,
+    { facts: input.facts, fields: input.fields }) }
   catch { return null }
 }
 
@@ -149,6 +178,10 @@ export async function geminiStuckInstruction(input: {
 // (click/scroll/wait), so the caller re-inspects the page.
 export async function stuckRecovery(page: Page, input: {
   jobTitle: string; company: string; reason: string
+  facts?: Record<string, string>
+  fields?: readonly { text: string; type: string; options?: readonly string[] }[]
+  applyFills?: (fills: StuckInstruction["fills"]) => Promise<boolean>
+  onAskUser?: (questions: string[]) => void
   onEvent?: (step: string, label: string, detail: string, screenshot?: string) => void
   ask?: typeof geminiStuckInstruction
 }): Promise<boolean> {
@@ -166,16 +199,33 @@ export async function stuckRecovery(page: Page, input: {
     return { labels: [...new Set(els.map(label).filter(Boolean))].slice(0, 60),
       text: (document.body?.innerText ?? "").slice(0, 8000) }
   }).catch(() => null)
-  if (!seen) return false
-  // A captcha/OTP/login wall is never a Gemini-click problem.
-  if (/complete the captcha|solve the captcha|enter the (?:\d+-character )?(?:security|verification) code|security code was sent/i
-      .test(seen.text)) return false
+  if (!seen) {
+    input.onEvent?.("diagnostic", "Screenshot check",
+      "Page padh nahi paya, isliye stop ka screenshot/Gemini check nahi ho paya: " +
+      input.reason.slice(0, 200))
+    return false
+  }
   let shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
     .catch(() => null)
   if (shot && shot.length > 450_000)
     shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" })
       .catch(() => null)
-  if (!shot) return false
+  if (!shot) {
+    input.onEvent?.("diagnostic", "Screenshot check",
+      "Stop ka screenshot nahi ban paya, isliye Gemini ko bhi nahi gaya: " +
+      input.reason.slice(0, 200))
+    return false
+  }
+  // Jaha bhi ruke screenshot tracker me (2 Jan 2027) - captcha/OTP
+  // par bhi. Gemini use solve nahi karega, wo user ka step hai.
+  if (/complete the captcha|solve the captcha|enter the (?:\d+-character )?(?:security|verification) code|security code was sent/i
+      .test(seen.text)) {
+    input.onEvent?.("screenshot", "Agent yaha ruka — tumhara step hai",
+      "Agent yaha atka: " + input.reason.slice(0, 300) +
+      " · Ye CAPTCHA/security-code step hai, Gemini ise solve nahi karega.",
+      "data:image/jpeg;base64," + shot.toString("base64"))
+    return false
+  }
   // Wahi screenshot tracker me user ko bhi (1 Jan 2027): neeche likha
   // aaye Gemini solve kar raha hai, agent ko bataye.
   input.onEvent?.("screenshot", "Agent stuck — Gemini solve kar raha hai",
@@ -185,11 +235,35 @@ export async function stuckRecovery(page: Page, input: {
   const instruction = await (input.ask ?? geminiStuckInstruction)({
     jobTitle: input.jobTitle, company: input.company, reason: input.reason,
     labels: seen.labels, pageText: seen.text, screenshotJpeg: shot,
+    facts: input.facts, fields: input.fields,
     onStatus: status => input.onEvent?.("diagnostic", "Gemini API check", status.detail) })
+  if (instruction?.askUser.length) input.onAskUser?.(instruction.askUser)
+  // Grounded fills pehle: Gemini ne profile/resume se jawab diya to
+  // agent wahi bhare, phir resolve screenshot, phir aage.
+  let filled = false
+  if (instruction?.fills.length && input.applyFills) {
+    filled = await input.applyFills(instruction.fills).catch(() => false)
+    input.onEvent?.("diagnostic", "Gemini ne profile se jawab diya",
+      instruction.fills.map(f => f.field + " = " + f.value.slice(0, 60) +
+        " (" + f.factKey + ")").join("; ") +
+      (filled ? " — agent ne bhar diya." : " — bhar nahi paya."))
+  }
   if (!instruction || instruction.action === "give_up") {
     input.onEvent?.("diagnostic", "Stuck check (Gemini)",
-      "Gemini could not find a safe click to clear this" +
+      (instruction?.askUser.length
+        ? "Gemini ko profile/resume me ye detail nahi mili, tumse puchenge: " +
+          instruction.askUser.join(" · ")
+        : "Gemini could not find a safe click to clear this") +
       (instruction?.reason ? ": " + instruction.reason : "."))
+    if (filled) {
+      let after = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+        .catch(() => null)
+      if (after) input.onEvent?.("screenshot",
+        "Gemini ne bataya — solve ke baad ka screenshot",
+        "Profile/resume se field bhar diya, agent aage badhega.",
+        "data:image/jpeg;base64," + after.toString("base64"))
+      return true
+    }
     return false
   }
   // Solve ho jaye to uska screenshot bhi tracker me (1 Jan 2027).
@@ -238,7 +312,13 @@ export async function stuckRecovery(page: Page, input: {
     ;(el as HTMLElement).click()
     return label(el)
   }, instruction.targetLabel).catch(() => "")
-  if (!clicked) return false
+  if (!clicked) {
+    input.onEvent?.("diagnostic", "Stuck check (Gemini)",
+      "Gemini ne \"" + instruction.targetLabel +
+      "\" click karne ko kaha lekin wo page par nahi mila, click nahi hua.")
+    if (filled) await afterShot("Profile/resume se field bhar diya.")
+    return filled
+  }
   input.onEvent?.("diagnostic", "Stuck check (Gemini)",
     "Clicked \"" + clicked + "\" to clear the obstacle. " + instruction.reason)
   await page.waitForTimeout(2_500)

@@ -2534,3 +2534,31 @@ production build pass. Live refresh count recorded after deploy.
   correct, expiry blank, zero questions. Live proof pending
   deploy + Retry; live Gemini answer depends on the Railway key,
   which the tracker now reports exactly.
+
+## 2 Jan 2027 — Stop-flow loop: screenshot, Gemini resolve, screenshot, aage
+
+- Prompt — wherever the agent stops, a screenshot must come to the
+  tracker; screenshot + prompt go to Gemini to resolve what is
+  stuck; when resolved a screenshot comes back and the agent moves
+  forward; if Gemini gets no data from profile/resume, ask the user.
+- What was wrong — the final stop screenshot was suppressed when
+  any screenshot had gone out in the previous 15 seconds, so a stop
+  could show no screenshot; stuck recovery sent Gemini no
+  profile/resume facts and could only click, never fill or name
+  the missing detail; captcha/security-code stops returned before
+  any screenshot.
+- Result — paused/failed/unconfirmed always take a fresh stop
+  screenshot; stuck recovery now sends screenshot + prompt +
+  profile/resume facts + field list, Gemini returns a safe click,
+  grounded fills (same validator as the instruction plan), or
+  askUser questions for details missing from the facts; fills are
+  applied, a resolved screenshot follows, and the loop re-inspects
+  and moves forward (up to 3 tries at form-open and pre-submit,
+  also on the multi-step Next stop). Missing-detail questions
+  become the tracker question pause. Captcha/security-code stops
+  screenshot to the tracker and stay the user's step.
+- Checks — typecheck pass, build pass, full suite with real
+  Chromium 296 tests, 296 pass, 0 fail, 0 skip, including a stop
+  loop test: stop screenshot to tracker, facts+screenshot to
+  Gemini, grounded fill applied, resolved screenshot, askUser
+  surfaced. Live proof pending deploy + Retry.

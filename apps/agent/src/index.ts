@@ -927,12 +927,20 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // karu ki hat jaye, form khul jaye, submit ho jaye" - aur agent
   // uski ek instruction follow karke dobara check karta hai. Max 2
   // koshish; captcha/OTP/login/question pause par kabhi nahi chalta.
-  for (let stuckTry = 0; stuckTry < 2 &&
+  // Stop-flow loop (2 Jan 2027): jaha ruke screenshot tracker me,
+  // screenshot+prompt+profile/resume Gemini ko, resolve ho to wapas
+  // screenshot aur agent aage; data na mile to sawal user se.
+  let geminiAsk: string[] = []
+  for (let stuckTry = 0; stuckTry < 3 &&
        initial.kind === "paused" && initial.pending.kind === "review"; stuckTry++) {
     const moved = await stuckRecovery(page, {
       jobTitle: request.job.title,
       company: (request.job as { company?: string }).company ?? "",
       reason: initial.pending.text,
+      facts: understandingFacts(request.profile,
+        request.saved.filter(s => s.userId === request.profile.userId &&
+          !protectedQuestion(s.question)), "email phone mobile"),
+      onAskUser: qs => { geminiAsk = qs },
       onEvent: deps.onEvent,
     }).catch(() => false)
     if (!moved) break
@@ -946,6 +954,9 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       initial = await page.evaluate(inspect, { url: url.href, allowCaptcha: false })
     }
   }
+  if (initial.kind === "paused" && initial.pending.kind === "review" && geminiAsk.length)
+    return { state: "paused", pending: { kind: "question",
+      text: geminiAsk[0]!, questions: geminiAsk.map(text => ({ text })) } } as const
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if ((stage === 1 && !response?.ok()) || initial.kind !== "ready" ||
       await page.evaluate(receipt, url.origin)) {
@@ -2069,6 +2080,33 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     if (failure !== "answered") return pausedQuestions(allAsk)
     filled = values.filter(Boolean).length
   }
+  // Stop-flow loop for every later stop (2 Jan 2027): screenshot
+  // tracker me, screenshot+prompt+profile/resume Gemini ko, grounded
+  // fills agent bhare, resolve screenshot, aage. Data na mile to
+  // Gemini ke sawal user se (askAndFill same page / paused question).
+  let stopAsk: string[] = []
+  const geminiStop = (reason: string) => stuckRecovery(page, {
+    jobTitle: request.job.title,
+    company: (request.job as { company?: string }).company ?? "",
+    reason,
+    facts: understandingFacts(profile, personal, "email phone mobile"),
+    fields: initial.form.fields.map(f => ({ text: f.text, type: f.type,
+      ...(f.options && { options: f.options }) })),
+    applyFills: async fills => {
+      const indices: number[] = []
+      for (const fill of fills) {
+        const at = initial.form.fields.findIndex(f => f.text === fill.field)
+        if (at < 0) continue
+        values[at] = normalizeFieldValue(initial.form.fields[at]!.type, fill.value, fill.field)
+        sources[at] = "Gemini ne profile/resume se bataya (" + fill.factKey + ")"
+        indices.push(at)
+      }
+      if (!indices.length) return false
+      return !(await fillIndices(new Set(indices)))
+    },
+    onAskUser: qs => { stopAsk = qs },
+    onEvent: deps.onEvent,
+  }).catch(() => false)
   // Pre-submit check: read every field back from the live form and record
   // exactly what is on it (value + where it came from) in the tracker, so
   // "agent ne kya bhara" is proof, not a claim. A required field whose
@@ -2077,13 +2115,13 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   for (let checkAttempt = 0; ; checkAttempt++) {
   const verify = await page.evaluate(inspect, { url: page.url(), form: initial.form, allowCaptcha: false })
     .catch(() => null)
-  if (verify?.kind === "paused" && verify.pending.kind === "review" && checkAttempt < 2 &&
-      await stuckRecovery(page, { jobTitle: request.job.title,
-        company: (request.job as { company?: string }).company ?? "",
-        reason: verify.pending.text, onEvent: deps.onEvent }).catch(() => false)) {
+  if (verify?.kind === "paused" && verify.pending.kind === "review" && checkAttempt < 3 &&
+      await geminiStop(verify.pending.text)) {
     await dismissOverlays(page, deps)
     continue
   }
+  if (verify?.kind === "paused" && verify.pending.kind === "review" && stopAsk.length)
+    return pausedQuestions(stopAsk.map(text => ({ text })))
   if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
   if (verify?.kind === "ready") {
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
@@ -2241,10 +2279,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       if (el) { (el as HTMLElement).click(); return true }
       return false
     }).catch(() => false)
-    if (!clicked && await stuckRecovery(page, { jobTitle: request.job.title,
-        company: (request.job as { company?: string }).company ?? "",
-        reason: "Multi-step form step " + stage + " is filled but the Next/Continue button was not found.",
-        onEvent: deps.onEvent }).catch(() => false)) {
+    if (!clicked && await geminiStop(
+        "Multi-step form step " + stage + " is filled but the Next/Continue button was not found.")) {
       await dismissOverlays(page, deps)
       return prepare(page, new URL(page.url()), request, deps, stage + 1)
     }
@@ -2320,7 +2356,13 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     // bhi fresh post-submit shot — an earlier waiting-question shot
     // must not suppress it. Only a shot seconds ago of this same
     // final page (post-submit paths) is not duplicated.
-    if (pageRef && (!shots || Date.now() - lastShotAt > 15_000)) {
+    // Stop screenshot kabhi purane screenshot se dabega nahi
+    // (2 Jan 2027: "agent stop huwa to ss nhi aya"): paused/failed/
+    // unconfirmed par hamesha fresh shot, chahe seconds pehle koi
+    // aur screenshot gaya ho. Submitted par bhi fresh, sirf wahi
+    // final page seconds pehle shot hua ho to duplicate nahi.
+    if (pageRef && (outcome.state !== "submitted" ||
+        !shots || Date.now() - lastShotAt > 15_000)) {
       const kind = outcome.state === "paused" ? outcome.pending.kind : outcome.state
       const label = outcome.state === "submitted"
         ? "Screenshot proof — page after submit"

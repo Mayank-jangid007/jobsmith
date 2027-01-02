@@ -40,7 +40,7 @@ test("validate: exact visible label click passes, invented label rejected", () =
   assert.deepEqual(
     validateStuckInstruction(
       { action: "click", targetLabel: "Apply now", reason: "opens form" }, labels),
-    { action: "click", targetLabel: "Apply now", reason: "opens form" })
+    { action: "click", targetLabel: "Apply now", reason: "opens form", fills: [], askUser: [] })
   assert.equal(validateStuckInstruction(
     { action: "click", targetLabel: "Start here", reason: "x" }, labels), null)
 })
@@ -51,7 +51,7 @@ test("validate: captcha/verify/submit clicks are forbidden even if visible", () 
       { action: "click", targetLabel, reason: "x" }, labels), null)
   assert.deepEqual(validateStuckInstruction(
     { action: "give_up", targetLabel: "", reason: "captcha wall" }, labels),
-    { action: "give_up", targetLabel: "", reason: "captcha wall" })
+    { action: "give_up", targetLabel: "", reason: "captcha wall", fills: [], askUser: [] })
 })
 
 test("gemini stuck: screenshot + redacted text sent, instruction validated", async () => {
@@ -267,4 +267,52 @@ test("instruction plan: user instruction + screenshot + facts, grounded fills on
   assert.match(statuses.join(" "), /429.*quota/)
   assert.match(statuses.join(" "), /Gemini answered/)
   delete process.env.GEMINI_API_KEY
+})
+
+test("stop loop: screenshot to tracker+Gemini, grounded fill, after screenshot, ask user when data missing", async () => {
+  const { stuckRecovery } = await import("../src/stuck.ts")
+  const events: { step: string; label: string; shot?: string }[] = []
+  const asked: string[] = []
+  let evals = 0
+  const page = {
+    evaluate: async () => (++evals === 1
+      ? { labels: ["Apply now"], text: "Passport Status" } : "Apply now"),
+    screenshot: async () => Buffer.from([0xff, 0xd8, 0xff]),
+    waitForTimeout: async () => {},
+  } as never
+  const moved = await stuckRecovery(page, {
+    jobTitle: "Frontend Developer", company: "Sisco", reason: "field blocked",
+    facts: { passportStatus: "No Passport" },
+    fields: [{ text: "Passport Status", type: "select-one",
+      options: ["Have Passport", "No Passport"] }],
+    applyFills: async fills => fills[0]?.value === "No Passport",
+    onAskUser: qs => asked.push(...qs),
+    onEvent: (step, label, _d, shot) => events.push({ step, label, shot }),
+    ask: async input => {
+      assert.equal(input.facts?.passportStatus, "No Passport")
+      assert.ok(input.screenshotJpeg.length)
+      return { action: "give_up", targetLabel: "", reason: "fill from profile",
+        fills: [{ field: "Passport Status", value: "No Passport", factKey: "passportStatus" }],
+        askUser: ["Father Name"] }
+    },
+  })
+  assert.equal(moved, true)
+  assert.deepEqual(asked, ["Father Name"])
+  const shots = events.filter(e => e.step === "screenshot" && e.shot)
+  assert.equal(shots.length, 2)
+  assert.match(shots[0]!.label, /Gemini solve/)
+  assert.match(shots[1]!.label, /solve ke baad/)
+  // Prompt carries facts + askUser rule; invented fill rejected.
+  const p = stuckPrompt("Dev", "Sisco", "blocked", labels, "text",
+    { passportStatus: "No Passport" },
+    [{ text: "Passport Status", type: "select-one", options: ["No Passport"] }])
+  assert.match(p, /askUser/)
+  assert.match(p, /No Passport/)
+  assert.equal(validateStuckInstruction(
+    { action: "give_up", reason: "x",
+      fills: [{ field: "Passport Status", value: "Have Passport", factKey: "passportStatus" }],
+      askUser: ["(+1) Loading", "Father Name"] }, labels,
+    { facts: { passportStatus: "No Passport" },
+      fields: [{ text: "Passport Status", type: "select-one",
+        options: ["Have Passport", "No Passport"] }] })?.fills.length, 0)
 })
