@@ -8,7 +8,7 @@ import type { ResumeProvider } from "@jobsmith/resume"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
 import { instructionNote, latestInstruction, interpretInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
-import { fieldLabelRecovery, fieldUnderstanding, stuckRecovery } from "./stuck.ts"
+import { fieldLabelRecovery, fieldUnderstanding, instructionGemini, stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -982,6 +982,49 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     ? coverInstruction.replace(/^[^:]*cover letter[^:]*:\s*/i, "").trim() : undefined
   const generatedCover = savedCover && !/^skip$/i.test(savedCover) ? null
     : generateCoverLetter(profile, job)
+  // User instruction -> Gemini with screenshot + profile/resume
+  // (2 Jan 2027): pehle instruction sirf keyword-classify hoti thi,
+  // Gemini tak screenshot/profile jata hi nahi tha aur wahi
+  // screenshot wapas aa jata tha. Ab Gemini plan deta hai, tracker
+  // me uska jawab dikhta hai, agent wahi bharta hai.
+  const userInstruction = latestInstruction(personal, job.company, job.title)
+  const instructionPlan = userInstruction && !/^skip$/i.test(userInstruction.raw.trim())
+    ? await instructionGemini(page, {
+        jobTitle: job.title, company: job.company ?? "",
+        instruction: userInstruction.raw,
+        fields: initial.form.fields.map(f => ({ text: f.text, type: f.type,
+          ...(f.options && { options: f.options }) })),
+        facts: understandingFacts(profile, personal, "email phone mobile"),
+        onEvent: deps.onEvent }).catch(() => null)
+    : null
+  const geminiFills = new Map((instructionPlan?.fills ?? []).map(f => [f.field, f]))
+  if (instructionPlan?.clicks.length) {
+    for (const label of instructionPlan.clicks) {
+      const clicked = await page.evaluate((wanted: string) => {
+        const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+        const els = Array.from(document.querySelectorAll(
+          "button, a, [role=button], input[type=button]"))
+          .filter(el => { const r = el.getBoundingClientRect()
+            return r.width > 0 && r.height > 0 })
+        const text = (el: Element) => (((el as HTMLElement).innerText ||
+          (el as HTMLInputElement).value || el.textContent || "")
+          .replace(/\s+/g, " ").trim())
+        const el = els.find(e => text(e) === wanted) ??
+          els.find(e => norm(text(e)) === norm(wanted))
+        if (!el) return ""
+        el.scrollIntoView({ block: "center" })
+        ;(el as HTMLElement).click()
+        return text(el)
+      }, label).catch(() => "")
+      deps.onEvent?.("diagnostic", "Gemini ke kehne par click",
+        clicked ? "\"" + clicked + "\" click kiya." :
+          "\"" + label + "\" page par nahi mila, click nahi hua.")
+      await page.waitForTimeout(1_000)
+    }
+    const again = await page.evaluate(inspect, { url: page.url(), allowCaptcha: false })
+      .catch(() => null)
+    if (again?.kind === "ready") initial = again
+  }
   for (const [fieldIndex, field] of initial.form.fields.entries()) {
     const question = { text: field.text, ...(field.options && { options: field.options }) }
     if (field.type === "file") {
@@ -1047,6 +1090,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // A placeholder-named field ("Select...") has no real question to
       // match a saved answer against; trusting one filled a guess and
       // died bare. Ask it exactly (with board options) instead.
+      // No Passport = expiry ka sawal hi nahi banta (Mayank, 2 Jan
+      // 2027). Zoho expiry box dikhata rehta hai; usme "No Passport"
+      // bharna galat hai, khali chhodo aur required bhi mat mano.
+      if (/passport/i.test(field.text) && /(expir|valid)/i.test(field.text) &&
+          /^(?:no|no passport|none)$/i.test((profile.passportStatus ?? "").trim())) {
+        field.required = false
+        values.push(""); sources.push("left blank (no passport)"); continue
+      }
       const weakLabel = /^(?:select|choose|please select|please choose|loading|please wait|processing)(?:\s+(?:an?\s+)?(?:option|one|value))?[.…]*$/i
         .test(field.text.trim()) ||
         /(?:rec[_-]?form|field|input|question)[_-]?\d{4,}|\d{6,}/i.test(field.text) ||
@@ -1093,9 +1144,21 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           if (g) { answer = { kind: "answer", value: g, source: "saved" }; viaGemini = true; deps.onEvent?.("diagnostic", "Gemini mapped field", field.text) }
         }
       }
+      // Gemini instruction plan wins for the fields it named: user
+      // ne instruction di thi ki agent ko samajh nahi aa raha,
+      // Gemini ne profile dekh kar bataya kidhar kya bharna hai.
+      const planned = geminiFills.get(field.text)
+      if (planned) {
+        answer = { kind: "answer", value: planned.value, source: "saved" }
+        viaGemini = true
+      }
       const optionOk = !field.options || field.type === "combobox" ||
         (field.type === "checkbox" || field.type === "select-multiple"
           ? answer.kind === "answer" && (field.options!.includes(answer.value) ||
+              // Sole Terms statement option + consent "Yes": tick it,
+              // do not ask (Sisco Terms unticked, 2 Jan 2027).
+              (field.options!.length === 1 &&
+                /^(?:yes|true|agree|i agree)$/i.test(answer.value.trim())) ||
               answer.value.split(",").map(v => v.trim())
                 .filter(Boolean).every(part => field.options!.includes(part)))
           : answer.kind === "answer" &&
@@ -1248,6 +1311,51 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       return ""
     }).catch(() => "")
     if (done) { deps.onEvent?.("diagnostic", "Phone country set", done); return }
+    // Flag beside THIS mobile box first: a page-wide first flag can
+    // be a language picker, and clicking it left mobile on +1
+    // (Sisco live, 2 Jan 2027).
+    const nearFlag = await control.evaluate(el => {
+      let node: Element | null = el
+      for (let depth = 0; depth < 5 && node?.parentElement; depth++) {
+        node = node.parentElement
+        const flag = node.querySelector(
+          ".iti__selected-flag, .iti__selected-country, " +
+          "[class*='flag' i][role='button'], [class*='country-code' i], " +
+          "[class*='dial-code' i], div[class*='flag' i], span[class*='flag' i]")
+        if (flag) {
+          const text = (flag.textContent ?? "") + " " +
+            (flag.getAttribute("title") ?? "") + " " +
+            (flag.getAttribute("aria-label") ?? "")
+          if (/india|\+91/i.test(text)) return "already-india"
+          ;(flag as HTMLElement).click()
+          return "clicked:" + text.replace(/\s+/g, " ").trim().slice(0, 60)
+        }
+        if (node.querySelectorAll("input, select, textarea").length > 3) break
+      }
+      return ""
+    }).catch(() => "")
+    if (nearFlag === "already-india") {
+      deps.onEvent?.("diagnostic", "Phone country set", "India (+91) already selected")
+      return
+    }
+    if (nearFlag.startsWith("clicked:")) {
+      await page.waitForTimeout(500)
+      const india = page.locator(
+        "li[data-country-code='in'], li[data-dial-code='91'], " +
+        "[role='option']:has-text('India'), li:has-text('India (+91)'), li:has-text('India'), " +
+        "div:has-text('India (+91)'), span:has-text('India (+91)'), a:has-text('India (+91)')").first()
+      if (await india.count().catch(() => 0)) {
+        await india.click({ timeout: 3_000 }).catch(() => {})
+        await page.waitForTimeout(300)
+        deps.onEvent?.("diagnostic", "Phone country set",
+          "India (+91) picked beside the mobile box (" + nearFlag.slice(8) + ")")
+        return
+      }
+      await page.keyboard.press("Escape").catch(() => {})
+      deps.onEvent?.("diagnostic", "Phone country check",
+        "Country dropdown khula lekin India option nahi mila; number as-is bhara.")
+      return
+    }
     // Flag dropdown (intl-tel-input / Zoho): open it, pick India.
     const flag = page.locator(
       ".iti__selected-flag, .iti__selected-country, [class*='flag' i][role='button'], " +
@@ -1694,7 +1802,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // and pick the exact option text like a user.
       if (!await control.isVisible().catch(() => true) ||
           normS(shown) !== normS(values[i]!)) {
-        const trigger = control.locator("xpath=..").locator(
+        // Trigger can sit 2-3 wrappers up (Zoho picklist overlay),
+        // not only in the immediate parent.
+        const trigger = control.locator(
+          "xpath=ancestor::*[position()<=3]").locator(
           "div, span, a, button").filter({ hasText: /-None-|select/i }).first()
         if (await trigger.count().catch(() => 0)) {
           await trigger.click({ timeout: 3_000 }).catch(() => {})
@@ -1730,6 +1841,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       deps.onEvent?.("diagnostic", "Dropdown check",
         field.text + ": wanted \"" + values[i]! + "\", shown \"" +
         (await shownLabel()) + "\"")
+      // Shown still -None- = pick did not land (Willing/Passport,
+      // Sisco live). Fail loudly into the exact-question path
+      // instead of submitting empty and looping on validation.
+      if (normS(await shownLabel()) !== normS(values[i]!))
+        throw new Error("dropdown pick did not land: " + field.text +
+          " shown \"" + (await shownLabel()) + "\"")
     }
     else {
       if ((field.type === "tel" || /mobile|phone/i.test(field.text)) &&

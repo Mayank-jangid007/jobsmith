@@ -517,3 +517,182 @@ export async function fieldUnderstanding(page: Page, input: {
     "\" hai; jawab tumhare profile/resume (" + got.factKey + ") se bhara jayega.")
   return got
 }
+
+// User instruction -> Gemini (Mayank, 2 Jan 2027): "maine instruction
+// di agent ko samajh nahi aa raha fields, usko batao kidhar click
+// karna hai aur kidhar kya jawab dena hai mera profile/resume dekh
+// kar - usne wapas same screenshot bhej diya, matlab kuch kiya hi
+// nahi". The old path only keyword-classified the instruction; it
+// never reached Gemini with the screenshot/profile and never acted.
+// Now: screenshot + the user's exact instruction + field list +
+// profile/resume facts go to Gemini; Gemini replies with a plan
+// (which field gets which fact, any safe click); the tracker shows
+// Gemini's reply; the agent fills exactly that plan.
+// Guardrails: fills only for fields on the form, values grounded in
+// facts (exact copy or exact option backed by a fact), clicks only
+// exact visible labels and never captcha/verify/OTP/login/submit.
+export interface InstructionPlan {
+  reply: string
+  fills: { field: string; value: string; factKey: string }[]
+  clicks: string[]
+}
+
+export function instructionPlanPrompt(input: {
+  jobTitle: string; company: string; instruction: string
+  fields: readonly { text: string; type: string; options?: readonly string[] }[]
+  facts: Record<string, string>; labels: readonly string[]
+}): string {
+  return [
+    "You are helping an automated agent applying to a job on a company board.",
+    "The USER gave this instruction because the agent was not understanding the form fields. Read the screenshot, the field list and the candidate facts, then tell the agent exactly where to click and what answer goes in which field, from the candidate profile/resume.",
+    `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
+    `USER INSTRUCTION: ${JSON.stringify(input.instruction)}`,
+    'Reply ONLY JSON {"reply":string,"fills":[{"field":string,"value":string,"factKey":string}],"clicks":[string]}.',
+    "reply: one or two short sentences to the user saying what you understood and what the agent will now do, grounded in the screenshot.",
+    "fills: one entry per field you can answer. field must be EXACTLY one field text from the list below. value must be copied exactly from the fact named by factKey, or be EXACTLY one of that field's options backed by that fact. Never invent a value; leave fields you cannot ground out of fills.",
+    "Conditional fields count: Passport Status = No Passport means Passport Expiry Date needs nothing; Have Passport reveals an expiry field that needs the passportExpiry fact.",
+    "A spinner caption (Loading) or dial code ((+1)) is never a field or a question.",
+    "clicks: only exact visible clickable labels below, only if a click is needed to open/advance the form. NEVER captcha, verify, OTP/security-code, password, login, payment or submit.",
+    `FIELDS: ${JSON.stringify(input.fields)}`,
+    `CANDIDATE FACTS: ${JSON.stringify(input.facts)}`,
+    `VISIBLE CLICKABLE LABELS: ${JSON.stringify(input.labels)}`,
+  ].join("\n")
+}
+
+export function validateInstructionPlan(raw: unknown, input: {
+  fields: readonly { text: string; type: string; options?: readonly string[] }[]
+  facts: Record<string, string>; labels: readonly string[]
+}): InstructionPlan | null {
+  if (!raw || typeof raw !== "object") return null
+  const r = raw as { reply?: unknown; fills?: unknown; clicks?: unknown }
+  const reply = typeof r.reply === "string" ? r.reply.trim().slice(0, 500) : ""
+  const fills: InstructionPlan["fills"] = []
+  if (Array.isArray(r.fills)) for (const item of r.fills.slice(0, 40)) {
+    if (!item || typeof item !== "object") continue
+    const f = item as { field?: unknown; value?: unknown; factKey?: unknown }
+    const fieldText = typeof f.field === "string" ? f.field.trim() : ""
+    const value = typeof f.value === "string" ? f.value.trim() : ""
+    const factKey = typeof f.factKey === "string" ? f.factKey.trim() : ""
+    const field = input.fields.find(x => x.text === fieldText) ??
+      input.fields.find(x => normText(x.text) === normText(fieldText))
+    const fact = input.facts[factKey]
+    if (!field || !value || typeof fact !== "string" || !fact.trim()) continue
+    if (/captcha|password|\botp\b|security code|verification code/i.test(field.text)) continue
+    let grounded = ""
+    if (normText(fact) === normText(value)) grounded = fact.trim()
+    else if (/^(resume|summary|education|skills)/.test(factKey) &&
+        normText(value).length >= 3 && normText(fact).includes(normText(value)))
+      grounded = value
+    else if (field.options?.length) {
+      const option = field.options.find(o => o === value) ??
+        field.options.find(o => normText(o) === normText(value))
+      if (option && (normText(option) === normText(fact) ||
+          (/^(yes|no)$/i.test(fact.trim()) &&
+            new RegExp(`\\b${fact.trim()}\\b`, "i").test(option)) ||
+          (/^(no passport|have passport)$/i.test(fact.trim()) &&
+            normText(option) === normText(fact))))
+        grounded = option
+    }
+    // Consent checkbox: fact Yes picks the sole statement option.
+    if (!grounded && field.type === "checkbox" && field.options?.length === 1 &&
+        /^(yes|true|agree)$/i.test(fact.trim()) &&
+        (normText(value) === normText(field.options[0]!) || /^(yes|true|agree)$/i.test(value)))
+      grounded = field.options[0]!
+    // Shape guard: a grounded value can still belong to another
+    // field ("No Passport" inside Current Salary, live screenshot).
+    if (/salary|ctc|compensation/i.test(field.text) && !/\d/.test(grounded)) grounded = ""
+    if (/passport/i.test(field.text) && /(expir|valid)/i.test(field.text) &&
+        !/\d{4}|\d{1,2}[/-]\d{1,2}/.test(grounded)) grounded = ""
+    if (/^(?:current )?(?:location|city)$/i.test(field.text.trim()) &&
+        /^\+?[\d\s-]{7,}$/.test(grounded)) grounded = ""
+    if (grounded && !fills.some(x => x.field === field.text))
+      fills.push({ field: field.text, value: grounded.slice(0, 2000), factKey })
+  }
+  const clicks: string[] = []
+  if (Array.isArray(r.clicks)) for (const c of r.clicks.slice(0, 3)) {
+    if (typeof c !== "string" || FORBIDDEN_LABEL.test(c)) continue
+    const hit = input.labels.find(l => l === c.trim()) ??
+      input.labels.find(l => normText(l) === normText(c))
+    if (hit && !FORBIDDEN_LABEL.test(hit) && !clicks.includes(hit)) clicks.push(hit)
+  }
+  if (!reply && !fills.length && !clicks.length) return null
+  return { reply, fills, clicks }
+}
+
+export async function geminiInstructionPlan(input: {
+  jobTitle: string; company: string; instruction: string
+  fields: readonly { text: string; type: string; options?: readonly string[] }[]
+  facts: Record<string, string>; labels: readonly string[]
+  screenshotJpeg: Buffer
+  onStatus?: (status: GeminiStatus) => void
+}, fetchFn: typeof fetch = fetch): Promise<InstructionPlan | null> {
+  const raw = await geminiGenerate([
+    { text: instructionPlanPrompt(input) },
+    { inline_data: { mime_type: "image/jpeg",
+        data: input.screenshotJpeg.toString("base64") } },
+  ], fetchFn, input.onStatus)
+  if (!raw) return null
+  try { return validateInstructionPlan(JSON.parse(raw), input) }
+  catch { return null }
+}
+
+// Screenshot + instruction + facts to Gemini on the live page; the
+// tracker gets the screenshot, the API status (key/limit/model) and
+// Gemini's actual reply - proof the question reached Gemini and
+// whether it answered (2 Jan 2027: "sawal Gemini tak pahuch raha
+// hai ya nahi, proof do").
+export async function instructionGemini(page: Page, input: {
+  jobTitle: string; company: string; instruction: string
+  fields: readonly { text: string; type: string; options?: readonly string[] }[]
+  facts: Record<string, string>
+  onEvent?: (step: string, label: string, detail: string, screenshot?: string) => void
+  ask?: typeof geminiInstructionPlan
+}): Promise<InstructionPlan | null> {
+  const labels = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll(
+      "button, a, [role=button], input[type=button], input[type=submit]"))
+      .filter(el => { const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 &&
+          !(el as HTMLButtonElement).disabled })
+    const label = (el: Element) => (((el as HTMLElement).innerText ||
+        (el as HTMLInputElement).value || el.getAttribute("aria-label") ||
+        el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80))
+    return [...new Set(els.map(label).filter(Boolean))].slice(0, 60)
+  }).catch(() => [] as string[])
+  let shot = await page.screenshot({ type: "jpeg", quality: 45, scale: "css" })
+    .catch(() => null)
+  if (shot && shot.length > 450_000)
+    shot = await page.screenshot({ type: "jpeg", quality: 18, scale: "css" })
+      .catch(() => null)
+  if (!shot) {
+    input.onEvent?.("diagnostic", "Gemini instruction check",
+      "Screenshot nahi ban paya, isliye tumhari instruction Gemini ko nahi gayi.")
+    return null
+  }
+  input.onEvent?.("screenshot", "Tumhari instruction Gemini ko gayi",
+    "Instruction: \"" + input.instruction.slice(0, 300) +
+    "\" · Ye screenshot + form ke fields + tumhara profile/resume Gemini ko bheja gaya hai. Gemini agent ko batayega kidhar click karna hai aur kidhar kya jawab dena hai.",
+    "data:image/jpeg;base64," + shot.toString("base64"))
+  let status = ""
+  const plan = await (input.ask ?? geminiInstructionPlan)({
+    jobTitle: input.jobTitle, company: input.company,
+    instruction: input.instruction, fields: input.fields,
+    facts: input.facts, labels, screenshotJpeg: shot,
+    onStatus: s => { status = s.detail
+      input.onEvent?.("diagnostic", "Gemini API check", s.detail) } })
+  if (!plan) {
+    input.onEvent?.("diagnostic", "Gemini ka jawab nahi aaya",
+      "Tumhari instruction Gemini ko bheji gayi thi lekin jawab nahi aaya" +
+      (status ? " — " + status : ".") +
+      " Agent profile/saved answers se hi aage badhega.")
+    return null
+  }
+  input.onEvent?.("diagnostic", "Gemini ka jawab",
+    (plan.reply || "Gemini ne plan bheja.") +
+    (plan.fills.length
+      ? "\nAgent ab ye bharega: " + plan.fills.map(f =>
+          f.field + " = " + f.value.slice(0, 60) + " (" + f.factKey + ")").join("; ")
+      : "\nGemini ne koi field bharne ko nahi kaha.") +
+    (plan.clicks.length ? "\nClick: " + plan.clicks.join(", ") : ""))
+  return plan
+}

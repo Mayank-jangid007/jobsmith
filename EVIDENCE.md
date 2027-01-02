@@ -2500,3 +2500,37 @@ production build pass. Live refresh count recorded after deploy.
   mobile box and a Passport Expiry Date field revealed only after
   Have Passport; submitted values assert expiry filled and zero
   questions asked. Live proof pending deploy + Retry.
+
+## 2 Jan 2027 — instruction reaches Gemini, shifted values cannot fill
+
+- Prompt — live Sisco screenshot: Current Location held the phone
+  number, Passport Expiry and Current Salary held "No Passport",
+  mobile stayed +1, Willing/Passport dropdowns -None-, Terms
+  unticked; the user's tracker instruction never reached Gemini
+  (same screenshot came back). Proof demanded that the question
+  reaches Gemini and whether it answers.
+- What was wrong — the instruction path only keyword-classified
+  the text; no screenshot/profile went to Gemini and nothing acted
+  on it. Shifted batch saves (phone for location, "No Passport"
+  for salary/expiry) filled fields they cannot belong to; passport
+  status answers matched the expiry field semantically; the sole
+  Terms statement option failed the option check against consent
+  "Yes"; a dropdown pick that stayed -None- submitted silently.
+- Result — instruction + screenshot + field list + profile/resume
+  facts go to Gemini; its grounded plan (field fills, safe clicks)
+  is shown in the tracker as "Gemini ka jawab" and the agent fills
+  exactly that; API status (key missing / 429 quota / model /
+  answered) is a tracker event every call. Shape guards drop
+  values that cannot fit the field in both the answers provider
+  and the Gemini plan; expiry never takes a status answer and is
+  skipped entirely when passport status is No Passport; Terms
+  sole-option consent ticks; dropdown pick that does not land
+  fails into the exact-question path; mobile country flag is
+  searched beside the mobile box first.
+- Checks — typecheck pass; answers + stuck tests pass including
+  mock-fetch proof the instruction + screenshot part reach Gemini
+  and 429/answered statuses return; Sisco screenshot fixture with
+  real Chromium submits with location/salary/dropdowns/terms
+  correct, expiry blank, zero questions. Live proof pending
+  deploy + Retry; live Gemini answer depends on the Railway key,
+  which the tracker now reports exactly.

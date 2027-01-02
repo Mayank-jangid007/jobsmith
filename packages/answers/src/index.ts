@@ -450,16 +450,42 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     const q = canon(question)
     if (/willing to work (?:abroad|overseas)|work abroad|overseas/.test(label))
       return /relocat|work abroad|overseas/.test(q)
-    if (/passport/.test(label)) return /passport/.test(q)
+    // Passport Expiry is not Passport Status (Sisco live 2 Jan 2027:
+    // "No Passport" landed inside the expiry box and the salary box).
+    // Status answers never answer expiry, expiry never answers status.
+    if (/passport/.test(label) && /(expir|valid)/.test(label))
+      return /passport/.test(q) && /(expir|valid)/.test(q)
+    if (/passport/.test(label))
+      return /passport/.test(q) && !/(expir|valid)/.test(q)
     if (/relocat/.test(label)) return /relocat|work abroad|overseas/.test(q)
     if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label))
       return /^(?:current|present|last|previous) compensation$/.test(q)
     if (/terms|consent|i agree/.test(label)) return /terms|consent|i agree/.test(q)
     return false
   }
+  // Polluted saves from shifted batch answers (Sisco live 2 Jan 2027:
+  // phone number saved for Current Location, "No Passport" saved for
+  // Current Salary / Passport Expiry) must never fill a field whose
+  // shape they cannot fit. A value that cannot belong to this field
+  // is dropped and the profile fact answers instead.
+  const fitsField = (value: string) => {
+    const v = value.trim()
+    if (/salary|ctc|compensation/.test(label)) return /\d/.test(v)
+    if (/passport/.test(label) && /(expir|valid)/.test(label))
+      return /\d{4}|\d{1,2}[/-]\d{1,2}/.test(v)
+    if (/^(?:current )?(?:location|city)$|where (?:are you|do you)/.test(label))
+      return /[a-z]/i.test(v) && !/^\+?[\d\s-]{7,}$/.test(v)
+    if (/^(?:your )?(?:phone|mobile|telephone|contact number|whatsapp)/.test(label) &&
+        !/type|country|code/.test(label))
+      return v.replace(/\D/g, "").length >= 7
+    if (/^(?:your )?(?:first name|last name|full name|name|surname)/.test(label))
+      return !/\d/.test(v)
+    return true
+  }
   const savedValues = saved
     .filter(item => item.userId === profile.userId &&
-      (sameQuestion(item.question) || semanticSaved(item.question)))
+      (sameQuestion(item.question) || semanticSaved(item.question)) &&
+      fitsField(item.value))
     // Polluted saves from the old buggy dropdown (dial codes saved for
     // Yes/No questions) must never be reused on a non-country field.
     .filter(item => /phone|country|dial|calling code/.test(label) ||
@@ -474,6 +500,7 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
   // spelling differed from what the user typed), so the run never moved.
   // Distinct saved values: newest wins when timestamps exist (the claim
   // payload carries updatedAt); untimestamped distinct values still pause.
+  if (known && !fitsField(known)) known = undefined
   let raw: string[]
   let source: "profile" | "saved"
   if (savedValues.length) {

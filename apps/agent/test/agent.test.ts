@@ -2217,3 +2217,83 @@ test("normalize: Zoho salary and mobile formats become plain numbers", () => {
   assert.equal(normalizeFieldValue("text", "5 LPA", "Expected Salary"), "500000")
   assert.equal(normalizeFieldValue("tel", "+91 8875705668", "Mobile"), "8875705668")
 })
+
+test("Sisco screenshot 2 Jan: shifted values, No Passport expiry, instruction to Gemini", async t => {
+  if (!await hasBrowser(t)) return
+  delete process.env.GEMINI_API_KEY
+  // Live screenshot: Current Location held the phone number,
+  // Passport Expiry + Current Salary held "No Passport", mobile
+  // stayed +1, Willing/Passport dropdowns -None-, Terms unticked,
+  // and the user's instruction never reached Gemini.
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">
+      <div class="field"><div class="label">First Name *</div>
+        <input name="rec-form_1" type="text"></div>
+      <div class="field"><div class="label">Email *</div>
+        <input name="rec-form_2" type="email"></div>
+      <div class="field"><div class="label">Mobile *</div>
+        <div class="row"><select name="country" aria-label="Country code">
+          <option value="US">United States (+1)</option>
+          <option value="IN">India (+91)</option>
+          <option value="GB">United Kingdom (+44)</option>
+          <option value="AE">UAE (+971)</option>
+          <option value="SG">Singapore (+65)</option>
+          <option value="AU">Australia (+61)</option></select>
+          <input name="rec-form_3" type="tel"></div></div>
+      <div class="field"><div class="label">Current Location *</div>
+        <input name="rec-form_4" type="text"></div>
+      <div class="field"><div class="label">Willing to Work Abroad *</div>
+        <select name="rec-form_5"><option value="">-None-</option>
+          <option>Yes</option><option>No</option></select></div>
+      <div class="field"><div class="label">Passport Status *</div>
+        <select name="rec-form_6"><option value="">-None-</option>
+          <option>Have Passport</option><option>No Passport</option></select></div>
+      <div class="field"><div class="label">Passport Expiry Date</div>
+        <input name="rec-form_7" type="text"></div>
+      <div class="field"><div class="label">Current Salary</div>
+        <span>₹</span><input name="rec-form_8" type="text"></div>
+      <div class="field"><div class="label">Terms &amp; Conditions *</div>
+        <label><input name="rec-form_9" type="checkbox">
+          By submitting this application, I agree to the Terms and Conditions.</label></div>
+      <div class="field"><div class="label">Resume *</div>
+        <input name="rec-form_10" type="file"></div>
+      <button type="submit">Submit Application</button>
+    </form>
+    <script>
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        console.log(JSON.stringify([...document.querySelectorAll("input, select")].map(
+          el => el.type === "file" ? el.files[0].name
+            : el.type === "checkbox" ? String(el.checked) : el.value)))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    firstName: "Sam", phone: "+91 8875705668", location: "Gurugram, Haryana",
+    currentCtc: "25000", willingToRelocate: "Yes",
+    passportStatus: "No Passport" },
+    saved: [
+      { userId: key.userId, question: "Current Location", value: "8875705668" },
+      { userId: key.userId, question: "Current Salary", value: "No Passport" },
+      { userId: key.userId,
+        question: "Instruction: Fixture — Developer",
+        value: "agent ko fields samajh nahi aa raha profile dekh kar batao kidhar kya jawab dena hai" },
+    ] }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof) + "\n" + events.join("\n"))
+  assert.deepEqual(asked, [])
+  // Instruction reached the Gemini path with screenshot; no key in
+  // this test env, so tracker must say exactly that, never silence.
+  assert.ok(events.some(e => /Tumhari instruction Gemini ko gayi/.test(e)), events.join("\n"))
+  assert.ok(events.some(e => /Gemini API check.*GEMINI_API_KEY is not set/.test(e)), events.join("\n"))
+  assert.ok(events.some(e => /Gemini ka jawab nahi aaya/.test(e)), events.join("\n"))
+  assert.deepEqual(submissions, [JSON.stringify(
+    ["Sam", "sam@example.test", "IN", "8875705668", "Gurugram, Haryana",
+     "Yes", "No Passport", "", "25000", "true", "resume.pdf"])])
+})

@@ -209,3 +209,62 @@ test("gemini API check: missing key is reported, never silent", async () => {
   assert.equal(got, null)
   assert.match(statuses.join(" "), /GEMINI_API_KEY is not set/)
 })
+
+test("instruction plan: user instruction + screenshot + facts, grounded fills only", async () => {
+  const { instructionPlanPrompt, validateInstructionPlan, geminiInstructionPlan } =
+    await import("../src/stuck.ts")
+  const fields = [
+    { text: "Current Location", type: "text" },
+    { text: "Passport Status", type: "select-one", options: ["Have Passport", "No Passport"] },
+    { text: "Current Salary", type: "text" },
+    { text: "Terms & Conditions", type: "checkbox",
+      options: ["By submitting this application, I agree to the Terms and Conditions."] },
+  ]
+  const facts = { location: "Gurugram, Haryana", passportStatus: "No Passport",
+    currentCtc: "25000", willingToRelocate: "Yes" }
+  const p = instructionPlanPrompt({ jobTitle: "Front-End Developer",
+    company: "Sisco Jobs",
+    instruction: "agent ko fields samajh nahi aa raha profile dekh kar batao kidhar kya jawab dena hai",
+    fields, facts, labels: ["Submit Application", "Apply now"] })
+  assert.match(p, /USER INSTRUCTION/)
+  assert.match(p, /profile dekh kar/)
+  assert.match(p, /No Passport means Passport Expiry/)
+  const plan = validateInstructionPlan({ reply: "Samajh gaya, profile se bhar raha hoon.",
+    fills: [
+      { field: "Current Location", value: "Gurugram, Haryana", factKey: "location" },
+      { field: "Passport Status", value: "No Passport", factKey: "passportStatus" },
+      { field: "Current Salary", value: "No Passport", factKey: "passportStatus" },
+      { field: "Terms & Conditions", value: "Yes", factKey: "willingToRelocate" },
+      { field: "Invented Field", value: "Gurugram, Haryana", factKey: "location" },
+    ], clicks: ["Submit Application", "Apply now"] },
+    { fields, facts, labels: ["Submit Application", "Apply now"] })
+  // Salary got the passport value in the live screenshot: shape
+  // guard drops it; invented field and submit click die too.
+  assert.deepEqual(plan?.fills.map(f => f.field),
+    ["Current Location", "Passport Status", "Terms & Conditions"])
+  assert.deepEqual(plan?.clicks, ["Apply now"])
+  // Proof the question reaches Gemini and the reply/status return:
+  // mock fetch captures prompt + screenshot part, 429 then answer.
+  process.env.GEMINI_API_KEY = "test-key"
+  const bodies: string[] = []
+  const statuses: string[] = []
+  let calls = 0
+  const fetchFn = (async (_url: string, init: { body: string }) => {
+    bodies.push(init.body); calls++
+    if (calls === 1) return { ok: false, status: 429 }
+    return { ok: true, status: 200, json: async () => ({ candidates: [
+      { content: { parts: [{ text: JSON.stringify({ reply: "Ho gaya.",
+        fills: [{ field: "Current Location", value: "Gurugram, Haryana",
+          factKey: "location" }], clicks: [] }) }] } }] }) }
+  }) as unknown as typeof fetch
+  const got = await geminiInstructionPlan({ jobTitle: "Front-End Developer",
+    company: "Sisco Jobs", instruction: "fields samajh nahi aa raha",
+    fields, facts, labels: [], screenshotJpeg: Buffer.from([0xff, 0xd8, 0xff]),
+    onStatus: s => statuses.push(s.detail) }, fetchFn)
+  assert.equal(got?.reply, "Ho gaya.")
+  assert.match(bodies[0]!, /fields samajh nahi aa raha/)
+  assert.match(bodies[0]!, /inline_data/)
+  assert.match(statuses.join(" "), /429.*quota/)
+  assert.match(statuses.join(" "), /Gemini answered/)
+  delete process.env.GEMINI_API_KEY
+})

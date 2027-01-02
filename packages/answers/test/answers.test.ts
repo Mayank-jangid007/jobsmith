@@ -266,3 +266,25 @@ test("Zoho Sisco: saved relocate/passport answer board wording", async () => {
   assert.deepEqual(await answer(profile, saved, job, { text: "Current Salary" }),
     { kind: "answer", value: "25000/month", source: "saved" })
 })
+
+test("Sisco shifted saves never fill wrong field: location/salary/expiry", async () => {
+  // Live screenshot 2 Jan 2027: Current Location held the phone
+  // number, Passport Expiry and Current Salary held "No Passport".
+  const rich = { ...profile, location: "Gurugram, Haryana",
+    currentCtc: "25000", passportStatus: "No Passport" }
+  const polluted = [
+    { userId: profile.userId, question: "Current Location", value: "8875705668" },
+    { userId: profile.userId, question: "Current Salary", value: "No Passport" },
+    { userId: profile.userId, question: "Passport Status", value: "No Passport" },
+  ]
+  assert.deepEqual(await answer(rich, polluted, job, { text: "Current Location" }),
+    { kind: "answer", value: "Gurugram, Haryana", source: "profile" })
+  assert.deepEqual(await answer(rich, polluted, job, { text: "Current Salary" }),
+    { kind: "answer", value: "25000", source: "profile" })
+  // Status answer must not answer expiry; no expiry fact = ask/skip.
+  assert.equal((await answer(rich, polluted, job,
+    { text: "Passport Expiry Date" })).kind, "input")
+  assert.deepEqual(await answer(rich, polluted, job,
+    { text: "Passport Status", options: ["Have Passport", "No Passport"] }),
+    { kind: "answer", value: "No Passport", source: "saved" })
+})
