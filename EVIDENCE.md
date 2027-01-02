@@ -2440,3 +2440,32 @@ production build pass. Live refresh count recorded after deploy.
   fixtures including new Sisco div-layout test skipped; download
   failed). Live verify pending Railway/Vercel deploy + profile
   passport status filled once.
+
+## 2 Jan 2027 — Zoho Sisco 4 questions again: stale-deploy proof
+
+- Prompt — live run 2 Jan 10:02 IST asked Mobile, Willing to Work
+  Abroad, Passport Status, Terms again; passport not saved in
+  profile; no "Gemini API check" line in tracker although the
+  four-questions fix and CI fix were pushed 1 Jan evening. Find the
+  real cause, fix, test, one commit, verify deploy.
+- Model and reasoning — Muse (subagent), high.
+- Root cause — the two fixes that would have changed this exact run
+  (Terms statement commas, Gemini check every run) left no trace in
+  the tracker: no Gemini line, Terms still a question. That is the
+  signature of the agent host still running the older deploy, and
+  the tracker carried no version evidence to prove or refute it.
+  Passport Status also cannot fill while the profile field is unset.
+- Result — every run now leads its tracker thread with "Agent
+  version" (host commit from RAILWAY_GIT_COMMIT_SHA) and the Gemini
+  API check, emitted before the browser opens so no early pause
+  loses them; dropdown fills verify the shown label and use the
+  custom trigger pick whenever it is not the wanted value (not only
+  when the select is hidden), with a "Dropdown check" diagnostic;
+  phone country search falls back to the whole document and says so
+  in the tracker when no selector exists; activity thread cap
+  raised 50 to 80 so early diagnostics survive retries.
+- Checks — typecheck pass, build pass, full suite 291 tests /
+  218 pass / 0 fail / 73 skip (Chromium missing here, browser
+  fixtures skipped; download failed). Live proof still pending:
+  Railway deployment must show the new commit Active, then Retry
+  must show Agent version + Gemini lines in the tracker.

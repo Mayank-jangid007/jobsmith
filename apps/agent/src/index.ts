@@ -955,17 +955,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // silently discarded on hydration (resume state empty at submit).
   if (!deps.serveOffline) await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {})
   const { profile, saved, job } = request
-  // Gemini status in EVERY run's tracker, not only when a call
-  // happens: deterministic answers + a fill failure never called
-  // Gemini, so no "Gemini API check" line appeared and quota/key
-  // problems were invisible (Zoho Sisco live, 1 Jan 2027).
-  deps.onEvent?.("diagnostic", "Gemini API check",
-    process.env.GEMINI_API_KEY
-      ? "GEMINI_API_KEY is set on the agent host (model " +
-        (process.env.GEMINI_MODEL || "gemini-2.5-flash-lite") +
-        "); Gemini is called when a field is not understood or the agent gets stuck."
-      : "GEMINI_API_KEY is not set on the agent host, so Gemini cannot be called. " +
-        "Set it on Railway and redeploy; deterministic profile/saved answers still run.")
+  // Gemini status + agent version are emitted at run() start, before
+  // the browser opens, so no early pause can lose them.
   const personal = saved.filter(item => item.userId === profile.userId && !protectedQuestion(item.question))
   const values: string[] = []
   // Where each planned value came from, shown in the pre-submit check so
@@ -1232,8 +1223,14 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   const setPhoneCountryIndia = async (control: ReturnType<Page["locator"]>) => {
     const done = await control.evaluate(el => {
       const scope = el.closest("div, td, li, fieldset")?.parentElement ?? el.parentElement
-      const root: ParentNode = scope ?? document
-      const selects = Array.from(root.querySelectorAll("select"))
+      // Zoho's country selector can sit outside the mobile box's own
+      // wrapper (flag + code in a sibling cell), so a scoped search
+      // found nothing and the number stayed on the US code. Fall
+      // back to the whole document - a >5-option country list is
+      // unmistakable.
+      const selects = [...new Set([
+        ...Array.from((scope ?? document).querySelectorAll("select")),
+        ...Array.from(document.querySelectorAll("select"))])]
       for (const sel of selects) {
         const opt = Array.from(sel.options).find(o =>
           /india/i.test(o.label) || o.value === "IN" || o.value === "+91" || o.value === "91")
@@ -1253,7 +1250,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     // Flag dropdown (intl-tel-input / Zoho): open it, pick India.
     const flag = page.locator(
       ".iti__selected-flag, .iti__selected-country, [class*='flag' i][role='button'], " +
-      "[class*='country-code' i], [class*='dial-code' i]").first()
+      "[class*='country-code' i], [class*='dial-code' i], " +
+      "div[class*='flag' i], span[class*='flag' i], img[class*='flag' i]").first()
     if (await flag.count().catch(() => 0)) {
       const shown = (await flag.innerText().catch(() => "")) +
         (await flag.getAttribute("title").catch(() => "") ?? "") +
@@ -1270,6 +1268,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         await page.waitForTimeout(300)
         deps.onEvent?.("diagnostic", "Phone country set", "India (+91) picked in the flag dropdown")
       } else await page.keyboard.press("Escape").catch(() => {})
+    } else {
+      // No country selector found at all: say so in the tracker
+      // instead of silently filling on whatever code the board
+      // defaults to ("Please enter a valid Mobile", Sisco live).
+      deps.onEvent?.("diagnostic", "Phone country check",
+        "No country selector found beside the mobile box; number filled as-is.")
     }
   }
   const fillIndices = async (only: Set<number> | null): Promise<FillResult | null> => {
@@ -1674,17 +1678,21 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
       // Zoho dropdowns (Willing/Passport, Sisco live) can revert a
       // programmatic pick without a change event: verify the shown
       // option and re-set by value + dispatch if it fell back.
-      const shown = await control.evaluate(el => {
+      const shownLabel = () => control.evaluate(el => {
         const sel = el as HTMLSelectElement
         return sel.selectedOptions[0]?.label ?? ""
       }).catch(() => "")
       const normS = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+      let shown = await shownLabel()
       // Zoho picklists can hide the native select behind a custom
       // dropdown: selectOption sets the hidden value but board state
       // stays "-None-" and validation asks Willing/Passport again.
-      // When the select itself is not visible, click its visible
-      // trigger and pick the exact option text like a user.
-      if (!await control.isVisible().catch(() => true)) {
+      // The select can also stay technically "visible" under Zoho's
+      // overlay, so visibility alone is not the test - a shown label
+      // that is not the wanted value is. Click the visible trigger
+      // and pick the exact option text like a user.
+      if (!await control.isVisible().catch(() => true) ||
+          normS(shown) !== normS(values[i]!)) {
         const trigger = control.locator("xpath=..").locator(
           "div, span, a, button").filter({ hasText: /-None-|select/i }).first()
         if (await trigger.count().catch(() => 0)) {
@@ -1703,6 +1711,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
           } else await page.keyboard.press("Escape").catch(() => {})
         }
       }
+      shown = await shownLabel()
       if (normS(shown) !== normS(values[i]!))
         await control.evaluate((el, wanted) => {
           const sel = el as HTMLSelectElement
@@ -1714,6 +1723,12 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
             sel.dispatchEvent(new Event("change", { bubbles: true }))
           }
         }, values[i]!).catch(() => {})
+      // Exact landed value in the tracker: "Willing to Work Abroad"
+      // kept coming back as a question with no evidence of what the
+      // dropdown actually held after the fill (Sisco live, 2 Jan).
+      deps.onEvent?.("diagnostic", "Dropdown check",
+        field.text + ": wanted \"" + values[i]! + "\", shown \"" +
+        (await shownLabel()) + "\"")
     }
     else {
       if ((field.type === "tel" || /mobile|phone/i.test(field.text)) &&
@@ -2154,6 +2169,25 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
     if (step === "screenshot" && screenshot) { shots++; lastShotAt = Date.now() }
     depsIn.onEvent?.(step, label, detail, screenshot)
   } }
+  // Agent version + Gemini status FIRST, before the browser opens:
+  // the Zoho Sisco run kept asking the same 4 questions on 2 Jan 2027
+  // with no "Gemini API check" line at all, and there was no way to
+  // tell from the tracker whether Railway was even running the pushed
+  // fix or an older deploy. The commit the host built from is now in
+  // every run's thread, and the Gemini line cannot be lost to an
+  // early pause before the form is ready.
+  const agentCommit = (process.env.RAILWAY_GIT_COMMIT_SHA ||
+    process.env.GIT_COMMIT_SHA || "").slice(0, 7)
+  deps.onEvent?.("diagnostic", "Agent version",
+    agentCommit ? "Agent host is running commit " + agentCommit + "."
+      : "Agent host did not report its commit (RAILWAY_GIT_COMMIT_SHA unset).")
+  deps.onEvent?.("diagnostic", "Gemini API check",
+    process.env.GEMINI_API_KEY
+      ? "GEMINI_API_KEY is set on the agent host (model " +
+        (process.env.GEMINI_MODEL || "gemini-2.5-flash-lite") +
+        "); Gemini is called when a field is not understood or the agent gets stuck."
+      : "GEMINI_API_KEY is not set on the agent host, so Gemini cannot be called. " +
+        "Set it on Railway and redeploy; deterministic profile/saved answers still run.")
   // Every outcome leaves screenshot proof: submitted, not submitted
   // (captcha/login/otp/question), failed and unconfirmed alike. Paths
   // that already shot the page (post-submit) are not shot twice.

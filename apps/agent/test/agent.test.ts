@@ -365,11 +365,21 @@ test("Zoho Sisco div layout: Loading is not a question, US flag mobile, terms ti
     asked.push(...questions.map(q => q.text))
     return questions.map(q => ({ question: q.text, answer: "Yes" }))
   }
+  const events: string[] = []
+  deps.onEvent = (step, label, detail) => events.push(step + " " + label + " " + (detail ?? ""))
   const proof = await apply({ ...request, profile: { ...request.profile,
     phone: "+91 8875705668", currentCtc: "₹25,000/month",
     willingToRelocate: "Yes", passportStatus: "Have Passport" } }, deps)
   assert.equal(proof.state, "submitted", JSON.stringify(proof))
   assert.deepEqual(asked, [])
+  // Version + Gemini status lead every run's tracker thread, and the
+  // dropdown/phone landed values are evidence, not guesses: the live
+  // Sisco run asked Mobile/Willing/Passport/Terms again on 2 Jan 2027
+  // with no Gemini line, so a stale deploy was indistinguishable.
+  assert.match(events[0] ?? "", /Agent version/)
+  assert.ok(events.some(e => /Gemini API check/.test(e)), events.join(";"))
+  assert.ok(events.some(e => /Dropdown check.*Willing to Work Abroad.*shown "Yes"/.test(e)), events.join(";"))
+  assert.ok(events.some(e => /Phone country set/.test(e)), events.join(";"))
   assert.deepEqual(submissions, [JSON.stringify(
     ["", "Sam", "Example", "sam@example.test", "IN", "8875705668",
      "Yes", "Have Passport", "25000", "true", "resume.pdf"])])

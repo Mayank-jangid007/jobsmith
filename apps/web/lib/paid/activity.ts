@@ -46,7 +46,7 @@ export function cleanActivityEvent(body: Record<string, unknown>): ActivityEvent
   return { at: new Date().toISOString(), step, label, ...(detail && { detail }), ...(screenshot && { screenshot }) }
 }
 
-// Append one event, keeping the thread bounded (last 50). Only the
+// Append one event, keeping the thread bounded (last 80). Only the
 // LATEST screenshot is retained: the agent now shoots every outcome
 // (waiting question, captcha/login/otp pause, failed, unconfirmed,
 // submitted), and keeping each ~800k data URL would bloat the row and
@@ -60,7 +60,7 @@ export async function appendActivity(db: Db, runId: string, event: ActivityEvent
         SELECT CASE WHEN n = max(CASE WHEN e ? 'screenshot' THEN n END) OVER ()
                     THEN e ELSE e - 'screenshot' END AS e, n
         FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
-        ORDER BY n DESC LIMIT 50) s), "updatedAt" = now()
+        ORDER BY n DESC LIMIT 80) s), "updatedAt" = now()
       WHERE "id" = ${runId} AND ("claimedBy" = ${workerId}
         OR ("claimedBy" IS NULL AND "status" IN ('submitted','paused','unconfirmed','failed')
           AND ${event.step} IN ('screenshot','check','diagnostic')))`)
@@ -70,7 +70,7 @@ export async function appendActivity(db: Db, runId: string, event: ActivityEvent
         SELECT CASE WHEN n = max(CASE WHEN e ? 'screenshot' THEN n END) OVER ()
                     THEN e ELSE e - 'screenshot' END AS e, n
         FROM jsonb_array_elements(coalesce("activity", '[]'::jsonb) || ${entry}::jsonb) WITH ORDINALITY AS t(e, n)
-        ORDER BY n DESC LIMIT 50) s), "updatedAt" = now()
+        ORDER BY n DESC LIMIT 80) s), "updatedAt" = now()
       WHERE "id" = ${runId}`)
   }
 }
