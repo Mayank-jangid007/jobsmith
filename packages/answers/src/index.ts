@@ -372,12 +372,15 @@ export const paidAnswerProvider: AnswerProvider = async (profile, saved, job, qu
     else if (/sponsor(?:ship)?|visa support|work permit/.test(label) && profile.sponsorshipRequired) known = profile.sponsorshipRequired
     // Willing to Work Abroad is the relocate fact the profile holds
     // (Mayank: profile me Yes hai, phir bhi dropdown -None- raha).
-    else if (/willing to work (?:abroad|overseas)|work abroad|overseas/.test(label) && profile.willingToRelocate) known = profile.willingToRelocate
+    else if (/willing to work (?:abroad|overseas)|work abroad|overseas/.test(label) &&
+      (profile.willingToRelocate || profile.preferredCities?.length || /any/i.test(profile.workMode ?? "")))
+      known = profile.willingToRelocate || "Yes"
     // Conditional expiry (Have Passport reveals Passport Expiry
     // Date, Sisco 2 Jan 2027): expiry is its own profile fact and
     // must win over the passport-status match below.
     else if (/passport/.test(label) && /(expir|valid)/.test(label) && profile.passportExpiry) known = profile.passportExpiry
-    else if (/passport/.test(label) && profile.passportStatus) known = profile.passportStatus
+    else if (/passport/.test(label) && (profile.passportStatus || profile.passportExpiry))
+      known = profile.passportStatus || "Have Passport"
     else if (/relocat/.test(label) && profile.willingToRelocate) known = profile.willingToRelocate
     else if (/^(?:current|present|last|previous) (?:compensation|salary|ctc|pay)$/.test(label) && profile.currentCtc) known = profile.currentCtc
     else if (/gender/.test(label) && profile.gender) known = profile.gender

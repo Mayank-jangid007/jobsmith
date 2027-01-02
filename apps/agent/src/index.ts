@@ -2616,7 +2616,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
       if (maxChars) v = v.slice(0, Number(maxChars[1]))
       return v
     }
-    const refilledOnce = new Set<string>()
+    const refilledOnce = new Map<string, number>()
     const askedPostSubmit = new Set<string>()
     let fieldErrors: Awaited<ReturnType<typeof validationErrors>> = []
     let codeAsked = false
@@ -2904,7 +2904,16 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           continue
         }
         const field = prepared.form.fields[i]!
-        const planned = prepared.values[i]!
+        let planned = prepared.values[i]!
+        if (!planned) {
+          // Board flagged a field the plan left empty (Mobile/Willing/
+          // Passport/Terms, Sisco live 2 Jan 2027): profile/saved data
+          // answers it here instead of turning it into a user question.
+          const derived = await deps.answer(request.profile,
+            request.saved.filter(item => item.userId === request.profile.userId),
+            request.job, { text: field.text, options: field.options }).catch(() => null)
+          if (derived?.kind === "answer") planned = derived.value
+        }
         if (!planned) {
           unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
@@ -2918,7 +2927,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
         }
-        if (refilledOnce.has(field.text) && candidate === planned) {
+        if ((refilledOnce.get(field.text) ?? 0) >= 2 && candidate === planned) {
           unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
         }
@@ -2953,53 +2962,17 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         errorLines.join("\n") + "\nRefilling: " +
         refills.map(r => r.label + " = " + r.candidate).join("; ") +
         ". Nothing was submitted yet, so resubmitting cannot duplicate the application.")
-      // Re-inspect for fresh control indexes: board validation /
-      // country-search inputs shift nth() positions after submit,
-      // and the stale index wrote the Mobile refill into Current
-      // Location (Zoho live 2 Jan 2027). Error ids are not trusted
-      // over the fresh field identity either.
-      const freshInspect = await page.evaluate(inspect,
-        { url: page.url(), allowCaptcha: false }).catch(() => null)
+      // Strong refill (same path as initial fill): custom Zoho
+      // dropdown trigger pick, Terms checkbox tick, India +91 before
+      // Mobile. The old manual refill used selectOption/check/fill
+      // only, so Willing/Passport stayed -None-, Terms stayed
+      // unticked and Mobile stayed invalid, then all four came back
+      // as user questions (Sisco live 2 Jan 2027).
       for (const refill of refills) {
-        const field = prepared.form.fields[refill.i]!
-        refilledOnce.add(field.text)
-        const fresh = freshInspect?.kind === "ready"
-          ? freshInspect.form.fields.find(f =>
-              f.text === field.text && f.type === field.type)
-          : undefined
-        const controlId = fresh?.id ?? field.id
-        const control = controlId
-          ? page.locator(cssId(controlId))
-          : page.locator(CONTROL_SELECTOR).nth(fresh?.index ?? field.index)
-        try {
-          if (field.type === "file" && prepared.upload) await control.setInputFiles(prepared.upload)
-          else if (field.type === "radio" || field.type === "checkbox") {
-            const optionIndex = field.options?.indexOf(refill.candidate) ?? -1
-            if (optionIndex >= 0)
-              await (field.name
-                ? page.locator(`input[name=${JSON.stringify(field.name)}]`).nth(optionIndex)
-                : page.locator(CONTROL_SELECTOR).nth((fresh?.index ?? field.index) + optionIndex))
-                .check({ timeout: 3_000 })
-          } else if (field.type === "combobox") {
-            await control.scrollIntoViewIfNeeded().catch(() => {})
-            await control.click({ timeout: 3_000 }).catch(() => {})
-            await control.press("Control+A").catch(() => {})
-            await control.pressSequentially(refill.candidate, { delay: 30 }).catch(() => {})
-            await page.waitForTimeout(500)
-            const option = page.locator('[role="option"], [role="listbox"] li, .select__option')
-              .filter({ hasText: refill.candidate }).first()
-            await option.click({ timeout: 3_000 }).catch(() => {})
-          } else if (field.options) await control.selectOption({ label: refill.candidate })
-          else await control.fill(refill.candidate).catch(async () => {
-            await control.click({ timeout: 3_000 }).catch(() => {})
-            await control.press("Control+A").catch(() => {})
-            await control.pressSequentially(refill.candidate, { delay: 10 }).catch(() => {})
-          })
-        } catch {
-          deps.onEvent?.("diagnostic", "Refill error", field.text)
-        }
         prepared.values[refill.i] = refill.candidate
+        refilledOnce.set(refill.label, (refilledOnce.get(refill.label) ?? 0) + 1)
       }
+      await prepared.refillPlanned(refills.map(r => r.i)).catch(() => false)
       await page.waitForTimeout(500)
     }
     if (!confirmation && !codePrompt && !captchaError && !fieldErrors.length) {

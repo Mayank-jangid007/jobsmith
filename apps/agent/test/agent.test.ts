@@ -2356,3 +2356,62 @@ test("Zoho board overwrite: phone in Current Location refilled planned, not aske
   assert.equal(last.filter(v => v === "8875705668").length, 1,
     JSON.stringify(last))
 })
+
+test("Zoho validation: Mobile/Willing/Passport/Terms refilled from profile, not asked", async t => {
+  if (!await hasBrowser(t)) return
+  delete process.env.GEMINI_API_KEY
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">
+      <div class="field"><div class="label">First Name *</div><input name="f1" type="text"></div>
+      <div class="field"><div class="label">Email *</div><input name="f2" type="email"></div>
+      <div class="field"><div class="label">Mobile *</div>
+        <select name="country" aria-label="Country code">
+          <option value="US">United States (+1)</option>
+          <option value="IN">India (+91)</option></select>
+        <input name="f3" type="tel"></div>
+      <div class="field"><div class="label">Willing to Work Abroad *</div>
+        <select name="f5"><option value="">-None-</option><option>Yes</option><option>No</option></select></div>
+      <div class="field"><div class="label">Passport Status *</div>
+        <select name="f6"><option value="">-None-</option><option>Have Passport</option><option>No Passport</option></select></div>
+      <div class="field"><div class="label">Terms &amp; Conditions *</div>
+        <label><input name="f9" type="checkbox"> I agree to the Terms and Conditions.</label></div>
+      <div class="field"><div class="label">Resume *</div><input name="f10" type="file"></div>
+      <div class="error" hidden>Please enter a valid Mobile</div>
+      <div class="error" hidden>Willing to Work Abroad cannot be empty</div>
+      <div class="error" hidden>Passport Status cannot be empty</div>
+      <div class="error" hidden>Terms &amp; Conditions cannot be empty</div>
+      <button type="submit">Submit Application</button>
+    </form>
+    <script>
+      let submits = 0
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault(); submits++
+        if (submits === 1) {
+          document.querySelector("[name=country]").value = "US"
+          document.querySelector("[name=f5]").value = ""
+          document.querySelector("[name=f6]").value = ""
+          document.querySelector("[name=f9]").checked = false
+          document.querySelectorAll(".error").forEach(e => e.hidden = false)
+          return
+        }
+        console.log(JSON.stringify([...document.querySelectorAll("input, select")].map(
+          el => el.type === "file" ? el.files[0].name
+            : el.type === "checkbox" ? String(el.checked) : el.value)))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    firstName: "Sam", phone: "8875705668", preferredCities: ["Chennai"],
+    passportStatus: "No Passport" }, saved: [] }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [])
+  const last = JSON.parse(submissions.at(-1)!) as string[]
+  assert.ok(last.includes("IN") && last.includes("8875705668"), JSON.stringify(last))
+  assert.ok(last.includes("Yes") && last.includes("No Passport"), JSON.stringify(last))
+  assert.ok(last.includes("true"), JSON.stringify(last))
+})
