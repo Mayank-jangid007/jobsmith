@@ -7,7 +7,11 @@ export const runtime = "nodejs"
 async function geminiEnrich(text: string) {
   const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key) return null
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  // Retired 2.x names 404 for new keys; map them (2 Jan 2027).
+  const envModel = (process.env.GEMINI_MODEL ?? "").trim().replace(/^models\//, "")
+  const model = !envModel ||
+    /^gemini-(?:2\.5|2\.0|1\.5)-flash(?:-lite)?$/.test(envModel)
+    ? "gemini-3.5-flash-lite" : envModel
   try {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,

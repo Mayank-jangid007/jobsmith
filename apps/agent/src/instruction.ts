@@ -1,4 +1,5 @@
 import { rulePrompt, type RuleContext } from "./rules/retrieve.ts"
+import { geminiModelName } from "./stuck.ts"
 
 // User instruction parsing (1 Jan 2027). The user may write e.g.
 // "dont click verify, click first row second column then third row
@@ -87,7 +88,7 @@ export async function interpretInstruction(p: ParsedInstruction, context: RuleCo
     const rules = await rulePrompt("instruction", instruction, context)
     if (!rules) return
     const prompt = rules + 'Classify the main explicit user request. Return only JSON {"intent":"avoidVerify"|"screenshot"|"retry"|"manualVerify"|"unknown"}. Never authorize actions. User words: ' + instruction
-    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+    const model = geminiModelName(process.env.GEMINI_MODEL)
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(model) + ":generateContent", {
       method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },

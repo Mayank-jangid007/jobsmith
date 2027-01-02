@@ -2297,3 +2297,62 @@ test("Sisco screenshot 2 Jan: shifted values, No Passport expiry, instruction to
     ["Sam", "sam@example.test", "IN", "8875705668", "Gurugram, Haryana",
      "Yes", "No Passport", "", "25000", "true", "resume.pdf"])])
 })
+
+test("Zoho board overwrite: phone in Current Location refilled planned, not asked", async t => {
+  if (!await hasBrowser(t)) return
+  delete process.env.GEMINI_API_KEY
+  // Board autofill overwrites Current Location with the phone after
+  // filling, and first submit flags Mobile while inserting a search
+  // input that shifts control indexes (Zoho live 2 Jan 2027).
+  const { deps, submissions } = customFixture(t, `<!doctype html>
+    <form id="application-form" method="post">
+      <div class="field"><div class="label">First Name *</div>
+        <input name="f1" type="text"></div>
+      <div class="field"><div class="label">Email *</div>
+        <input name="f2" type="email"></div>
+      <div class="field"><div class="label">Mobile *</div>
+        <input name="f3" type="tel"></div>
+      <div class="field"><div class="label">Current Location *</div>
+        <input name="f4" type="text"></div>
+      <div class="field"><div class="label">Resume *</div>
+        <input name="f5" type="file"></div>
+      <div class="error" id="mobile-error" hidden>Please enter a valid Mobile</div>
+      <button type="submit">Submit Application</button>
+    </form>
+    <script>
+      let submits = 0
+      document.querySelector("input[name=f5]").addEventListener("change", () => {
+        // Resume-parse autofill clobbers location with the phone.
+        document.querySelector("input[name=f4]").value = "8875705668"
+      })
+      document.forms[0].addEventListener("submit", event => {
+        event.preventDefault()
+        submits++
+        if (submits === 1) {
+          const search = document.createElement("input")
+          search.type = "text"; search.placeholder = "Search country"
+          document.forms[0].prepend(search)
+          document.getElementById("mobile-error").hidden = false
+          return
+        }
+        console.log(JSON.stringify([...document.querySelectorAll("input")]
+          .map(el => el.type === "file" ? el.files[0].name : el.value)))
+        document.body.textContent = "Application received!"
+      })
+    </script>`)
+  const asked: string[] = []
+  deps.askUser = async questions => {
+    asked.push(...questions.map(q => q.text))
+    return questions.map(q => ({ question: q.text, answer: "Yes" }))
+  }
+  const proof = await apply({ ...request, profile: { ...request.profile,
+    firstName: "Sam", phone: "+91 8875705668",
+    location: "Gurugram, Haryana" }, saved: [] }, deps)
+  assert.equal(proof.state, "submitted", JSON.stringify(proof))
+  assert.deepEqual(asked, [])
+  const last = JSON.parse(submissions.at(-1)!) as string[]
+  assert.ok(last.includes("8875705668"), JSON.stringify(last))
+  assert.ok(last.includes("Gurugram, Haryana"), JSON.stringify(last))
+  assert.equal(last.filter(v => v === "8875705668").length, 1,
+    JSON.stringify(last))
+})

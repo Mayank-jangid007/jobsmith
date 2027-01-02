@@ -8,7 +8,7 @@ import type { ResumeProvider } from "@jobsmith/resume"
 import { captchaMonitorConfig, monitorCaptcha, type CaptchaMonitorConfig, type CaptchaSignals } from "./captcha-monitor.ts"
 import { instructionNote, latestInstruction, interpretInstruction } from "./instruction.ts"
 import { captchaChallengeView, captchaTokenState, enterSecurityCode, expandedCaptchaChallenge, inspect, pageAlerts, receipt, requestSubmitFallback, securityCodePrompt, validationErrors } from "./form.ts"
-import { fieldLabelRecovery, fieldUnderstanding, instructionGemini, stuckRecovery } from "./stuck.ts"
+import { fieldLabelRecovery, fieldUnderstanding, geminiModelName, instructionGemini, stuckRecovery } from "./stuck.ts"
 
 // Board ids are not CSS-safe: Ashby/Greenhouse use ids with ":" / ".",
 // and Ashby custom-question ids are UUIDs that can START with a digit
@@ -231,7 +231,7 @@ export async function geminiAnswer(profile: ApplicationProfile, saved: readonly 
   saved = saved.filter(s => s.userId === profile.userId && !protectedQuestion(s.question) &&
     (!/^instruction:/i.test(s.question) || (!rules && !protectedInstruction(s.value))) &&
     (!rules || norm(s.question) === norm(question.text)))
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const model = geminiModelName(process.env.GEMINI_MODEL)
   // Send only the facts this field could need. The whole profile (summary,
   // links, every saved answer) never leaves for a single dropdown.
   const q = question.text.toLowerCase()
@@ -500,7 +500,7 @@ export async function geminiConfirmation(job: Job, pageText: string, finalPath: 
   const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "")
   if (!key || !pageText.trim() || securityCodeText(pageText) || captchaSubmitError(pageText) ||
       /\b(?:enter|type|confirm|create) (?:a |your |the )?(?:password|passcode)\b/i.test(pageText)) return null
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const model = geminiModelName(process.env.GEMINI_MODEL)
   const text = pageText
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
     .replace(/\+?\d[\d\s-]{7,}\d/g, "[phone]")
@@ -649,6 +649,7 @@ type Prepared =
       values: string[];
       upload: { name: string; mimeType: string; buffer: Buffer } | undefined;
       url: URL;
+      refillPlanned: (indices: number[]) => Promise<boolean>;
       fillAnswered: (qs: { text: string; options?: readonly string[]; type?: string }[]) =>
         Promise<number[] | null> }
 
@@ -2241,6 +2242,18 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
         "The file upload did not register in the board UI: " + badFiles.map(f => f.text).join("; ") +
         ". Nothing was submitted. Check the file on the official form, then resume the agent." } } as const
       if (askable.length === bad.length) {
+        // Board-side overwrite (Zoho resume autofill put the phone
+        // number into Current Location after pre-submit verified
+        // 11/11, live 2 Jan 2027): the planned value is already
+        // known, so refill exactly those fields once and re-check
+        // before asking the user anything.
+        if (checkAttempt < 1 && askable.every(f => values[f.i])) {
+          deps.onEvent?.("check", "Board changed a filled value — refilling planned answer",
+            askable.map(f => f.text + " = " + values[f.i]).join("; "))
+          const failure = await fillIndices(new Set(askable.map(f => f.i)))
+          if (failure) return failure
+          continue
+        }
         // Same-page wait for the exact mismatched field(s); only those
         // refill, then the check re-runs on the same page.
         if (checkAttempt < 2) {
@@ -2294,6 +2307,8 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   return { state: "ready", form: initial.form, values, upload, url: new URL(page.url()),
     // Post-submit validation questions also resume on the same page:
     // fill only the answered field(s), never the whole form again.
+    refillPlanned: async (indices: number[]) =>
+      !(await fillIndices(new Set(indices))),
     fillAnswered: async (qs: { text: string; options?: readonly string[]; type?: string }[]) => {
       const indices = qs.map(q => initial.form.fields.findIndex(f => f.text === q.text))
       if (indices.some(i => i < 0)) return null
@@ -2338,7 +2353,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
   deps.onEvent?.("diagnostic", "Gemini API check",
     process.env.GEMINI_API_KEY
       ? "GEMINI_API_KEY is set on the agent host (model " +
-        (process.env.GEMINI_MODEL || "gemini-2.5-flash-lite") +
+        (geminiModelName(process.env.GEMINI_MODEL)) +
         "); Gemini is called when a field is not understood or the agent gets stuck."
       : "GEMINI_API_KEY is not set on the agent host, so Gemini cannot be called. " +
         "Set it on Railway and redeploy; deterministic profile/saved answers still run.")
@@ -2619,6 +2634,25 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           url: prepared.url.href, form: prepared.form, values: prepared.values, click: false,
           allowCaptcha: false,
         })
+      if (result.kind === "paused" && result.pending.kind === "review" &&
+          /correct any invalid fields/.test(result.pending.text) && attempt < 4) {
+        // Final inspect found a value the board changed after
+        // pre-submit (phone inside Current Location, Zoho live):
+        // refill the planned answer for exactly those fields on
+        // this page and re-inspect, instead of pausing as review.
+        const badIdx = prepared.form.fields
+          .map((f, i) => ({ f, i }))
+          .filter(({ f, i }) => prepared.values[i] &&
+            result.pending.text.includes(f.text + " (got"))
+          .map(({ i }) => i)
+        if (badIdx.length && await prepared.refillPlanned(badIdx).catch(() => false)) {
+          deps.onEvent?.("check", "Board changed a filled value — refilled planned answer",
+            badIdx.map(i => prepared.form.fields[i]!.text + " = " +
+              prepared.values[i]).join("; "))
+          await page.waitForTimeout(500)
+          continue
+        }
+      }
       if (result.kind === "paused") return await finish({ state: "paused", pending: result.pending })
       if (result.kind === "readyToSubmit") {
         // REAL trusted click, not synthetic el.click(): Lever's JS
@@ -2876,6 +2910,14 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
           continue
         }
         const candidate = field.type === "file" ? planned : fixValue(planned, field.type, error.message)
+        // Shape guard: a phone-shaped candidate can never refill a
+        // location/city/address field (and vice versa junk shapes),
+        // whatever the board error label matched.
+        if (/(?:location|city|address)/i.test(field.text) &&
+            /^\+?[\d\s-]{7,}$/.test(candidate.trim())) {
+          unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
+          continue
+        }
         if (refilledOnce.has(field.text) && candidate === planned) {
           unfixable.push({ text: field.text, type: field.type, ...(field.options && { options: field.options }) })
           continue
@@ -2911,15 +2953,24 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
         errorLines.join("\n") + "\nRefilling: " +
         refills.map(r => r.label + " = " + r.candidate).join("; ") +
         ". Nothing was submitted yet, so resubmitting cannot duplicate the application.")
+      // Re-inspect for fresh control indexes: board validation /
+      // country-search inputs shift nth() positions after submit,
+      // and the stale index wrote the Mobile refill into Current
+      // Location (Zoho live 2 Jan 2027). Error ids are not trusted
+      // over the fresh field identity either.
+      const freshInspect = await page.evaluate(inspect,
+        { url: page.url(), allowCaptcha: false }).catch(() => null)
       for (const refill of refills) {
         const field = prepared.form.fields[refill.i]!
         refilledOnce.add(field.text)
-        const error = fieldErrors.find(e => normField(e.label) === normField(field.text) ||
-          normField(e.label).includes(normField(field.text)))
-        const controlId = error?.id ?? field.id
+        const fresh = freshInspect?.kind === "ready"
+          ? freshInspect.form.fields.find(f =>
+              f.text === field.text && f.type === field.type)
+          : undefined
+        const controlId = fresh?.id ?? field.id
         const control = controlId
           ? page.locator(cssId(controlId))
-          : page.locator(CONTROL_SELECTOR).nth(field.index)
+          : page.locator(CONTROL_SELECTOR).nth(fresh?.index ?? field.index)
         try {
           if (field.type === "file" && prepared.upload) await control.setInputFiles(prepared.upload)
           else if (field.type === "radio" || field.type === "checkbox") {
@@ -2927,7 +2978,7 @@ async function run(request: Application, depsIn: Dependencies, url: URL): Promis
             if (optionIndex >= 0)
               await (field.name
                 ? page.locator(`input[name=${JSON.stringify(field.name)}]`).nth(optionIndex)
-                : page.locator(CONTROL_SELECTOR).nth(field.index + optionIndex))
+                : page.locator(CONTROL_SELECTOR).nth((fresh?.index ?? field.index) + optionIndex))
                 .check({ timeout: 3_000 })
           } else if (field.type === "combobox") {
             await control.scrollIntoViewIfNeeded().catch(() => {})

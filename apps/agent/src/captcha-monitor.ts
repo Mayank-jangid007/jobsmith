@@ -28,6 +28,7 @@
 // page (hardcoded `jobsmith-sim-*` element ids, about:blank only).
 // It refuses any real URL, so it cannot be pointed at a board.
 
+import { geminiModelName } from "./stuck.ts"
 export type WorkflowState =
   | "captcha_visible" | "captcha_cleared" | "security_code"
   | "login_wall" | "confirmation" | "form_ready" | "unknown"
@@ -95,7 +96,7 @@ export async function geminiWorkflowState(
 ): Promise<{ state: WorkflowState; reason: string } | null> {
   const key = env.GEMINI_API_KEY
   if (!key || !pageText.trim()) return null
-  const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const model = geminiModelName(env.GEMINI_MODEL)
   const prompt =
     "Classify the workflow state of this job-application page from its text only. " +
     "Reply ONLY JSON {\"state\": string, \"reason\": string}. state must be exactly one of " +

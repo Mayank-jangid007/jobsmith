@@ -190,8 +190,8 @@ test("gemini API check: 429 quota retries fallback model, status reported", asyn
     onStatus: status => statuses.push(status.detail),
   }, fetchFn)
   assert.equal(got?.targetLabel, "Apply now")
-  assert.match(urls[0]!, /gemini-2\.5-flash-lite/)
-  assert.match(urls[1]!, /gemini-2\.5-flash:/)
+  assert.match(urls[0]!, /gemini-3\.5-flash-lite/)
+  assert.match(urls[1]!, /gemini-3\.5-flash:/)
   assert.match(statuses.join(" "), /429.*quota\/rate limit/)
   assert.match(statuses.join(" "), /Gemini answered/)
   delete process.env.GEMINI_API_KEY
@@ -336,4 +336,34 @@ test("gemini 401: key cleaned, google error reason in status; location star guar
     { fields: [{ text: "Current Location *", type: "text" }],
       facts: { phone: "8875705668" }, labels: [] })
   assert.deepEqual(plan?.fills, [])
+})
+
+test("gemini model: retired 2.x names map to 3.5, 404 retries fallback", async () => {
+  const { geminiModelName, geminiFallbackName, geminiGenerate } =
+    await import("../src/stuck.ts")
+  assert.equal(geminiModelName(undefined), "gemini-3.5-flash-lite")
+  assert.equal(geminiModelName("gemini-2.5-flash-lite"), "gemini-3.5-flash-lite")
+  assert.equal(geminiModelName("models/gemini-2.0-flash-lite"), "gemini-3.5-flash-lite")
+  assert.equal(geminiFallbackName("gemini-2.5-flash"), "gemini-3.5-flash")
+  assert.equal(geminiFallbackName(undefined), "gemini-3.5-flash")
+  process.env.GEMINI_API_KEY = "test-key"
+  process.env.GEMINI_MODEL = "gemini-2.5-flash-lite"
+  const urls: string[] = []
+  const fetchFn = (async (url: string) => {
+    urls.push(url)
+    if (urls.length === 1) return { ok: false, status: 404,
+      text: async () => JSON.stringify({ error: { message:
+        "This model is no longer available to new users" } }) }
+    return { ok: true, status: 200, json: async () => ({ candidates: [
+      { content: { parts: [{ text: "{}" }] } }] }) }
+  }) as unknown as typeof fetch
+  const statuses: string[] = []
+  const got = await geminiGenerate([{ text: "hi" }], fetchFn,
+    s => statuses.push(s.detail))
+  assert.equal(got, "{}")
+  assert.match(urls[0]!, /gemini-3\.5-flash-lite/)
+  assert.match(urls[1]!, /gemini-3\.5-flash:/)
+  assert.match(statuses.join(" "), /404.*no longer available/)
+  delete process.env.GEMINI_API_KEY
+  delete process.env.GEMINI_MODEL
 })

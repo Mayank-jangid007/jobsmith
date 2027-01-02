@@ -26,6 +26,26 @@ import type { Page } from "playwright"
 // reports its exact status, and a 429/503 on the primary model
 // retries once on the fallback model (separate free quota).
 export type GeminiStatus = { ok: boolean; detail: string }
+// gemini-2.5-flash-lite / 2.5-flash / 2.0-flash-lite are closed to
+// new users: a fresh key gets 404 "no longer available to new
+// users" (live 2 Jan 2027, key was valid). Replacement named by
+// Google: gemini-3.5-flash-lite, fallback gemini-3.5-flash. An env
+// still holding a retired name is mapped, never sent as-is.
+export const GEMINI_MODEL = "gemini-3.5-flash-lite"
+export const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash"
+export function geminiModelName(raw?: string): string {
+  const m = (raw ?? "").trim().replace(/^models\//, "")
+  if (!m || /^gemini-(?:2\.5|2\.0|1\.5)-flash(?:-lite)?$/.test(m))
+    return GEMINI_MODEL
+  return m
+}
+export function geminiFallbackName(raw?: string): string {
+  const m = (raw ?? "").trim().replace(/^models\//, "")
+  if (!m || /^gemini-(?:2\.5|2\.0|1\.5)-flash(?:-lite)?$/.test(m) ||
+      m === GEMINI_MODEL)
+    return GEMINI_FALLBACK_MODEL
+  return m
+}
 export async function geminiGenerate(parts: unknown[],
   fetchFn: typeof fetch = fetch,
   onStatus?: (status: GeminiStatus) => void): Promise<string | null> {
@@ -40,9 +60,9 @@ export async function geminiGenerate(parts: unknown[],
       "Set it on Railway and redeploy; deterministic profile/saved answers still run." })
     return null
   }
-  const primary = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite"
+  const primary = geminiModelName(process.env.GEMINI_MODEL)
   const models = [...new Set([primary,
-    process.env.GEMINI_FALLBACK_MODEL || "gemini-2.5-flash"])]
+    geminiFallbackName(process.env.GEMINI_FALLBACK_MODEL)])]
   for (const [at, model] of models.entries()) {
     try {
       const res = await fetchFn(
@@ -68,7 +88,10 @@ export async function geminiGenerate(parts: unknown[],
           (quota ? " (quota/rate limit reached)" : "") +
           (why ? ": " + why.slice(0, 200) : "") +
           (at + 1 < models.length ? "; retrying fallback model " + models[at + 1] : "") + "." })
-        if ((quota || res.status === 503) && at + 1 < models.length) continue
+        // 404 = model retired for this key/project: fallback model
+        // is a different name, so retry it instead of giving up.
+        if ((quota || res.status === 503 || res.status === 404) &&
+            at + 1 < models.length) continue
         return null
       }
       const data = await res.json() as

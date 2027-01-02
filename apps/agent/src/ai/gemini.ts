@@ -2,6 +2,7 @@ import type { AiDecision } from "./schema.ts";
 import { verifyAiDecision } from "./schema.ts";
 import { protectedQuestion } from "@jobsmith/core";
 import { rulePrompt, type RuleContext } from "../rules/retrieve.ts";
+import { geminiModelName } from "../stuck.ts";
 
 // Gemini only when rules + answer bank fail. Only needed facts sent;
 // never password/OTP/captcha/cookies. Key from env, never logged.
@@ -24,7 +25,7 @@ export async function geminiDecide(label: string, kind: string,
   const key = (process.env.GEMINI_API_KEY ?? "").trim().replace(/^["']|["']$/g, "").replace(/\s+/g, "");
   if (!key) return { ok: false, reason: "gemini_not_configured" };
   if (protectedQuestion(label, kind)) return { ok: false, reason: "protected_field" };
-  const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash-lite";
+  const model = geminiModelName(process.env.GEMINI_MODEL);
   try {
     const rules = await rulePrompt("field", JSON.stringify({ label, kind, options }), context);
     const res = await fetchFn(
