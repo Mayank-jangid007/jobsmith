@@ -334,8 +334,19 @@ export function understandingFacts(profile: ApplicationProfile,
   put("links", profile.links); put("summary", profile.summary)
   const q = label.toLowerCase()
   if (type === "email" || /e-?mail/.test(q)) put("email", profile.email)
-  if (type === "tel" || /phone|mobile|contact number|whatsapp/.test(q))
+  if (type === "tel" || /phone|mobile|contact number|whatsapp|country|dial/.test(q))
     put("phone", profile.phone)
+  // Country fact (2 Jan 2027): Gemini playbook says set the phone
+  // country dropdown to India (+91) first, but no fact backed that
+  // value, so the grounded-fill validator would reject it. Derive
+  // only from provided phone/location, never assume.
+  const digits = (profile.phone ?? "").replace(/\D/g, "")
+  if (/^91[6-9]\d{9}$/.test(digits) || /^[6-9]\d{9}$/.test(digits) ||
+      /\bindia\b|gurugram|gurgaon|haryana|jodhpur|rajasthan|delhi|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|kolkata|ahmedabad|jaipur/i
+        .test(profile.location ?? "")) {
+    put("country", "India")
+    put("phoneCountry", "India (+91)")
+  }
   if (/gender/.test(q)) put("gender", profile.gender)
   if (/disab/.test(q)) put("disabilityStatus", profile.disabilityStatus)
   if (/veteran|military/.test(q)) put("veteranStatus", profile.veteranStatus)
@@ -931,7 +942,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // Stop-flow loop (2 Jan 2027): jaha ruke screenshot tracker me,
   // screenshot+prompt+profile/resume Gemini ko, resolve ho to wapas
   // screenshot aur agent aage; data na mile to sawal user se.
-  let geminiAsk: string[] = []
+  let geminiAsk: { text: string; type?: string; options?: string[] }[] = []
   for (let stuckTry = 0; stuckTry < 3 &&
        initial.kind === "paused" && initial.pending.kind === "review"; stuckTry++) {
     const moved = await stuckRecovery(page, {
@@ -957,7 +968,10 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   }
   if (initial.kind === "paused" && initial.pending.kind === "review" && geminiAsk.length)
     return { state: "paused", pending: { kind: "question",
-      text: geminiAsk[0]!, questions: geminiAsk.map(text => ({ text })) } } as const
+      text: geminiAsk[0]!.text,
+      ...(geminiAsk[0]!.type && { type: geminiAsk[0]!.type }),
+      ...(geminiAsk[0]!.options && { options: geminiAsk[0]!.options }),
+      questions: geminiAsk } } as const
   if (initial.kind === "paused") return { state: "paused", pending: initial.pending } as const
   if ((stage === 1 && !response?.ok()) || initial.kind !== "ready" ||
       await page.evaluate(receipt, url.origin)) {
@@ -2085,7 +2099,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
   // tracker me, screenshot+prompt+profile/resume Gemini ko, grounded
   // fills agent bhare, resolve screenshot, aage. Data na mile to
   // Gemini ke sawal user se (askAndFill same page / paused question).
-  let stopAsk: string[] = []
+  let stopAsk: { text: string; type?: string; options?: string[] }[] = []
   const geminiStop = (reason: string) => stuckRecovery(page, {
     jobTitle: request.job.title,
     company: (request.job as { company?: string }).company ?? "",
@@ -2122,7 +2136,7 @@ async function prepare(page: Page, url: URL, request: Application, deps: Depende
     continue
   }
   if (verify?.kind === "paused" && verify.pending.kind === "review" && stopAsk.length)
-    return pausedQuestions(stopAsk.map(text => ({ text })))
+    return pausedQuestions(stopAsk)
   if (verify?.kind === "paused") return { state: "paused", pending: verify.pending } as const
   if (verify?.kind === "ready") {
     const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()

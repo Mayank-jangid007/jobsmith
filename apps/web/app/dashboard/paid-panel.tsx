@@ -642,6 +642,16 @@ export function PaidPanel() {
                           <option value="">Choose your answer</option>
                           {options.map(option => <option key={option}>{option}</option>)}
                         </select>
+                      ) : q.type === "checkbox" ? (
+                        /* Tick hai to tick (2 Jan 2027): board checkbox
+                           with no captured options still asks as a
+                           tick, never a text box. */
+                        <label className="flex items-center gap-2">
+                          <input type="checkbox" aria-label={q.text}
+                            checked={answers[run.id + "|" + q.text] === "Yes"}
+                            onChange={event => set(event.target.checked ? "Yes" : "")} />
+                          <span>Yes — tick this</span>
+                        </label>
                       ) : q.type === "security-code" ? (
                         <input className="field mt-0 font-mono text-lg tracking-[0.3em]" aria-label={q.text}
                           placeholder="Enter code from your email" autoComplete="one-time-code"
@@ -652,7 +662,10 @@ export function PaidPanel() {
                         <textarea className="field mt-0" aria-label={q.text} rows={4} placeholder="Your answer" value={answers[run.id + "|" + q.text] ?? ""}
                           onChange={event => set(event.target.value)} />
                       ) : (
-                        <input className="field mt-0" aria-label={q.text} placeholder="Your answer" autoComplete="off" value={answers[run.id + "|" + q.text] ?? ""}
+                        <input className="field mt-0" aria-label={q.text} placeholder="Your answer" autoComplete="off"
+                          type={q.type === "date" ? "date" : q.type === "number" ? "number"
+                            : q.type === "tel" ? "tel" : q.type === "email" ? "email" : "text"}
+                          value={answers[run.id + "|" + q.text] ?? ""}
                           onChange={event => set(event.target.value)} />
                       )}
                     </div>

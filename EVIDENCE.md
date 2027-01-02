@@ -2576,3 +2576,22 @@ production build pass. Live refresh count recorded after deploy.
   logged-in account and are not scraped. Blocked page = empty + reason.
 - Razorpay real payment still waits on KYC; demo payment is test mode.
 - Reliability scan/resolve modules: tested, not wired into live flow.
+
+## 2 Jan 2027 — Gemini form-fill playbook + same-format questions
+- Prompt: Mayank — Gemini prompt must say how to fill the form and
+  resolve stuck points (dropdown: select India, then put the number);
+  user questions in the same format as the board (dropdown options,
+  tick for checkbox).
+- What was wrong: screenshot prompts named Mode 1/Mode 2 but never
+  told Gemini how to resolve a stuck dropdown/phone/validation
+  error; Gemini askUser questions were bare text, so type/options
+  were lost and the tracker showed a text box for dropdown/tick
+  fields; no country fact backed an India (+91) fill.
+- Fix: FORM_FILL_PLAYBOOK in every Gemini form prompt (stuck, field
+  understanding, instruction plan, ai field prompt); askUser carries
+  board type + options; country/phoneCountry facts derived from
+  provided phone/location; tracker tick/date/number/tel/email inputs
+  match the board control.
+- Checks: typecheck pass, build pass, 304 tests — 228 pass, 0 fail,
+  76 skip (browser fixtures, hosted CI runs them). Live proof
+  pending deploy + Retry.

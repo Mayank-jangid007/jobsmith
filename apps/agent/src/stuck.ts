@@ -109,6 +109,21 @@ export async function geminiGenerate(parts: unknown[],
   return null
 }
 
+// Form-fill playbook (Mayank, 2 Jan 2027): "Gemini ka form bharne
+// wala prompt hona chahiye - atke to dropdown me India wala select
+// karke number dalna hai, sab batana hai, kahi atke to kese resolve
+// karna hai". The screenshot prompts named the modes but never told
+// Gemini HOW to resolve the common stuck points, so it could only
+// say generic things. This block goes in every Gemini form prompt.
+export const FORM_FILL_PLAYBOOK = [
+  "FORM-FILL PLAYBOOK - resolve stuck points exactly like this, and say so in your reply/reason:",
+  "1. Dropdown/select stuck, empty, or showing -None- / Select / Choose: the agent must click the visible dropdown trigger and pick EXACTLY the option backed by the candidate facts, then check the displayed value really changed. A hidden native select set behind a custom dropdown while the screen still shows -None- means NOT done - use the visible custom list item with the exact option text.",
+  "2. Phone/mobile invalid or country dropdown stuck: FIRST set the country-code dropdown/flag selector to the candidate country from the facts - India (+91) for an Indian number; a (+1) or US flag beside an Indian number is the bug - THEN fill the 10-digit mobile number without +91 and without a leading 0.",
+  "3. Board validation error after submit: read the error text in the screenshot, fix ONLY the named field from the facts (format, country code, or a dropdown that was never really selected), keep every other filled field as it is, then the agent resubmits. The same error twice means a different cause - check format/country/shown value, do not repeat the same fill.",
+  "4. Salary/CTC: plain number only - no commas, no rupee symbol, no LPA, no /month. Current location: city/state from facts, never the phone number. Terms/consent checkbox: tick it. Date fields: use the format the form shows.",
+  "5. Fill every required field from the facts first (name, email, mobile with country, location, dropdowns, terms), upload the saved tailored resume when a resume field exists, and only then move to Next/submit. A field whose answer is not in the facts goes in askUser - never invent, never leave a required field silently empty.",
+].join("\n")
+
 export interface StuckInstruction {
   action: "click" | "scroll" | "wait" | "give_up"
   targetLabel: string
@@ -117,7 +132,11 @@ export interface StuckInstruction {
   // facts dekh kar ya to grounded fills deta hai, ya jo detail facts
   // me nahi hai wo askUser me deta hai taaki user se pucha jaye.
   fills: { field: string; value: string; factKey: string }[]
-  askUser: string[]
+  // Same format as the board (Mayank, 2 Jan 2027): dropdown hai to
+  // dropdown options, tick hai to tick. A bare text question lost
+  // the control type/options, so the tracker showed a text box for
+  // a dropdown/checkbox field.
+  askUser: { text: string; type?: string; options?: string[] }[]
 }
 
 const FORBIDDEN_LABEL =
@@ -131,6 +150,8 @@ export function stuckPrompt(jobTitle: string, company: string,
     "You are helping an automated agent that is applying to a job on a company board.",
     "MODE 1 - UNDERSTAND THE FORM: your job is to read the screenshot and say where the agent should click so the application form opens or moves to the next step.",
     "MODE 2 - ANSWER FROM CANDIDATE DATA: if a field blocks progress, match it to the candidate facts below and return it in fills. If the needed detail is NOT in the facts, return the exact question in askUser so the user is asked - never invent.",
+    "askUser entries must use the EXACT field text from FIELDS below, so the user is asked in the same format as the board: dropdown with its options, checkbox as a tick, radio with its choices.",
+    FORM_FILL_PLAYBOOK,
     `Job: ${jobTitle}${company ? " at " + company : ""}.`,
     `The agent is stuck. Reason: ${reason}`,
     "The attached screenshot and the page text below show what is on screen right now. Resolve what is stuck so the agent can move forward.",
@@ -166,13 +187,26 @@ export function validateStuckInstruction(raw: unknown,
     { reply: reason, fills: r.fills, clicks: [] },
     { fields: context.fields ?? [], facts: context.facts ?? {}, labels })
   const fills = plan?.fills ?? []
+  const askNorm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
   const askUser = (Array.isArray(r.askUser) ? r.askUser : [])
-    .filter((q): q is string => typeof q === "string")
+    .map(q => typeof q === "string" ? q
+      : q && typeof q === "object" && typeof (q as { text?: unknown }).text === "string"
+        ? (q as { text: string }).text : "")
     .map(q => q.trim().slice(0, 200))
     .filter(q => q.length >= 3 &&
       !/captcha|password|\botp\b|security code|verification code/i.test(q) &&
       !/^\(?\+?\d{0,4}\)?\s*(?:loading|please wait|processing)[.…]*$/i.test(q))
     .slice(0, 10)
+    // Attach the board control format: exact field match carries its
+    // type + options into the tracker question.
+    .map(text => {
+      const field = (context.fields ?? []).find(f => f.text === text) ??
+        (context.fields ?? []).find(f => askNorm(f.text) === askNorm(text))
+      return field
+        ? { text: field.text, type: field.type,
+            ...(field.options?.length && { options: [...field.options] }) }
+        : { text }
+    })
   if (r.action !== "click")
     return { action: r.action, targetLabel: "", reason, fills, askUser }
   const wanted = typeof r.targetLabel === "string" ? r.targetLabel.trim() : ""
@@ -216,7 +250,7 @@ export async function stuckRecovery(page: Page, input: {
   facts?: Record<string, string>
   fields?: readonly { text: string; type: string; options?: readonly string[] }[]
   applyFills?: (fills: StuckInstruction["fills"]) => Promise<boolean>
-  onAskUser?: (questions: string[]) => void
+  onAskUser?: (questions: StuckInstruction["askUser"]) => void
   onEvent?: (step: string, label: string, detail: string, screenshot?: string) => void
   ask?: typeof geminiStuckInstruction
 }): Promise<boolean> {
@@ -287,7 +321,7 @@ export async function stuckRecovery(page: Page, input: {
     input.onEvent?.("diagnostic", "Stuck check (Gemini)",
       (instruction?.askUser.length
         ? "Gemini ko profile/resume me ye detail nahi mili, tumse puchenge: " +
-          instruction.askUser.join(" · ")
+          instruction.askUser.map(q => q.text).join(" · ")
         : "Gemini could not find a safe click to clear this") +
       (instruction?.reason ? ": " + instruction.reason : "."))
     if (filled) {
@@ -494,6 +528,7 @@ export function fieldUnderstandingPrompt(input: {
   return [
     "You are helping an automated agent applying to a job on a company board.",
     "MODE 2 - ANSWER THE QUESTION FROM CANDIDATE DATA: read the screenshot, understand what this field asks, then tell the agent exactly which candidate fact goes in it and what to fill or select. You do not navigate or click in this mode.",
+    FORM_FILL_PLAYBOOK,
     `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
     "The agent could not tell what this form field asks, or which candidate detail belongs in it.",
     "Conditional fields count: a field may exist only because an earlier answer revealed it (Passport Status = Have Passport reveals Passport Expiry Date; willing to relocate reveals visa type). Understand it from the screenshot and the fields around it, then match it to the facts.",
@@ -662,6 +697,7 @@ export function instructionPlanPrompt(input: {
     "The USER gave this instruction because the agent was not understanding the form fields. Read the screenshot, the field list and the candidate facts, then tell the agent exactly where to click and what answer goes in which field, from the candidate profile/resume.",
     `Job: ${input.jobTitle}${input.company ? " at " + input.company : ""}.`,
     `USER INSTRUCTION: ${JSON.stringify(input.instruction)}`,
+    FORM_FILL_PLAYBOOK,
     'Reply ONLY JSON {"reply":string,"fills":[{"field":string,"value":string,"factKey":string}],"clicks":[string]}.',
     "reply: one or two short sentences to the user saying what you understood and what the agent will now do, grounded in the screenshot.",
     "fills: one entry per field you can answer. field must be EXACTLY one field text from the list below. value must be copied exactly from the fact named by factKey, or be EXACTLY one of that field's options backed by that fact. Never invent a value; leave fields you cannot ground out of fills.",

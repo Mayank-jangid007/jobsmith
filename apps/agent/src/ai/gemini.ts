@@ -2,7 +2,7 @@ import type { AiDecision } from "./schema.ts";
 import { verifyAiDecision } from "./schema.ts";
 import { protectedQuestion } from "@jobsmith/core";
 import { rulePrompt, type RuleContext } from "../rules/retrieve.ts";
-import { geminiModelName } from "../stuck.ts";
+import { FORM_FILL_PLAYBOOK, geminiModelName } from "../stuck.ts";
 
 // Gemini only when rules + answer bank fail. Only needed facts sent;
 // never password/OTP/captcha/cookies. Key from env, never logged.
@@ -13,6 +13,7 @@ export function buildPrompt(label: string, kind: string,
     'If the facts do not contain the answer, return {"decision":"unknown","reason":"not_in_facts"}.',
     "Never guess. Never infer salary, visa, demographic or legal answers.",
     "Return JSON matching the schema. Quote the exact fact used in evidence.quote.",
+    FORM_FILL_PLAYBOOK,
     `FIELD: ${label}  KIND: ${kind}  OPTIONS: ${JSON.stringify(options ?? [])}`,
     `FACTS: ${facts}`,
   ].join("\n");

@@ -286,14 +286,14 @@ test("stop loop: screenshot to tracker+Gemini, grounded fill, after screenshot, 
     fields: [{ text: "Passport Status", type: "select-one",
       options: ["Have Passport", "No Passport"] }],
     applyFills: async fills => fills[0]?.value === "No Passport",
-    onAskUser: qs => asked.push(...qs),
+    onAskUser: qs => asked.push(...qs.map(q => q.text)),
     onEvent: (step, label, _d, shot) => events.push({ step, label, shot }),
     ask: async input => {
       assert.equal(input.facts?.passportStatus, "No Passport")
       assert.ok(input.screenshotJpeg.length)
       return { action: "give_up", targetLabel: "", reason: "fill from profile",
         fills: [{ field: "Passport Status", value: "No Passport", factKey: "passportStatus" }],
-        askUser: ["Father Name"] }
+        askUser: [{ text: "Father Name" }] }
     },
   })
   assert.equal(moved, true)
@@ -366,4 +366,73 @@ test("gemini model: retired 2.x names map to 3.5, 404 retries fallback", async (
   assert.match(statuses.join(" "), /404.*no longer available/)
   delete process.env.GEMINI_API_KEY
   delete process.env.GEMINI_MODEL
+})
+
+test("form-fill playbook in every Gemini form prompt: dropdown India +91, resolve steps", async () => {
+  const { FORM_FILL_PLAYBOOK, instructionPlanPrompt } =
+    await import("../src/stuck.ts")
+  const { buildPrompt } = await import("../src/ai/gemini.ts")
+  // Playbook itself: dropdown, phone country first, validation fix.
+  assert.match(FORM_FILL_PLAYBOOK, /India \(\+91\)/)
+  assert.match(FORM_FILL_PLAYBOOK, /FIRST set the country-code/)
+  assert.match(FORM_FILL_PLAYBOOK, /10-digit mobile number without \+91/)
+  assert.match(FORM_FILL_PLAYBOOK, /-None-/)
+  assert.match(FORM_FILL_PLAYBOOK, /validation error/)
+  assert.match(FORM_FILL_PLAYBOOK, /Terms\/consent checkbox: tick it/)
+  const prompts = [
+    stuckPrompt("Dev", "Sisco", "dropdown stuck", labels, "Mobile (+1)"),
+    fieldUnderstandingPrompt({ jobTitle: "Dev", company: "Sisco",
+      label: "Mobile", fieldType: "tel", candidates: ["Mobile"],
+      facts: { phone: "8875705668", phoneCountry: "India (+91)" } }),
+    instructionPlanPrompt({ jobTitle: "Dev", company: "Sisco",
+      instruction: "dropdown me atka hai", fields: [], facts: {}, labels }),
+    buildPrompt("Mobile", "tel", undefined, "phone 8875705668"),
+  ]
+  for (const p of prompts) {
+    assert.match(p, /FORM-FILL PLAYBOOK/)
+    assert.match(p, /India \(\+91\)/)
+  }
+})
+
+test("understanding facts carry country so India (+91) fill is grounded", async () => {
+  const { understandingFacts } = await import("../src/index.ts")
+  const profile = { userId: "u1", fullName: "Mayank Jangid",
+    email: "mayankjangid0007@gmail.com", phone: "8875705668",
+    location: "Gurugram, Haryana", skills: [], links: [],
+    targetRoles: [], preferredCities: [], workMode: "any" } as never
+  const facts = understandingFacts(profile, [], "Mobile", "tel")
+  assert.equal(facts.country, "India")
+  assert.equal(facts.phoneCountry, "India (+91)")
+  // Gemini returning the country dropdown fill passes the validator.
+  const { validateInstructionPlan } = await import("../src/stuck.ts")
+  const plan = validateInstructionPlan({ reply: "India select karke number dalo.",
+    fills: [{ field: "Country", value: "India", factKey: "country" }],
+    clicks: [] },
+    { fields: [{ text: "Country", type: "select-one",
+        options: ["India", "United States"] }],
+      facts, labels: [] })
+  assert.deepEqual(plan?.fills.map(f => f.value), ["India"])
+})
+
+test("ask user same format: dropdown options and tick carried, not bare text", async () => {
+  const fields = [
+    { text: "Passport Status", type: "select-one",
+      options: ["Have Passport", "No Passport"] },
+    { text: "Terms & Conditions", type: "checkbox",
+      options: ["By submitting this application, I agree."] },
+    { text: "Father Name", type: "text" },
+  ]
+  const got = validateStuckInstruction(
+    { action: "give_up", reason: "data missing", fills: [],
+      askUser: ["Passport Status", "terms & conditions", "Father Name"] },
+    labels, { facts: {}, fields })
+  assert.deepEqual(got?.askUser, [
+    { text: "Passport Status", type: "select-one",
+      options: ["Have Passport", "No Passport"] },
+    { text: "Terms & Conditions", type: "checkbox",
+      options: ["By submitting this application, I agree."] },
+    { text: "Father Name", type: "text" },
+  ])
+  const p = stuckPrompt("Dev", "Sisco", "stuck", labels, "text", {}, fields)
+  assert.match(p, /same format as the board: dropdown with its options, checkbox as a tick/)
 })
